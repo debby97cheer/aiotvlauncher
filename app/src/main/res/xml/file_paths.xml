@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 只暴露"日志导出"这一个子目录：FileProvider 的授权范围越小越安全，
+     不要写成 root-path / external-path，那等于把整个存储对外开权限。 -->
+<paths>
+    <external-files-path name="logs" path="logs/" />
+    <cache-path name="apks" path="apks/" />
+</paths>

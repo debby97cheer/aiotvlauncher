@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 供 RevivalSyncService 挂载在 settings authority 上：小米等固件强杀后写入系统设置时会触发同步拉活进程（不同步任何数据）。 -->
+<sync-adapter xmlns:android="http://schemas.android.com/apk/res/android"
+    android:contentAuthority="settings"
+    android:accountType="com.aiotvlauncher.oss"
+    android:userVisible="false"
+    android:supportsUploading="true"
+    android:allowParallelSyncs="false"
+    android:isAlwaysSyncable="true" />

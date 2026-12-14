@@ -1,0 +1,123 @@
+plugins {
+    id("com.android.application")
+    id("org.jetbrains.kotlin.android")
+    id("org.jetbrains.kotlin.plugin.compose")
+    id("com.google.devtools.ksp")
+}
+
+android {
+    namespace = "com.aiotvlauncher"
+    compileSdk = 35
+
+    defaultConfig {
+        applicationId = "com.aiotvlauncher"
+        // 4.0.0：向下兼容到 Android 5.0（API 21）。java.time 等靠 desugaring 补齐。
+        minSdk = 21
+        targetSdk = 34
+        versionCode = 46
+        versionName = "4.0.0"
+
+        // openhongguo 的 Go 原生库每个 ABI 7.5–8 MB，四个全带 APK 会从 15 MB 涨到 48 MB。
+        // TV 盒子和电视上实际只有 arm64-v8a / armeabi-v7a；x86 仅模拟器需要，
+        // 用 mock 的自定义接口就能验，所以砍掉 x86。
+        ndk {
+            abiFilters += listOf("arm64-v8a", "armeabi-v7a", "x86", "x86_64")
+        }
+    }
+
+    buildTypes {
+        release {
+            isMinifyEnabled = false
+            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
+        }
+    }
+
+    compileOptions {
+        sourceCompatibility = JavaVersion.VERSION_17
+        targetCompatibility = JavaVersion.VERSION_17
+        // 桌面时钟用了 java.time（API 26 才有），API 21–25 由 desugaring 补齐
+        isCoreLibraryDesugaringEnabled = true
+    }
+
+    lint {
+        // API 21 起：把"调用了高于 minSdk 的 API"当成错误，防止再混进来
+        fatal += "NewApi"
+        abortOnError = false
+    }
+
+    kotlinOptions {
+        jvmTarget = "17"
+    }
+
+    buildFeatures {
+        compose = true
+    }
+
+    packaging {
+        resources.excludes += "/META-INF/{AL2.0,LGPL2.1}"
+    }
+
+    /**
+     * 按 ABI 分包：openhongguo 的 libgojni.so 每个架构 7.5–8 MB，
+     * 打成一个包就 39 MB。分架构后每个包只有一份 .so（约 23 MB）。
+     *
+     * 电视端装 arm64 那份；模拟器用 x86_64 那份。用 `universalApk = true`
+     * 保留一个通用包给「不知道设备架构」的场景（比如侧载到老盒子）。
+     */
+    splits {
+        abi {
+            isEnable = true
+            reset()
+            include("arm64-v8a", "armeabi-v7a", "x86", "x86_64")
+            isUniversalApk = true
+        }
+    }
+}
+
+dependencies {
+    implementation(platform("androidx.compose:compose-bom:2024.06.00"))
+    implementation("androidx.compose.ui:ui")
+    implementation("androidx.compose.foundation:foundation")
+    implementation("androidx.compose.material3:material3")
+    implementation("androidx.compose.ui:ui-tooling-preview")
+    implementation("androidx.activity:activity-compose:1.9.3")
+    implementation("androidx.core:core-ktx:1.13.1")
+    implementation("androidx.lifecycle:lifecycle-runtime-ktx:2.8.7")
+    implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.8.1")
+    implementation("io.coil-kt:coil-compose:2.6.0")
+    implementation("com.squareup.okhttp3:okhttp:4.12.0")
+
+    implementation("androidx.media3:media3-exoplayer:1.4.1")
+    implementation("androidx.media3:media3-exoplayer-hls:1.4.1")
+    implementation("androidx.media3:media3-ui:1.4.1")
+
+    // 二维码生成：扫码远程输入用，纯 Java 实现（不用摄像头，只生成位图）
+    coreLibraryDesugaring("com.android.tools:desugar_jdk_libs:2.1.5")
+    implementation("com.google.zxing:core:3.5.3")
+
+    // 本地数据库：收藏 / 播放历史 / 书架 / 阅读进度 / 片源配置
+    // 影视侧只有「配置 + 小集合」，prefs 够用；但音乐歌单、小说书架、漫画收藏
+    // 需要分页、检索、增量更新，必须上结构化存储。
+    implementation("androidx.room:room-runtime:2.6.1")
+    implementation("androidx.room:room-ktx:2.6.1")
+    ksp("androidx.room:room-compiler:2.6.1")
+
+    // 媒体会话：音乐 Tab 的后台播放与通知栏控制必需
+    implementation("androidx.media3:media3-session:1.4.1")
+
+    // 红果短剧官方形态的 Kotlin SDK（openhongguo，Apache-2.0）。
+    // 它是 Go 核心 + gomobile 绑定，AAR 里带 4 个 ABI 的 .so（各约 7.5–8 MB）。
+    // 用 abiFilters 只留 TV 上真实存在的两种，避免把 x86 也打进包。
+    implementation("io.github.beilunyang:openhongguo:0.1.0")
+
+    // ── Legado 书源引擎（P3）──
+    // jsoup：CSS 选择器 + DOM。书源规则里 @css: 和 Default 规则都靠它。
+    implementation("org.jsoup:jsoup:1.17.2")
+    // JsoupXpath：XPath 1.0（基于 jsoup DOM）。@XPath: 和 // 开头的规则用。
+    // 它会带进 antlr4-runtime / commons-lang3，都是小包。
+    implementation("cn.wanghaomiao:JsoupXpath:2.5.3")
+    // QuickJS：书源的 @js: / <js> 规则普遍用了 ?. ?? 展开运算符等 ES2020 语法，
+    // Rhino 1.7.15 不支持（实测语法错误），所以用 QuickJS。
+    // 每个 ABI 的 .so 约 0.5–0.9 MB，比 WebView 方案更可靠（不必切主线程）。
+    implementation("app.cash.quickjs:quickjs-android:0.9.2")
+}

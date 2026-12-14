@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+    明文放行（base-config）与本地回环（domain-config）。
+
+    HLS 的 m3u8 里常夹 http:// 分片，本地解析/解密代理也走 http://127.0.0.1。
+    HarmonyOS / EMUI 强化明文禁令时可能拦掉这些请求，导致「OPPO 能播、华为黑屏」。
+    这里显式放行：Android 7.0+ 以 networkSecurityConfig 为准，行为对 OPPO / 电视不变
+    （它们本来就允许明文），只是把华为上的限制补回来。
+-->
+<network-security-config>
+    <base-config cleartextTrafficPermitted="true">
+        <trust-anchors>
+            <certificates src="system" />
+            <certificates src="user" />
+        </trust-anchors>
+    </base-config>
+    <domain-config cleartextTrafficPermitted="true">
+        <domain includeSubdomains="true">127.0.0.1</domain>
+        <domain includeSubdomains="true">localhost</domain>
+    </domain-config>
+</network-security-config>

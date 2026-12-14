@@ -1,0 +1,16 @@
+{
+  "version": 1,
+  "note": "可选预置搜索索引。缺少它时首次启动会后台从豆瓣榜单建全量索引；这里只放少量条目，保证装完即可验证中文、拼音首字母与英文原名匹配。",
+  "items": [
+    {"id":"2336981","title":"甄嬛传","original_title":"Empresses in the Palace","year":2011,"rating":9.4,"poster":"","genres":["剧情","古装"],"regions":["中国大陆"],"desc":"雍正年间的后宫群像。"},
+    {"id":"30422614","title":"绅士们","original_title":"The Gentlemen","year":2019,"rating":8.3,"poster":"","genres":["犯罪","喜剧"],"regions":["英国","美国"],"desc":"大麻帝国与伦敦黑帮。"},
+    {"id":"26266893","title":"流浪地球","original_title":"The Wandering Earth","year":2019,"rating":7.9,"poster":"","genres":["科幻","灾难"],"regions":["中国大陆"],"desc":"带着地球逃离太阳系。"},
+    {"id":"1292052","title":"肖申克的救赎","original_title":"The Shawshank Redemption","year":1994,"rating":9.7,"poster":"","genres":["剧情","犯罪"],"regions":["美国"],"desc":"希望与自由。"},
+    {"id":"35883070","title":"繁花","original_title":"Blossoms Shanghai","year":2023,"rating":8.2,"poster":"","genres":["剧情","年代"],"regions":["中国大陆"],"desc":"九十年代的上海。"},
+    {"id":"35631786","title":"漫长的季节","original_title":"The Long Season","year":2023,"rating":9.4,"poster":"","genres":["悬疑","剧情"],"regions":["中国大陆"],"desc":"一桩跨越二十年的旧案。"},
+    {"id":"1295644","title":"这个杀手不太冷","original_title":"Léon","year":1994,"rating":9.4,"poster":"","genres":["剧情","动作"],"regions":["法国","美国"],"desc":"杀手与少女。"},
+    {"id":"1292720","title":"阿甘正传","original_title":"Forrest Gump","year":1994,"rating":9.5,"poster":"","genres":["剧情","爱情"],"regions":["美国"],"desc":"一盒巧克力。"},
+    {"id":"26794435","title":"哪吒之魔童降世","original_title":"Ne Zha","year":2019,"rating":8.4,"poster":"","genres":["动画","奇幻"],"regions":["中国大陆"],"desc":"我命由我不由天。"},
+    {"id":"1308802","title":"千与千寻","original_title":"Spirited Away","year":2001,"rating":9.4,"poster":"","genres":["动画","奇幻"],"regions":["日本"],"desc":"神隐世界的成长。"}
+  ]
+}

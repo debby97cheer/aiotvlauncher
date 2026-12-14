@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+    只进 debug 变体：spider 源的崩溃探针。
+
+    为什么必须独立进程（`:probe`）：spider.jar 里有一类崩溃是 **JNI abort**
+    （`JNI DETECTED ERROR ... can't make objects of type X` → `SIGABRT`），
+    Java 的 catch / UncaughtExceptionHandler 对它完全无效，进程必死。
+    想「一次性扫出所有会崩的源」，就必须让每个源的实例化跑在一个可以随便死的进程里，
+    主进程挂着不受影响。release 包不含这个文件，也不含 Activity 类。
+-->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+
+    <application>
+        <activity
+            android:name="com.aiotvlauncher.probe.SpiderProbeActivity"
+            android:excludeFromRecents="true"
+            android:exported="true"
+            android:launchMode="singleTop"
+            android:noHistory="true"
+            android:process=":probe"
+            android:theme="@android:style/Theme.Translucent.NoTitleBar" />
+    </application>
+
+</manifest>

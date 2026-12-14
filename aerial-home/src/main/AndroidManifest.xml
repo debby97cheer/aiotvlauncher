@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  上游 Aerial 桌面（库模块）的清单。
+
+  这里刻意保持最小：上游原本的 HomeActivity 带 HOME intent-filter，直接合并进来会出现
+  第二个桌面（系统会让我们二选一）。所以库内不声明任何 Activity 作为 launcher；
+  桌面内容由宿主 App 的 Compose 直接调用 app.orchard.tv.ui.home.HomeScreen 渲染。
+
+  上游的屏幕常亮 / 网络状态等权限由宿主（app 模块）清单统一声明。
+-->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android" />

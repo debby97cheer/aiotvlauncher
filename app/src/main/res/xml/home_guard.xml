@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+    桌面守护配置（对齐 Aerial 2.25 实机验证参数）：
+
+    - accessibilityEventTypes="typeWindowStateChanged" (0x20)：精准只订阅窗口切换，零事件噪音；
+    - accessibilityFlags="flagDefault" (1)：上报标准窗口视图层级，确保系统正常分发目标窗口包名/类名；
+    - canRequestFilterKeyEvents="true" (capabilities=8)：允许在 onKeyEvent 中直接拦截遥控器 KEYCODE_HOME；
+    - notificationTimeout="0"：零延迟响应，在原厂桌面（如小米 com.mitv.tvhome）弹出瞬间拉回；
+    - canRetrieveWindowContent="false"：严格保持不读屏幕文字/密码的隐私边界。
+-->
+<accessibility-service xmlns:android="http://schemas.android.com/apk/res/android"
+    android:accessibilityEventTypes="typeWindowStateChanged"
+    android:accessibilityFeedbackType="feedbackGeneric"
+    android:accessibilityFlags="flagDefault"
+    android:canRequestFilterKeyEvents="true"
+    android:canRetrieveWindowContent="false"
+    android:description="@string/home_guard_desc"
+    android:notificationTimeout="0"
+    android:settingsActivity="com.aiotvlauncher.MainActivity" />

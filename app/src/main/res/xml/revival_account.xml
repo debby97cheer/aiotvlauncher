@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 供 RevivalSyncService 所需的空账户类型，不登录任何外部服务。 -->
+<account-authenticator xmlns:android="http://schemas.android.com/apk/res/android"
+    android:accountType="com.aiotvlauncher.oss"
+    android:icon="@mipmap/ic_launcher_aiotv"
+    android:smallIcon="@mipmap/ic_launcher_aiotv"
+    android:label="@string/home_guard_label" />

@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">aiotv 桌面</string>
+    <string name="home_guard_label">aiotv 桌面守护</string>
+    <string name="home_guard_desc">当别的桌面抢到前台时，把 aiotv 桌面切回来。本服务不读取屏幕内容，也不会收集任何信息。</string>
+</resources>

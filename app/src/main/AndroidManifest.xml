@@ -1,0 +1,247 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
+
+    <uses-permission android:name="android.permission.INTERNET" />
+    <!-- 实时语音字幕：麦克风收音 -->
+    <uses-permission android:name="android.permission.RECORD_AUDIO" />
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+    <uses-permission android:name="android.permission.ACCESS_WIFI_STATE" />
+
+    <!--
+        应用桌面「长按图标 → 卸载」。
+        Android 11（API 30）起 ACTION_DELETE 必须持有这条权限，否则系统直接
+        忽略请求、卸载框不弹——表现就是「点了卸载没反应」（真机反馈的问题）。
+        这只是「发起卸载」的许可，最终仍需用户在系统弹框里确认，不是静默卸载。
+    -->
+    <uses-permission android:name="android.permission.REQUEST_DELETE_PACKAGES" />
+    <!-- 应用商店：发起下载 APK 安装与 Android 12+ 同源静默更新 -->
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
+    <uses-permission android:name="android.permission.UPDATE_PACKAGES_WITHOUT_USER_ACTION" />
+
+    <!--
+        ADB 守护：把 adb_enabled / adb_wifi_enabled 写回 1，防止电视固件或用户
+        误操作把调试通道关掉（关掉后就没法 adb 远程维护了）。
+        WRITE_SECURE_SETTINGS 属系统级权限，普通安装拿不到，需要：
+          adb shell pm grant com.aiotvlauncher android.permission.WRITE_SECURE_SETTINGS
+        没授予时守护会静默降级为「只读监测」，不会崩溃。
+    -->
+    <uses-permission
+        android:name="android.permission.WRITE_SECURE_SETTINGS"
+        tools:ignore="ProtectedPermissions" />
+    <!-- 桌面守护：部分老小米（Android 6 com.mitv.tvhome）/ 海信 VIDAA 原厂桌面不向无障碍发窗口事件，
+         通过 UsageStatsManager 读取前台包名兜底，需用户手动开启或 ADB 授权。 -->
+    <uses-permission
+        android:name="android.permission.PACKAGE_USAGE_STATS"
+        tools:ignore="ProtectedPermissions" />
+    <!-- 开机/待机唤醒后从后台拉起桌面所需的系统豁免权限（可选，ADB 或设置授权）。 -->
+    <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
+    <!-- 后台防杀复活同步适配器（RevivalSyncService）：在低内存电视拒绝通知监听时仍可拉起进程。 -->
+    <uses-permission android:name="android.permission.READ_SYNC_SETTINGS" />
+    <uses-permission android:name="android.permission.WRITE_SYNC_SETTINGS" />
+    <uses-permission
+        android:name="android.permission.GET_ACCOUNTS"
+        android:maxSdkVersion="22" />
+    <uses-permission
+        android:name="android.permission.AUTHENTICATE_ACCOUNTS"
+        android:maxSdkVersion="22" />
+
+    <!-- 「开机时打开」：接 BOOT_COMPLETED / LOCKED_BOOT_COMPLETED，恢复桌面守护与开机标记 -->
+    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
+
+    <!--
+        本地小说导入：要读 /sdcard/Download 里的 .txt。
+
+        Android 11（API 30）起分区存储把共享目录收紧了，而 .txt 不在
+        READ_MEDIA_*（那几个只覆盖图片/音频/视频）范围内，所以要么走系统的
+        文件选择器（SAF，每次都要用户点），要么申请「所有文件访问」。
+
+        选后者的理由：电视上没有文件管理器，SAF 在很多 TV 固件里根本打不开，
+        而阅读本地 txt 是明确的核心功能，不是顺带碰一下别人的文件。
+        READ_EXTERNAL_STORAGE 只为兼容 Android 10 及更老的盒子。
+    -->
+    <uses-permission
+        android:name="android.permission.READ_EXTERNAL_STORAGE"
+        android:maxSdkVersion="32" />
+    <uses-permission
+        android:name="android.permission.MANAGE_EXTERNAL_STORAGE"
+        tools:ignore="ScopedStorage" />
+
+    <uses-feature
+        android:name="android.software.leanback"
+        android:required="false" />
+    <uses-feature
+        android:name="android.hardware.touchscreen"
+        android:required="false" />
+
+    <!-- 桌面要枚举所有可启动应用，Android 11+ 包可见性必须显式声明 -->
+    <queries>
+        <intent>
+            <action android:name="android.intent.action.MAIN" />
+            <category android:name="android.intent.category.LAUNCHER" />
+        </intent>
+        <intent>
+            <action android:name="android.intent.action.MAIN" />
+            <category android:name="android.intent.category.LEANBACK_LAUNCHER" />
+        </intent>
+        <!-- 4.2：桌面守护要判断"前台这个包是不是也能当桌面"（HomeGuardService）。
+             Android 11+ 没有这条声明，queryIntentActivities(MAIN+HOME) 只会返回自己，
+             守护里 launcherPackages 恒为空 → 永不触发。LauncherSetup 的候选桌面列表也靠它。 -->
+        <intent>
+            <action android:name="android.intent.action.MAIN" />
+            <category android:name="android.intent.category.HOME" />
+        </intent>
+        <intent>
+            <action android:name="android.intent.action.MAIN" />
+            <category android:name="android.intent.category.COMMON_HOME" />
+        </intent>
+        <intent>
+            <action android:name="android.intent.action.MAIN" />
+            <category android:name="android.intent.category.HOME.CC" />
+        </intent>
+    </queries>
+
+    <application
+        android:name=".AiTvApplication"
+        android:allowBackup="true"
+        android:banner="@drawable/tv_banner"
+        android:icon="@mipmap/ic_launcher_aiotv"
+        android:label="@string/app_name"
+        android:supportsRtl="true"
+        android:usesCleartextTraffic="true"
+        android:networkSecurityConfig="@xml/network_security_config"
+        android:theme="@style/Theme.NextTV">
+
+        <activity
+            android:name=".MainActivity"
+            android:icon="@mipmap/ic_launcher_aiotv"
+            android:configChanges="keyboard|keyboardHidden|navigation|orientation|screenSize|screenLayout|smallestScreenSize|uiMode"
+            android:exported="true"
+            android:launchMode="singleTask"
+            android:screenOrientation="landscape"
+            android:stateNotNeeded="true"
+            android:windowSoftInputMode="adjustResize">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LEANBACK_LAUNCHER" />
+            </intent-filter>
+            <!--
+                桌面（Launcher）能力。参考 aerial-tv 的做法：声明 MAIN + HOME + DEFAULT 之后，
+                系统按主页键会弹出「使用哪个应用」，选本应用再选「始终」即成为默认桌面。
+                原生 Android TV / 大多数盒子上这样就够了；国产电视只认自家桌面时，
+                还需要下面的「桌面守护」无障碍服务（用户手动开启，默认关闭）。
+            -->
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.HOME" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <!-- 国产电视固件（小米/创维/海信等）专用桌面类别 -->
+                <category android:name="android.intent.category.COMMON_HOME" />
+                <category android:name="android.intent.category.HOME.CC" />
+            </intent-filter>
+        </activity>
+
+        <!--
+            开机广播：不在这里起 Activity（Android 10+ 后台启动会被拦），只落标记，
+            由桌面（HOME）首帧执行「开机时打开」。
+        -->
+        <receiver
+            android:name=".service.BootReceiver"
+            android:directBootAware="true"
+            android:enabled="true"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
+                <action android:name="android.intent.action.LOCKED_BOOT_COMPLETED" />
+                <action android:name="android.intent.action.QUICKBOOT_POWERON" />
+            </intent-filter>
+        </receiver>
+
+        <!--
+            桌面守护（对齐 Aerial 2.25 能力声明）：
+            - flagDefault + canRequestFilterKeyEvents=true + notificationTimeout=0；
+            - 拦截遥控器 Home 键 / homekey 广播 / 前台厂商桌面窗口（含 UsageStats 兜底）；
+            - canRetrieveWindowContent=false：绝不读取屏幕文本或通知内容。
+        -->
+        <service
+            android:name=".service.HomeGuardService"
+            android:directBootAware="true"
+            android:exported="true"
+            android:label="@string/home_guard_label"
+            android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE">
+            <intent-filter>
+                <action android:name="android.accessibilityservice.AccessibilityService" />
+            </intent-filter>
+            <meta-data
+                android:name="android.accessibilityservice"
+                android:resource="@xml/home_guard" />
+        </service>
+
+        <!-- 后台防杀复活三件套（对齐 Aerial 2.25）：小米等电视待机强杀第三方应用并清除无障碍后自动拉活并恢复守护。
+             RevivalListener 绝不读取/修改任何通知内容，仅借系统重绑恢复无障碍开关。 -->
+        <service
+            android:name=".service.RevivalListener"
+            android:directBootAware="true"
+            android:exported="true"
+            android:label="@string/home_guard_label"
+            android:permission="android.permission.BIND_NOTIFICATION_LISTENER_SERVICE">
+            <intent-filter>
+                <action android:name="android.service.notification.NotificationListenerService" />
+            </intent-filter>
+        </service>
+
+        <service
+            android:name=".service.RevivalSyncService"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.content.SyncAdapter" />
+            </intent-filter>
+            <meta-data
+                android:name="android.content.SyncAdapter"
+                android:resource="@xml/revival_sync" />
+        </service>
+
+        <service
+            android:name=".service.RevivalAccountService"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.accounts.AccountAuthenticator" />
+            </intent-filter>
+            <meta-data
+                android:name="android.accounts.AccountAuthenticator"
+                android:resource="@xml/revival_account" />
+        </service>
+        <!-- 诊断日志分享：只暴露 files/logs 一个子目录（见 res/xml/file_paths.xml） -->
+        <provider
+            android:name="androidx.core.content.FileProvider"
+            android:authorities="${applicationId}.files"
+            android:exported="false"
+            android:grantUriPermissions="true">
+            <meta-data
+                android:name="android.support.FILE_PROVIDER_PATHS"
+                android:resource="@xml/file_paths" />
+        </provider>
+
+        <!-- 应用商店：PackageInstaller 安装结果回调接收器 -->
+        <receiver
+            android:name=".data.store.StoreInstallReceiver"
+            android:exported="false" />
+
+        <!-- 红果取流诊断探针：仅排障用，用 adb 广播触发（不参与正常播放）。
+             广播 action 为 com.aiotvlauncher.HG_PROBE，附带字符串参数 vid（分集 id）。 -->
+        <receiver
+            android:name=".service.HgProbeReceiver"
+            android:exported="true"
+            android:permission="android.permission.DUMP">
+            <intent-filter>
+                <action android:name="com.aiotvlauncher.HG_PROBE" />
+            </intent-filter>
+        </receiver>
+
+</application>
+
+</manifest>
