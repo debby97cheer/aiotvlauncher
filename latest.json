@@ -1,27 +1,27 @@
 {
-    "versionName":  "1.0.2",
-    "versionCode":  3,
-    "tag":  "v1.0.2",
-    "publishedAt":  "2026-12-14T10:23:42+08:00",
-    "changelog":  "- 开源合规净化与体积精简（v1.0.2）：\n  1) 统一项目许可证为 GPL-3.0 并补充 THIRD_PARTY_NOTICES.md 上游版权归属；\n  2) 彻底移除闭源原生二进制 libpvideo.so（5266 端口改用内置开源 Java 兼容层）、第三方测试插件/JAR 及私有残留代码，安装包体积减小约 3.5 MB；\n  3) 修复部分电视机观看 B 站点击播放黑屏退回应用页的问题，并彻底隔离空壳版 WeBox 目录与清理内置源残留文案。",
+    "versionName":  "1.0.3",
+    "versionCode":  4,
+    "tag":  "v1.0.3",
+    "publishedAt":  "2026-12-15T21:08:42+08:00",
+    "changelog":  "- 修复播放器「缓冲策略」修改后电视端仍固定显示 2 路预读的问题（v1.0.3）：\n  1) 移除低内存电视/盒子上强制将 HLS 并发预读上限锁死为 2 路的硬限制，严格按用户选择的 2/3/4 路并发生效，并按档位分配有界缓存预算防 OOM；\n  2) 放宽低配电视最大点播缓冲至 90 秒，让三档缓冲策略差异真实生效。",
     "apks":  {
                  "arm64-v8a":  {
-                                   "file":  "app_v1.0.2_arm64-v8a.apk",
-                                   "url":  "https://github.com/debby97cheer/aiotvlauncher/releases/download/v1.0.2/app_v1.0.2_arm64-v8a.apk",
-                                   "size":  27656309,
-                                   "sha256":  "32581e810753ce6326f4e05ce9692b59c7972712c82471c7022bd7a1061a47f7"
+                                   "file":  "app_v1.0.3_arm64-v8a.apk",
+                                   "url":  "https://github.com/debby97cheer/aiotvlauncher/releases/download/v1.0.3/app_v1.0.3_arm64-v8a.apk",
+                                   "size":  27657157,
+                                   "sha256":  "0f4766558182958048e1a41baecc77a2b8afe9194db180ee5c4787e72cd6be95"
                                },
                  "armeabi-v7a":  {
-                                     "file":  "app_v1.0.2_armeabi-v7a.apk",
-                                     "url":  "https://github.com/debby97cheer/aiotvlauncher/releases/download/v1.0.2/app_v1.0.2_armeabi-v7a.apk",
-                                     "size":  27017224,
-                                     "sha256":  "13fcae286983e043a0568d338fac93196c4198994b134795f4c448434bb0cf41"
+                                     "file":  "app_v1.0.3_armeabi-v7a.apk",
+                                     "url":  "https://github.com/debby97cheer/aiotvlauncher/releases/download/v1.0.3/app_v1.0.3_armeabi-v7a.apk",
+                                     "size":  27018077,
+                                     "sha256":  "f23038366f58b3ce58f680f9589be618e8967d9073f1f43fcef138301b2254c9"
                                  },
                  "universal":  {
-                                   "file":  "app_v1.0.2_universal.apk",
-                                   "url":  "https://github.com/debby97cheer/aiotvlauncher/releases/download/v1.0.2/app_v1.0.2_universal.apk",
-                                   "size":  39877518,
-                                   "sha256":  "e7a889f830907dd69abd0ac30ace5a4425ba29cf9620138dba5bdaaaa89c4afd"
+                                   "file":  "app_v1.0.3_universal.apk",
+                                   "url":  "https://github.com/debby97cheer/aiotvlauncher/releases/download/v1.0.3/app_v1.0.3_universal.apk",
+                                   "size":  39878375,
+                                   "sha256":  "1227f071739055f7637e6f5bbf2235c8439ff2d65ea6670f463bd214ad014ba6"
                                }
              }
 }
