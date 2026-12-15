@@ -203,7 +203,10 @@ object MusicSourceStore {
     )
 
     fun recommendedLxSources(limit: Int = 2): List<MusicSource> = defs
-        .filter { it.enabled && it.kind == MusicSourceKind.LX_SCRIPT && LxScriptCatalog.isRecommendedKey(it.key) }
+        .filter {
+            it.enabled && it.kind == MusicSourceKind.LX_SCRIPT &&
+                (!it.builtin || LxScriptCatalog.isRecommendedKey(it.key))
+        }
         .take(limit)
         .map { source(it) }
 

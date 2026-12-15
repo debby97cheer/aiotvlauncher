@@ -512,7 +512,8 @@ ${SpiderHostApi.jsPrelude("__nexttv")}
                     } else {
                         headers.entries.firstOrNull { it.key.equals("Content-Type", true) }?.value
                     }
-                    val timeoutMs = init.optInt("timeout", 6_000).coerceIn(2_000, 7_000)
+                    val followRedirects = init.optBoolean("followRedirects", true)
+                    val timeoutMs = init.optInt("timeout", 6_500).coerceIn(2_000, 8_500)
 
                     val raw = Http.requestAnySync(
                         url = url,
@@ -521,12 +522,26 @@ ${SpiderHostApi.jsPrelude("__nexttv")}
                         body = body,
                         contentType = contentType,
                         timeoutMs = timeoutMs,
+                        followRedirects = followRedirects,
                     )
+                    val respHeadersJson = JSONObject()
+                    raw.headers.forEach { (k, v) -> respHeadersJson.put(k, v) }
+                    if (!respHeadersJson.has("content-type") && raw.contentType.isNotBlank()) {
+                        respHeadersJson.put("content-type", raw.contentType)
+                    }
+                    val bodyText = if (raw.contentType.lowercase().let {
+                            it.startsWith("audio/") || it.startsWith("video/") || it.contains("octet-stream")
+                        }
+                    ) {
+                        ""
+                    } else {
+                        String(raw.body, Charsets.UTF_8)
+                    }
                     JSONObject()
                         .put("statusCode", raw.code)
                         .put("statusMessage", if (raw.code in 200..299) "OK" else "HTTP ${raw.code}")
-                        .put("body", String(raw.body, Charsets.UTF_8))
-                        .put("headers", JSONObject().put("content-type", raw.contentType))
+                        .put("body", bodyText)
+                        .put("headers", respHeadersJson)
                         .toString()
                 }.getOrElse { err ->
                     JSONObject()

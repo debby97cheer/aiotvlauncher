@@ -296,6 +296,7 @@
         }
 
         window.__lxHttpPending[reqId] = typeof callback === 'function' ? callback : function () {};
+        var followRedirects = options.follow_max === 0 ? false : true;
         try {
           __nexttv.lxHttpAsync(
             reqId,
@@ -305,6 +306,7 @@
               headers: headers,
               body: body,
               contentType: contentType,
+              followRedirects: followRedirects,
               timeout: Number(options.timeout || 12000)
             })
           );

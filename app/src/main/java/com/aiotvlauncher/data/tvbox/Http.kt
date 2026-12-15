@@ -249,7 +249,12 @@ object Http {
      * 同步请求：给 JS 桥、本地代理、解析服务这些「非协程」调用方用。
      * 这些地方跑在 WebView 的 JS 线程 / ServerSocket 线程上，没法 withContext。
      */
-    data class Raw(val body: ByteArray, val contentType: String, val code: Int)
+    data class Raw(
+        val body: ByteArray,
+        val contentType: String,
+        val code: Int,
+        val headers: Map<String, String> = emptyMap(),
+    )
 
     @JvmOverloads
     fun requestSync(
@@ -321,11 +326,14 @@ object Http {
         body: String? = null,
         contentType: String? = null,
         timeoutMs: Int = 20000,
+        followRedirects: Boolean = true,
     ): Raw {
         val client = baseClient.newBuilder()
             .connectTimeout(timeoutMs.toLong(), TimeUnit.MILLISECONDS)
             .readTimeout(timeoutMs.toLong(), TimeUnit.MILLISECONDS)
             .callTimeout(timeoutMs.toLong(), TimeUnit.MILLISECONDS)
+            .followRedirects(followRedirects)
+            .followSslRedirects(followRedirects)
             // 内网地址绕开系统级代理（否则会拿到外网代理的 502）
             .apply { if (isLocalHost(url)) proxy(Proxy.NO_PROXY) }
             .build()
@@ -337,6 +345,7 @@ object Http {
             .apply { headers.forEach { (k, v) -> header(k, v) } }
         val payload = body.orEmpty()
         when (verb) {
+            "HEAD" -> builder.head()
             "POST", "PUT", "PATCH", "DELETE" -> {
                 val type = contentType
                     ?: if (payload.trimStart().startsWith("{") || payload.trimStart().startsWith("[")) {
@@ -349,12 +358,54 @@ object Http {
             else -> builder.get()
         }
         client.newCall(builder.build()).execute().use { response ->
-            val bytes = response.body?.bytes() ?: ByteArray(0)
             val type = response.header("Content-Type").orEmpty()
-            // 少数站点不带 charset，但正文是 GBK；按 meta 里声明的编码兜一次
-            val text = decodeBody(bytes, type)
-            return Raw(body = text.toByteArray(Charsets.UTF_8), contentType = type, code = response.code)
+            val lowerType = type.lowercase()
+            val respHeaders = LinkedHashMap<String, String>()
+            for (i in 0 until response.headers.size) {
+                val k = response.headers.name(i).lowercase()
+                val v = response.headers.value(i)
+                respHeaders[k] = if (k == "set-cookie" && respHeaders.containsKey(k)) {
+                    "${respHeaders[k]}; $v"
+                } else {
+                    v
+                }
+            }
+            // HEAD 或二进制音视频探活请求绝不把几十 MB 正文全量读进内存，避免电视端 OOM / 超时
+            val isBinaryMedia = lowerType.startsWith("audio/") ||
+                lowerType.startsWith("video/") ||
+                lowerType.contains("octet-stream")
+            val bytes = when {
+                verb == "HEAD" -> ByteArray(0)
+                isBinaryMedia -> readBoundedBytes(response.body, 8 * 1024)
+                else -> readBoundedBytes(response.body, 2 * 1024 * 1024)
+            }
+            val finalBytes = if (isBinaryMedia || verb == "HEAD") {
+                bytes
+            } else {
+                // 少数站点不带 charset，但正文是 GBK；按 meta 里声明的编码兜一次
+                decodeBody(bytes, type).toByteArray(Charsets.UTF_8)
+            }
+            return Raw(
+                body = finalBytes,
+                contentType = type,
+                code = response.code,
+                headers = respHeaders,
+            )
         }
+    }
+
+    private fun readBoundedBytes(body: okhttp3.ResponseBody?, maxBytes: Int): ByteArray {
+        val stream = body?.byteStream() ?: return ByteArray(0)
+        val out = java.io.ByteArrayOutputStream(minOf(maxBytes, 16 * 1024))
+        val buf = ByteArray(4096)
+        var remain = maxBytes
+        while (remain > 0) {
+            val n = stream.read(buf, 0, minOf(buf.size, remain))
+            if (n <= 0) break
+            out.write(buf, 0, n)
+            remain -= n
+        }
+        return out.toByteArray()
     }
 
     private fun decodeBody(bytes: ByteArray, contentType: String): String {

@@ -682,10 +682,84 @@ class BiliMusicSource(private val def: MusicSourceDef) : MusicSource {
         if (kw.isBlank()) return emptyList()
         return runCatching {
             val netease = MusicSourceStore.neteaseSource()
-            val match = netease.search(kw, 1).firstOrNull() ?: return emptyList()
+            val results = netease.search(kw, 1)
+            val expectedMs = track.durationMs?.takeIf { it > 0L }
+            val match = if (expectedMs != null) {
+                results.minByOrNull { cand ->
+                    val d = cand.durationMs?.takeIf { it > 0L } ?: return@minByOrNull Long.MAX_VALUE
+                    kotlin.math.abs(d - expectedMs)
+                }?.takeIf { cand ->
+                    val d = cand.durationMs ?: 0L
+                    d <= 0L || kotlin.math.abs(d - expectedMs) <= 45_000L
+                } ?: results.firstOrNull()
+            } else {
+                results.firstOrNull()
+            } ?: return emptyList()
             netease.lyric(match)
         }.getOrElse { emptyList() }
     }
+}
+
+/**
+ * 第三方音源返回的音频流轻验真器：
+ * 拦截返回 200 HTML 报错页、JSON 错误体、403/404/521 死链及 30 秒短试听片段，
+ * 避免把假链接交给 ExoPlayer 导致起播报错后一路跌落到 B 站兜底。
+ */
+internal object MusicStreamValidator {
+
+    private val BAD_CONTENT_TYPES = listOf("text/html", "application/json", "text/plain", "application/xml")
+
+    fun parseTotalBytes(headers: Map<String, String>): Long {
+        val range = headers["content-range"].orEmpty()
+        val m = Regex("/(\\d+)\\s*$").find(range)
+        if (m != null) return m.groupValues[1].toLongOrNull() ?: 0L
+        return headers["content-length"]?.trim()?.toLongOrNull() ?: 0L
+    }
+
+    fun isAcceptableProbe(
+        code: Int,
+        contentType: String,
+        headers: Map<String, String>,
+        expectedDurationMs: Long?,
+    ): Boolean {
+        // 部分 CDN 不支持 HEAD / Range 返回 405/501，不误杀直接交 ExoPlayer 尝试
+        if (code == 405 || code == 501) return true
+        if (code !in 200..299) return false
+        val ct = contentType.lowercase()
+        if (BAD_CONTENT_TYPES.any { ct.contains(it) }) return false
+        val totalBytes = parseTotalBytes(headers)
+        if (totalBytes > 0L) {
+            if (totalBytes < 120_000L) return false
+            if (expectedDurationMs != null && expectedDurationMs >= 90_000L && totalBytes < 700_000L) {
+                // 正常 1.5 分钟以上歌曲 128k 至少 > 1.4MB；< 700KB 极大概率是 30 秒 VIP 试听片段或占位音频
+                return false
+            }
+        }
+        return true
+    }
+
+    fun probeSync(
+        url: String,
+        headers: Map<String, String>,
+        expectedDurationMs: Long?,
+    ): Boolean = runCatching {
+        val head = Http.requestAnySync(
+            url = url,
+            method = "HEAD",
+            headers = headers,
+            timeoutMs = 2_800,
+        )
+        if (head.code == 405 || head.code == 501 || head.code == 403) {
+            val rangeRes = Http.requestAnySync(
+                url = url,
+                method = "GET",
+                headers = headers + ("Range" to "bytes=0-1023"),
+                timeoutMs = 2_800,
+            )
+            return@runCatching isAcceptableProbe(rangeRes.code, rangeRes.contentType, rangeRes.headers, expectedDurationMs)
+        }
+        isAcceptableProbe(head.code, head.contentType, head.headers, expectedDurationMs)
+    }.getOrDefault(false)
 }
 
 /**
@@ -748,8 +822,10 @@ class LxScriptMusicSource(private val def: MusicSourceDef) : MusicSource {
         val pref = RadMusicPrefs.preferredQualityLabel
         val preferredOrder = when {
             pref.contains("128") -> listOf("128k", "320k")
-            pref.contains("320") -> listOf("320k", "flac", "128k")
-            else -> listOf("flac", "320k", "128k")
+            pref.contains("无损") || pref.contains("FLAC", ignoreCase = true) -> listOf("flac", "320k", "128k")
+            // 「自动最高」与「320K」优先 320k 再试 flac/128k：实测 320k 命中率与首包速度均最高（<1s），
+            // 避免每个音源先花数秒试无损失败再降级。
+            else -> listOf("320k", "flac", "128k")
         }
         val candidates = if (declared.isNotEmpty()) {
             preferredOrder.filter { it in declared }.ifEmpty { declared.take(2) }
@@ -785,17 +861,23 @@ class LxScriptMusicSource(private val def: MusicSourceDef) : MusicSource {
                 .put("musicInfo", musicInfo)
                 .toString()
 
-            val res = JsRuntime.lxRequest(def.key, "wy", "musicUrl", infoJson, timeoutMs = remaining.coerceAtMost(5_500L))
+            val res = JsRuntime.lxRequest(def.key, "wy", "musicUrl", infoJson, timeoutMs = remaining.coerceAtMost(6_500L))
             val url = res.getOrNull()
                 ?.takeIf { it.startsWith("http://", true) || it.startsWith("https://", true) }
             if (!url.isNullOrBlank()) {
-                return ResolvedMusicStream(
-                    url = url,
-                    headers = mapOf(
-                        "User-Agent" to "Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 Chrome/120 Mobile Safari/537.36",
-                    ),
-                    qualityLabel = "${def.name.take(6)} ${q.uppercase()}",
+                val streamHeaders = mapOf(
+                    "User-Agent" to "Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 Chrome/120 Mobile Safari/537.36",
                 )
+                val valid = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                    MusicStreamValidator.probeSync(url, streamHeaders, track.durationMs)
+                }
+                if (valid) {
+                    return ResolvedMusicStream(
+                        url = url,
+                        headers = streamHeaders,
+                        qualityLabel = "${def.name.take(6)} ${q.uppercase()}",
+                    )
+                }
             }
             val errMsg = res.exceptionOrNull()?.message.orEmpty()
             if (errMsg.contains("超时") || errMsg.contains("无法连接") || errMsg.contains("timeout", ignoreCase = true)) {

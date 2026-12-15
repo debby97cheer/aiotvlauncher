@@ -497,8 +497,9 @@ object MusicPlayer {
             }
             var actualSrc = primarySrc
 
-            // 主音源返回空（例如所选脚本后端挂掉或 VIP 受限）时，并行竞速「其他未冷却洛雪优选脚本」与「B站完整音频」，
-            // 网易云直连仅在非 30 秒试听前提下兜底（NeteaseTrialFilter 已拦截 VIP 试听）。
+            // 主音源返回空（例如所选脚本后端挂掉或 VIP 受限）时，分两阶段恢复：
+            // 阶段 1：仅在「其他未冷却洛雪优选音源」之间并行竞速（最多 3 路），绝不让 B 站兜底抢跑；
+            // 阶段 2：全部真音乐源均无可用完整音频时，再回退网易云免费直连与严格时长筛选的 B 站音频兜底。
             val isBiliTrack = track.id.startsWith("BV") || primaryDef?.kind == MusicSourceKind.BILI
             if (stream == null) {
                 data class RaceWin(
@@ -507,67 +508,86 @@ object MusicPlayer {
                     val notice: String,
                     val isBiliFallback: Boolean = false,
                 )
-                val won = kotlinx.coroutines.withTimeoutOrNull(7_500L) {
-                    kotlinx.coroutines.coroutineScope {
-                        val winner = kotlinx.coroutines.CompletableDeferred<RaceWin?>()
-                        val racers = mutableListOf<kotlinx.coroutines.Job>()
-                        if (!isBiliTrack) {
-                            val altLx = MusicSourceStore.recommendedLxSources(5)
-                                .filter { it.key != primarySrc.key && !MusicSourceCooldown.isCooled(it.key) }
-                                .take(2)
-                            altLx.forEach { lx ->
+
+                // 阶段 1：优先竞速其他真实音乐源（确保原版音轨与官方歌词 100% 同步）
+                var won: RaceWin? = if (!isBiliTrack) {
+                    val altLx = MusicSourceStore.recommendedLxSources(6)
+                        .filter { it.key != primarySrc.key && !MusicSourceCooldown.isCooled(it.key) }
+                        .take(3)
+                    if (altLx.isNotEmpty()) {
+                        kotlinx.coroutines.withTimeoutOrNull(6_800L) {
+                            kotlinx.coroutines.coroutineScope {
+                                val winner = kotlinx.coroutines.CompletableDeferred<RaceWin?>()
+                                val racers = altLx.map { lx ->
+                                    launch(kotlinx.coroutines.Dispatchers.IO) {
+                                        val lxStream = runCatching { lx.resolveStream(track) }.getOrNull()
+                                        if (lxStream != null && lxStream.url.isNotBlank()) {
+                                            MusicSourceCooldown.recordSuccess(lx.key)
+                                            winner.complete(
+                                                RaceWin(lxStream, lx, "「${track.title}」已由 ${lx.label} 播放"),
+                                            )
+                                        } else {
+                                            MusicSourceCooldown.recordFailure(lx.key)
+                                        }
+                                    }
+                                }
+                                launch {
+                                    racers.forEach { it.join() }
+                                    winner.complete(null)
+                                }
+                                val picked = winner.await()
+                                racers.forEach { it.cancel() }
+                                picked
+                            }
+                        }
+                    } else null
+                } else null
+
+                // 阶段 2：全部音乐源均受限或未命中时，按「网易云完整免费直连 → 精准时长筛选 B 站音频」兜底
+                if (won == null) {
+                    won = kotlinx.coroutines.withTimeoutOrNull(6_500L) {
+                        kotlinx.coroutines.coroutineScope {
+                            val winner = kotlinx.coroutines.CompletableDeferred<RaceWin?>()
+                            val racers = mutableListOf<kotlinx.coroutines.Job>()
+                            if (!isBiliTrack && primarySrc.key != MusicSourceStore.neteaseSource().key) {
                                 racers += launch(kotlinx.coroutines.Dispatchers.IO) {
-                                    val lxStream = runCatching { lx.resolveStream(track) }.getOrNull()
-                                    if (lxStream != null && lxStream.url.isNotBlank()) {
-                                        MusicSourceCooldown.recordSuccess(lx.key)
+                                    val neteaseStream = runCatching { resolveNeteaseFallback(track) }.getOrNull()
+                                    if (neteaseStream != null && neteaseStream.url.isNotBlank()) {
                                         winner.complete(
-                                            RaceWin(lxStream, lx, "「${track.title}」已由 ${lx.label} 解锁播放"),
+                                            RaceWin(
+                                                neteaseStream,
+                                                MusicSourceStore.neteaseSource(),
+                                                "已切换网易云直连播放「${track.title}」",
+                                            ),
                                         )
-                                    } else {
-                                        MusicSourceCooldown.recordFailure(lx.key)
                                     }
                                 }
                             }
-                        }
-                        if (primarySrc.key != MusicSourceStore.biliSource().key) {
-                            racers += launch(kotlinx.coroutines.Dispatchers.IO) {
-                                val biliStream = runCatching { resolveBiliFallback(track) }.getOrNull()
-                                if (biliStream != null && biliStream.url.isNotBlank()) {
-                                    winner.complete(
-                                        RaceWin(
-                                            biliStream,
-                                            MusicSourceStore.biliSource(),
-                                            "「${track.title}」原音源受限，已通过 B站音频 播放",
-                                            isBiliFallback = true,
-                                        ),
-                                    )
+                            if (primarySrc.key != MusicSourceStore.biliSource().key) {
+                                racers += launch(kotlinx.coroutines.Dispatchers.IO) {
+                                    // 略晚 250ms 给网易云免费原曲先赢，避免免费歌曲也落去 B 站
+                                    if (!isBiliTrack) delay(250)
+                                    val biliStream = runCatching { resolveBiliFallback(track) }.getOrNull()
+                                    if (biliStream != null && biliStream.url.isNotBlank()) {
+                                        winner.complete(
+                                            RaceWin(
+                                                biliStream,
+                                                MusicSourceStore.biliSource(),
+                                                "「${track.title}」已精准匹配 B站音频播放",
+                                                isBiliFallback = true,
+                                            ),
+                                        )
+                                    }
                                 }
                             }
-                        }
-                        if (!isBiliTrack && primarySrc.key != MusicSourceStore.neteaseSource().key) {
-                            racers += launch(kotlinx.coroutines.Dispatchers.IO) {
-                                // 网易云直连延迟 450ms 启动，优先让洛雪 SVIP 脚本与 B 站完整音频抢先胜出；
-                                // 且 NeteaseMusicSource 内部已拦截 30 秒 VIP 试听，只放行完整免费曲目。
-                                delay(450)
-                                val neteaseStream = runCatching { resolveNeteaseFallback(track) }.getOrNull()
-                                if (neteaseStream != null && neteaseStream.url.isNotBlank()) {
-                                    winner.complete(
-                                        RaceWin(
-                                            neteaseStream,
-                                            MusicSourceStore.neteaseSource(),
-                                            "已切换网易云直连播放「${track.title}」",
-                                        ),
-                                    )
-                                }
+                            launch {
+                                racers.forEach { it.join() }
+                                winner.complete(null)
                             }
+                            val picked = winner.await()
+                            racers.forEach { it.cancel() }
+                            picked
                         }
-                        launch {
-                            racers.forEach { it.join() }
-                            winner.complete(null)
-                        }
-                        val picked = winner.await()
-                        racers.forEach { it.cancel() }
-                        picked
                     }
                 }
                 if (won != null) {
@@ -621,14 +641,20 @@ object MusicPlayer {
     }
 
     private suspend fun resolveBiliFallback(track: MusicTrack): ResolvedMusicStream? {
-        val kw = "${cleanBiliTitle(track.title)} ${track.artist.orEmpty()}".trim()
-        if (kw.isBlank()) return null
+        val baseKw = "${cleanBiliTitle(track.title)} ${track.artist.orEmpty()}".trim()
+        if (baseKw.isBlank()) return null
         return runCatching {
             val bili = MusicSourceStore.biliSource()
-            val candidates = bili.search(kw, 1)
-            for (cand in candidates.take(2)) {
-                val s = runCatching { bili.resolveStream(cand) }.getOrNull()
-                if (s != null) return@runCatching s
+            // 先搜「歌名 歌手 无损 音频」优先命中 1:1 纯音频投稿（无 MV 剧情前奏、歌词同步率高），
+            // 若无合格时长匹配再搜「歌名 歌手」并严格经过 BiliMusicMatcher 过滤超长合集/解说/翻唱。
+            val queries = listOf("$baseKw 无损 音频", baseKw)
+            for (q in queries) {
+                val raw = runCatching { bili.search(q, 1) }.getOrDefault(emptyList())
+                val ranked = BiliMusicMatcher.selectBestCandidates(track, raw, maxReturn = 2)
+                for (cand in ranked) {
+                    val s = runCatching { bili.resolveStream(cand) }.getOrNull()
+                    if (s != null) return@runCatching s
+                }
             }
             null
         }.getOrNull()
