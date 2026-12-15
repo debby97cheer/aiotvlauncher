@@ -513,13 +513,12 @@ fun PlayerScreen(request: PlaybackHub.Request, onClose: () -> Unit) {
             )
         } else null
     }
-    val hlsPrefetcher = remember(isLiveStream, lowEndDevice) {
+    val bufferPolicy = PlayerPrefs.bufferPolicy
+    val hlsPrefetcher = remember(isLiveStream, lowEndDevice, bufferPolicy) {
         if (isLiveStream) {
             null
         } else {
-            val policy = PlayerPrefs.bufferPolicy
-            val concurrency = if (lowEndDevice) policy.prefetchConcurrency.coerceAtMost(2) else policy.prefetchConcurrency
-            val cacheBudget = if (lowEndDevice) 14L * 1024 * 1024 else 36L * 1024 * 1024
+            val (concurrency, cacheBudget) = HlsSegmentPrefetcher.resolvePrefetchConfig(bufferPolicy, lowEndDevice)
             HlsSegmentPrefetcher(
                 clientProvider = { playbackClientRef.get() },
                 headersProvider = { request.queue?.headers.orEmpty().ifEmpty { activeHeadersRef.get() } },
@@ -606,7 +605,7 @@ fun PlayerScreen(request: PlaybackHub.Request, onClose: () -> Unit) {
         val policy = PlayerPrefs.bufferPolicy
         val minBuf = if (isLiveStream) 3_000 else policy.minBufferMs
         val maxBuf = if (isLiveStream) 12_000
-        else if (lowEndDevice) policy.maxBufferMs.coerceAtMost(60_000) else policy.maxBufferMs
+        else if (lowEndDevice) policy.maxBufferMs.coerceAtMost(90_000) else policy.maxBufferMs
         val playBuf = if (isLiveStream) 350 else policy.bufferForPlaybackMs
         val rebuf = if (isLiveStream) 900 else policy.bufferForPlaybackAfterRebufferMs
         val targetBytes = if (lowEndDevice) 24 * 1024 * 1024 else 48 * 1024 * 1024

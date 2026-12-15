@@ -203,4 +203,31 @@ class HlsSegmentPrefetcherTest {
             PlaybackHttp.classifyStream("https://s5.maxstream.org/hls/index.m3u8"),
         )
     }
+
+    @Test
+    fun resolvePrefetchConfig_respectsUserBufferPolicyEvenOnLowEndTv() {
+        val speedLow = HlsSegmentPrefetcher.resolvePrefetchConfig(
+            com.aiotvlauncher.data.prefs.PlayerPrefs.BufferPolicy.SPEED,
+            lowEndDevice = true,
+        )
+        val balancedLow = HlsSegmentPrefetcher.resolvePrefetchConfig(
+            com.aiotvlauncher.data.prefs.PlayerPrefs.BufferPolicy.BALANCED,
+            lowEndDevice = true,
+        )
+        val qualityLow = HlsSegmentPrefetcher.resolvePrefetchConfig(
+            com.aiotvlauncher.data.prefs.PlayerPrefs.BufferPolicy.QUALITY,
+            lowEndDevice = true,
+        )
+        assertEquals(2, speedLow.first)
+        assertEquals(3, balancedLow.first)
+        assertEquals(4, qualityLow.first)
+        assertTrue(speedLow.second < balancedLow.second && balancedLow.second < qualityLow.second)
+
+        val qualityHigh = HlsSegmentPrefetcher.resolvePrefetchConfig(
+            com.aiotvlauncher.data.prefs.PlayerPrefs.BufferPolicy.QUALITY,
+            lowEndDevice = false,
+        )
+        assertEquals(4, qualityHigh.first)
+        assertTrue(qualityLow.second < qualityHigh.second)
+    }
 }

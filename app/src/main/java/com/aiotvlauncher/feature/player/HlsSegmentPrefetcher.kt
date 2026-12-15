@@ -441,6 +441,32 @@ internal class HlsSegmentPrefetcher(
         private const val MAX_SINGLE_SEGMENT_BYTES = 12L * 1024 * 1024 // 单片上限 12 MB
         private const val INFLIGHT_JOIN_TIMEOUT_MS = 14_000L
         private const val REWIND_KEEP_SEGMENTS = 2
+
+        /**
+         * 按用户选择的缓冲策略计算实际 HLS 并发路数与内存缓存预算：
+         * 严格尊重用户设置的 2/3/4 路并发（不再在电视/盒子上强行压成 2 路），
+         * 仅通过有界缓存上限（低配 12/16/20MB，高配 24/36/48MB）保证低内存设备不 OOM。
+         */
+        internal fun resolvePrefetchConfig(
+            policy: com.aiotvlauncher.data.prefs.PlayerPrefs.BufferPolicy,
+            lowEndDevice: Boolean,
+        ): Pair<Int, Long> {
+            val concurrency = policy.prefetchConcurrency.coerceIn(1, 4)
+            val cacheMb = if (lowEndDevice) {
+                when (policy) {
+                    com.aiotvlauncher.data.prefs.PlayerPrefs.BufferPolicy.SPEED -> 12L
+                    com.aiotvlauncher.data.prefs.PlayerPrefs.BufferPolicy.BALANCED -> 16L
+                    com.aiotvlauncher.data.prefs.PlayerPrefs.BufferPolicy.QUALITY -> 20L
+                }
+            } else {
+                when (policy) {
+                    com.aiotvlauncher.data.prefs.PlayerPrefs.BufferPolicy.SPEED -> 24L
+                    com.aiotvlauncher.data.prefs.PlayerPrefs.BufferPolicy.BALANCED -> 36L
+                    com.aiotvlauncher.data.prefs.PlayerPrefs.BufferPolicy.QUALITY -> 48L
+                }
+            }
+            return concurrency to (cacheMb * 1024L * 1024L)
+        }
         private const val DEFAULT_UA =
             "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
 
