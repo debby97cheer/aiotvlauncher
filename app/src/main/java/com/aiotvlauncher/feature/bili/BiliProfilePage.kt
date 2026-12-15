@@ -15,8 +15,10 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.LazyGridState
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -32,6 +34,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
@@ -219,6 +222,14 @@ fun BiliProfilePage(
     }
 }
 
+/** 收藏夹跨路由缓存，避免进稿件详情返回后重新加载并跳回顶部。 */
+class BiliFavoritesStateHolder {
+    var folders by mutableStateOf<List<BiliFavFolder>>(emptyList())
+    var selectedFolderId by mutableStateOf(0L)
+    var videos by mutableStateOf<List<BiliVideo>>(emptyList())
+    var page by mutableIntStateOf(1)
+}
+
 /**
  * 收藏夹内容。顶部横向切换收藏夹，下面是与首页一致的 16:9 视频网格，
  * 点卡片直接进稿件详情（可继续播放 / 三连 / 看评论）。
@@ -230,25 +241,26 @@ fun BiliFavoritesPage(
     onBack: () -> Unit,
     onOpenVideo: (BiliVideo) -> Unit,
     onLogin: () -> Unit,
+    gridState: LazyGridState = rememberLazyGridState(),
+    stateHolder: BiliFavoritesStateHolder = remember { BiliFavoritesStateHolder() },
+    restoreFocusKey: String? = null,
+    restoreFocusTick: Int = 0,
 ) {
     val scope = rememberCoroutineScope()
-    var folders by remember { mutableStateOf<List<BiliFavFolder>>(emptyList()) }
-    var selected by remember { mutableStateOf(folderId) }
-    var videos by remember { mutableStateOf<List<BiliVideo>>(emptyList()) }
-    var page by remember { mutableIntStateOf(1) }
     var loading by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
+    val anchorFocus = remember { FocusRequester() }
 
     fun load(reset: Boolean = true) {
         if (loading) return
         loading = true
         error = null
-        val target = if (reset) 1 else page + 1
+        val target = if (reset) 1 else stateHolder.page + 1
         scope.launch {
-            runCatching { BiliSocial.favMedias(selected, target) }
+            runCatching { BiliSocial.favMedias(stateHolder.selectedFolderId, target) }
                 .onSuccess { list ->
-                    videos = if (reset) list else (videos + list).distinctBy { it.bvid }
-                    if (reset) page = 1 else page = target
+                    stateHolder.videos = if (reset) list else (stateHolder.videos + list).distinctBy { it.bvid }
+                    stateHolder.page = if (reset) 1 else target
                     if (list.isEmpty() && reset) error = "这个收藏夹暂时是空的"
                 }
                 .onFailure { error = it.message ?: "收藏夹读取失败" }
@@ -256,12 +268,41 @@ fun BiliFavoritesPage(
         }
     }
 
-    LaunchedEffect(Unit) {
+    LaunchedEffect(folderId, BiliSettings.isLoggedIn) {
         if (!BiliSettings.isLoggedIn) return@LaunchedEffect
-        folders = runCatching { BiliSocial.favFolders() }.getOrDefault(emptyList())
-        if (selected <= 0) selected = folders.firstOrNull()?.id ?: 0L
-        if (selected > 0) load() else error = "账号里还没有收藏夹"
+        if (stateHolder.folders.isEmpty()) {
+            stateHolder.folders = runCatching { BiliSocial.favFolders() }.getOrDefault(emptyList())
+        }
+        val desiredId = when {
+            folderId > 0L -> folderId
+            stateHolder.selectedFolderId > 0L -> stateHolder.selectedFolderId
+            else -> stateHolder.folders.firstOrNull()?.id ?: 0L
+        }
+        val switchedFolder = desiredId != stateHolder.selectedFolderId
+        if (switchedFolder) {
+            stateHolder.selectedFolderId = desiredId
+            stateHolder.videos = emptyList()
+            stateHolder.page = 1
+            runCatching { gridState.scrollToItem(0) }
+        }
+        if (stateHolder.selectedFolderId > 0L) {
+            if (switchedFolder || stateHolder.videos.isEmpty()) load(reset = true)
+        } else {
+            error = "账号里还没有收藏夹"
+        }
     }
+
+    val folders = stateHolder.folders
+    val selected = stateHolder.selectedFolderId
+    val videos = stateHolder.videos
+
+    RestoreGridItemFocus(
+        gridState = gridState,
+        keys = videos.map { it.bvid },
+        targetKey = restoreFocusKey,
+        tick = restoreFocusTick,
+        focusRequester = anchorFocus,
+    )
 
     Column(Modifier.fillMaxSize()) {
         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -274,7 +315,10 @@ fun BiliFavoritesPage(
                 fontWeight = FontWeight.SemiBold,
             )
             Spacer(Modifier.weight(1f))
-            SmallButton(if (loading) "读取中…" else "刷新") { load() }
+            SmallButton(if (loading) "读取中…" else "刷新") {
+                scope.launch { runCatching { gridState.scrollToItem(0) } }
+                load(reset = true)
+            }
         }
         Spacer(Modifier.height(8.dp))
 
@@ -298,10 +342,12 @@ fun BiliFavoritesPage(
                         selected = f.id == selected,
                     ) {
                         if (selected != f.id) {
-                            selected = f.id
-                            videos = emptyList()
+                            stateHolder.selectedFolderId = f.id
+                            stateHolder.videos = emptyList()
+                            stateHolder.page = 1
                             error = null
-                            load()
+                            scope.launch { runCatching { gridState.scrollToItem(0) } }
+                            load(reset = true)
                         }
                     }
                 }
@@ -311,6 +357,7 @@ fun BiliFavoritesPage(
         when {
             videos.isEmpty() -> BiliHint(error ?: if (loading) "正在读取收藏…" else "这里还没有内容")
             else -> LazyVerticalGrid(
+                state = gridState,
                 columns = GridCells.Fixed(if (com.aiotvlauncher.ui.theme.Metrics.compact()) 2 else 4),
                 modifier = Modifier.fillMaxSize(),
                 contentPadding = PaddingValues(bottom = 16.dp),
@@ -318,7 +365,11 @@ fun BiliFavoritesPage(
                 verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
                 items(videos, key = { it.bvid }) { v ->
-                    BiliVideoCard(video = v, onClick = { onOpenVideo(v) })
+                    BiliVideoCard(
+                        video = v,
+                        focusRequester = if (v.bvid == restoreFocusKey) anchorFocus else null,
+                        onClick = { onOpenVideo(v) },
+                    )
                 }
             }
         }

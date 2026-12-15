@@ -15,12 +15,20 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.foundation.lazy.grid.LazyGridState
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
@@ -35,6 +43,7 @@ import com.aiotvlauncher.data.bili.formatBiliDuration
 import com.aiotvlauncher.data.bili.formatCount
 import com.aiotvlauncher.ui.components.FocusableTile
 import com.aiotvlauncher.ui.theme.Palette
+import kotlinx.coroutines.delay
 
 /**
  * BiliSail（晴湾）深色视觉规范色板：
@@ -63,6 +72,7 @@ fun BiliVideoCard(
     showStats: Boolean = true,
     onClick: () -> Unit,
     onLongClick: (() -> Unit)? = null,
+    focusRequester: FocusRequester? = null,
 ) {
     val aspect = BiliSettings.coverRatio.ratio
     val bottomGrad = remember {
@@ -78,6 +88,7 @@ fun BiliVideoCard(
         focusedBorderColor = BiliColors.Pink,
         onClick = onClick,
         onLongClick = onLongClick,
+        focusRequester = focusRequester,
     ) {
         Column {
             Box(
@@ -362,4 +373,69 @@ fun BiliSettingSection(text: String) {
         fontWeight = FontWeight.SemiBold,
         modifier = Modifier.padding(top = 12.dp, bottom = 6.dp),
     )
+}
+
+/**
+ * 从视频播放页或稿件详情页返回海报墙网格时，保持原滚动位置并把遥控器焦点精准还给原视频卡片。
+ * 仅在 [tick] 递增时消费一次，避免翻页加载更多数据时误把焦点拽回旧位置。
+ */
+@Composable
+internal fun RestoreGridItemFocus(
+    gridState: LazyGridState,
+    keys: List<String>,
+    targetKey: String?,
+    tick: Int,
+    focusRequester: FocusRequester,
+) {
+    var consumedTick by remember { mutableIntStateOf(0) }
+    LaunchedEffect(tick, targetKey, keys.isNotEmpty()) {
+        if (tick <= 0 || tick == consumedTick || targetKey.isNullOrBlank() || keys.isEmpty()) {
+            return@LaunchedEffect
+        }
+        val targetIdx = keys.indexOf(targetKey)
+        consumedTick = tick
+        if (targetIdx < 0) return@LaunchedEffect
+        withFrameNanos { }
+        val visible = gridState.layoutInfo.visibleItemsInfo.any { it.index == targetIdx }
+        if (!visible) {
+            runCatching { gridState.scrollToItem(targetIdx) }
+            withFrameNanos { }
+        }
+        for (attempt in 0 until 3) {
+            delay(if (attempt == 0) 50L else 70L)
+            if (runCatching { focusRequester.requestFocus(); true }.getOrDefault(false)) break
+        }
+    }
+}
+
+/**
+ * 纵向列表版焦点与位置恢复（用于动态页返回）。
+ */
+@Composable
+internal fun RestoreListItemFocus(
+    listState: LazyListState,
+    keys: List<String>,
+    targetKey: String?,
+    tick: Int,
+    focusRequester: FocusRequester,
+) {
+    var consumedTick by remember { mutableIntStateOf(0) }
+    LaunchedEffect(tick, targetKey, keys.isNotEmpty()) {
+        if (tick <= 0 || tick == consumedTick || targetKey.isNullOrBlank() || keys.isEmpty()) {
+            return@LaunchedEffect
+        }
+        val targetIdx = keys.indexOf(targetKey)
+        consumedTick = tick
+        if (targetIdx < 0) return@LaunchedEffect
+        withFrameNanos { }
+        val visible = listState.layoutInfo.visibleItemsInfo.any { it.index == targetIdx }
+        if (!visible) {
+            runCatching { listState.scrollToItem(targetIdx) }
+            withFrameNanos { }
+        }
+        for (attempt in 0 until 3) {
+            delay(if (attempt == 0) 50L else 70L)
+            if (runCatching { focusRequester.requestFocus(); true }.getOrDefault(false)) break
+        }
+    }
 }

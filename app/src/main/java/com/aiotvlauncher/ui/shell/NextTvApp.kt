@@ -927,6 +927,8 @@ fun NextTvApp() {
             onDispose { chromeLifecycle.lifecycle.removeObserver(observer) }
         }
 
+        var wasPlayerOpen by remember { mutableStateOf(false) }
+
         LaunchedEffect(
             playerOpen,
             modalOpen,
@@ -941,6 +943,12 @@ fun NextTvApp() {
             selected,
             searchOpen,
         ) {
+            if (wasPlayerOpen && !playerOpen) {
+                // 退出全屏播放器恢复顶栏时禁止顶栏自动抢焦点，
+                // 让底层页面（如 B 站详情页/海报墙原卡片）自行保持或恢复焦点。
+                navFocusArmed = false
+            }
+            wasPlayerOpen = playerOpen
             val holds = buildMap {
                 if (playerOpen) put("player", false)
                 if (modalOpen) put("modal", false)

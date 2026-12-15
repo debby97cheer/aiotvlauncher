@@ -14,7 +14,9 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
@@ -28,6 +30,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
@@ -44,6 +47,14 @@ import com.aiotvlauncher.ui.components.FocusableTile
 import com.aiotvlauncher.ui.theme.Palette
 import kotlinx.coroutines.launch
 
+/** 动态页跨路由缓存，进入详情页返回时不清空列表也不回到顶部。 */
+class BiliDynamicStateHolder {
+    var items by mutableStateOf<List<BiliDynamic>>(emptyList())
+    var offset by mutableStateOf<String?>(null)
+    var hasMore by mutableStateOf(false)
+    var loaded by mutableStateOf(false)
+}
+
 /**
  * 「我的动态」：登录后拉 `feed/all`，把视频动态和纯文字动态统一成一张卡片。
  *
@@ -53,27 +64,30 @@ import kotlinx.coroutines.launch
 @Composable
 fun BiliDynamicPage(
     onBack: () -> Unit,
-    onOpenVideo: (BiliVideo) -> Unit,
+    onOpenVideo: (BiliVideo, String) -> Unit,
     onLogin: () -> Unit,
+    listState: LazyListState = rememberLazyListState(),
+    stateHolder: BiliDynamicStateHolder = remember { BiliDynamicStateHolder() },
+    restoreFocusKey: String? = null,
+    restoreFocusTick: Int = 0,
 ) {
     val scope = rememberCoroutineScope()
-    var items by remember { mutableStateOf<List<BiliDynamic>>(emptyList()) }
-    var offset by remember { mutableStateOf<String?>(null) }
-    var hasMore by remember { mutableStateOf(false) }
     var loading by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
     var reload by remember { mutableStateOf(0) }
+    val anchorFocus = remember { FocusRequester() }
 
     fun load(more: Boolean = false) {
         if (loading) return
         loading = true
         error = null
         scope.launch {
-            runCatching { BiliSocial.dynamicFeed(if (more) offset else null) }
+            runCatching { BiliSocial.dynamicFeed(if (more) stateHolder.offset else null) }
                 .onSuccess { p ->
-                    items = if (more) (items + p.items).distinctBy { it.id } else p.items
-                    offset = p.offset
-                    hasMore = p.hasMore
+                    stateHolder.items = if (more) (stateHolder.items + p.items).distinctBy { it.id } else p.items
+                    stateHolder.offset = p.offset
+                    stateHolder.hasMore = p.hasMore
+                    stateHolder.loaded = true
                     if (p.items.isEmpty() && !more) error = "暂时没有新动态"
                 }
                 .onFailure { error = it.message ?: "动态加载失败" }
@@ -82,10 +96,34 @@ fun BiliDynamicPage(
     }
 
     LaunchedEffect(BiliSettings.isLoggedIn, reload) {
-        items = emptyList()
-        offset = null
-        if (BiliSettings.isLoggedIn) load() else error = null
+        if (!BiliSettings.isLoggedIn) {
+            stateHolder.items = emptyList()
+            stateHolder.offset = null
+            stateHolder.hasMore = false
+            stateHolder.loaded = false
+            error = null
+            return@LaunchedEffect
+        }
+        if (reload > 0 || !stateHolder.loaded) {
+            if (reload > 0) {
+                stateHolder.items = emptyList()
+                stateHolder.offset = null
+                stateHolder.hasMore = false
+                runCatching { listState.scrollToItem(0) }
+            }
+            load()
+        }
     }
+
+    val items = stateHolder.items
+    val hasMore = stateHolder.hasMore
+    RestoreListItemFocus(
+        listState = listState,
+        keys = items.map { it.id },
+        targetKey = restoreFocusKey,
+        tick = restoreFocusTick,
+        focusRequester = anchorFocus,
+    )
 
     Column(Modifier.fillMaxSize()) {
         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -114,11 +152,16 @@ fun BiliDynamicPage(
                 }
             }
             else -> LazyColumn(
-                Modifier.fillMaxSize(),
+                state = listState,
+                modifier = Modifier.fillMaxSize(),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 items(items, key = { it.id }) { d ->
-                    BiliDynamicCard(d, onOpenVideo)
+                    BiliDynamicCard(
+                        d = d,
+                        focusRequester = if (d.id == restoreFocusKey) anchorFocus else null,
+                        onOpenVideo = { video -> onOpenVideo(video, d.id) },
+                    )
                 }
                 if (hasMore) {
                     item {
@@ -133,7 +176,11 @@ fun BiliDynamicPage(
 }
 
 @Composable
-private fun BiliDynamicCard(d: BiliDynamic, onOpenVideo: (BiliVideo) -> Unit) {
+private fun BiliDynamicCard(
+    d: BiliDynamic,
+    focusRequester: FocusRequester? = null,
+    onOpenVideo: (BiliVideo) -> Unit,
+) {
     FocusableTile(
         modifier = Modifier.fillMaxWidth(),
         corner = 12.dp,
@@ -141,6 +188,7 @@ private fun BiliDynamicCard(d: BiliDynamic, onOpenVideo: (BiliVideo) -> Unit) {
         focusedColor = Palette.SurfaceFocus,
         borderColor = Palette.Hairline,
         focusedBorderColor = Palette.FocusRing,
+        focusRequester = focusRequester,
         onClick = { d.video?.let(onOpenVideo) },
     ) {
         Row(Modifier.fillMaxWidth().padding(12.dp)) {

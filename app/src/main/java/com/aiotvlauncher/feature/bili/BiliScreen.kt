@@ -25,9 +25,12 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
+import androidx.compose.foundation.lazy.grid.LazyGridState
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -161,9 +164,25 @@ fun BiliScreen(modifier: Modifier = Modifier) {
     var liveLoading by remember { mutableStateOf(false) }
 
     var mineSub by remember { mutableStateOf(BiliMineSub.HISTORY) }
+    var loadedMineSub by remember { mutableStateOf<BiliMineSub?>(null) }
     var mineList by remember { mutableStateOf<List<BiliVideo>>(emptyList()) }
     var mineLoading by remember { mutableStateOf(false) }
     var mineError by remember { mutableStateOf<String?>(null) }
+
+    val navStack = remember { BiliReturnStack() }
+    var restoreTargetRoute by remember { mutableStateOf<BiliRoute?>(null) }
+    var restoreFocusTick by remember { mutableIntStateOf(0) }
+    var playerClosedTick by remember { mutableIntStateOf(0) }
+
+    // 提升所有海报墙与列表的滚动状态到 BiliScreen 顶层，进出详情页或播放器后绝不重置回顶部
+    val homeGridState = rememberLazyGridState()
+    val liveGridState = rememberLazyGridState()
+    val mineGridState = rememberLazyGridState()
+    val searchGridState = rememberLazyGridState()
+    val dynamicListState = rememberLazyListState()
+    val dynamicStateHolder = remember { BiliDynamicStateHolder() }
+    val favoritesGridState = rememberLazyGridState()
+    val favoritesStateHolder = remember { BiliFavoritesStateHolder() }
 
     var keyword by remember { mutableStateOf("") }
     var searchOrder by remember { mutableStateOf("totalrank") }
@@ -264,6 +283,11 @@ fun BiliScreen(modifier: Modifier = Modifier) {
         if (clean.isEmpty()) return
         keyword = clean
         BiliSettings.recordSearch(clean)
+        if (targetPage == 1) {
+            navStack.clearAnchor(BiliRoute.Search)
+            if (restoreTargetRoute == BiliRoute.Search) restoreTargetRoute = null
+            scope.launch { runCatching { searchGridState.scrollToItem(0) } }
+        }
         route = BiliRoute.Search
         searching = true
         error = null
@@ -429,14 +453,34 @@ fun BiliScreen(modifier: Modifier = Modifier) {
     LaunchedEffect(route) {
         when (route) {
             BiliRoute.Live -> if (liveRooms.isEmpty()) loadLive()
-            BiliRoute.Mine -> loadMine()
             BiliRoute.Search -> if (hotWords.isEmpty()) hotWords = BiliApi.searchTrending()
             else -> Unit
         }
     }
 
-    LaunchedEffect(route, mineSub) {
-        if (route == BiliRoute.Mine && mineSub != BiliMineSub.FAVORITES) loadMine()
+    LaunchedEffect(route, mineSub, BiliSettings.isLoggedIn) {
+        if (!BiliSettings.isLoggedIn) {
+            loadedMineSub = null
+        }
+        if (route == BiliRoute.Mine && mineSub != BiliMineSub.FAVORITES) {
+            if (loadedMineSub != mineSub || (mineList.isEmpty() && mineError == null)) {
+                loadedMineSub = mineSub
+                loadMine()
+            }
+        }
+    }
+
+    val playerOpen = PlaybackHub.request != null
+    var wasPlayerOpen by remember { mutableStateOf(false) }
+    LaunchedEffect(playerOpen) {
+        if (wasPlayerOpen && !playerOpen) {
+            playerClosedTick++
+            if (route !is BiliRoute.Detail && navStack.anchorFor(route) != null) {
+                restoreTargetRoute = route
+                restoreFocusTick++
+            }
+        }
+        wasPlayerOpen = playerOpen
     }
 
     LaunchedEffect(Unit) {
@@ -444,6 +488,8 @@ fun BiliScreen(modifier: Modifier = Modifier) {
             .filterNotNull()
             .collect { video ->
                 BiliSearchHub.consume()
+                navStack.push(route, video.bvid)
+                restoreTargetRoute = null
                 route = BiliRoute.Detail(video)
             }
     }
@@ -455,15 +501,47 @@ fun BiliScreen(modifier: Modifier = Modifier) {
         }
     }
 
-    fun backToHome() {
+    fun navigatePrimary(target: BiliRoute) {
+        navStack.clearStack()
+        restoreTargetRoute = null
+        if (target == BiliRoute.Search && keyword.isBlank()) searchOpen = true
+        route = target
+    }
+
+    fun openDetail(source: BiliRoute, video: BiliVideo, anchorKey: String = video.bvid) {
+        navStack.push(source, anchorKey)
+        restoreTargetRoute = null
+        route = BiliRoute.Detail(video)
+    }
+
+    fun openDirectPlay(source: BiliRoute, video: BiliVideo, cid: Long) {
+        navStack.recordAnchor(source, video.bvid)
+        playVideo(video, cid)
+    }
+
+    fun resetHomeScroll() {
+        navStack.clearAnchor(BiliRoute.Home)
+        if (restoreTargetRoute == BiliRoute.Home) restoreTargetRoute = null
+        scope.launch { runCatching { homeGridState.scrollToItem(0) } }
+    }
+
+    fun backToPrevious() {
         if (route is BiliRoute.Detail && com.aiotvlauncher.feature.search.SearchReturnHub.consume()) return
-        route = BiliRoute.Home
+        val target = navStack.popOrHome()
+        route = target
+        if (navStack.anchorFor(target) != null) {
+            restoreTargetRoute = target
+            restoreFocusTick++
+        } else {
+            restoreTargetRoute = null
+        }
     }
 
     BackHandler(enabled = route != BiliRoute.Home) {
         when (val current = route) {
             is BiliRoute.Comments -> route = BiliRoute.Detail(current.video)
-            else -> backToHome()
+            is BiliRoute.Detail, is BiliRoute.Favorites -> backToPrevious()
+            else -> navigatePrimary(BiliRoute.Home)
         }
     }
 
@@ -492,12 +570,15 @@ fun BiliScreen(modifier: Modifier = Modifier) {
                     current = route,
                     topInset = navTopInset,
                     bottomInset = navBottomInset,
-                    onNavigate = { target ->
-                        if (target == BiliRoute.Search && keyword.isBlank()) searchOpen = true
-                        route = target
-                    },
+                    onNavigate = { target -> navigatePrimary(target) },
                     onAccount = {
-                        if (BiliSettings.isLoggedIn) route = BiliRoute.Profile else loginOpen = true
+                        if (BiliSettings.isLoggedIn) {
+                            navStack.clearStack()
+                            restoreTargetRoute = null
+                            route = BiliRoute.Profile
+                        } else {
+                            loginOpen = true
+                        }
                     },
                 )
             }
@@ -528,8 +609,7 @@ fun BiliScreen(modifier: Modifier = Modifier) {
                         )
                         items(navs, key = { it.second }) { (dest, label) ->
                             BiliChip(label, selected = route == dest) {
-                                if (dest == BiliRoute.Search && keyword.isBlank()) searchOpen = true
-                                route = dest
+                                navigatePrimary(dest)
                             }
                         }
                     }
@@ -561,54 +641,79 @@ fun BiliScreen(modifier: Modifier = Modifier) {
                             videos = videos,
                             loading = loading,
                             error = error,
+                            gridState = homeGridState,
+                            restoreFocusKey = navStack.anchorFor(BiliRoute.Home),
+                            restoreFocusTick = if (restoreTargetRoute == BiliRoute.Home) restoreFocusTick else 0,
                             onSelectChannel = { ch ->
                                 channel = ch
                                 page = 1
                                 videos = emptyList()
+                                resetHomeScroll()
                             },
                             onSelectPopularSub = { sub ->
                                 popularSub = sub
                                 page = 1
                                 videos = emptyList()
+                                resetHomeScroll()
                             },
                             onSelectRegion = { key ->
                                 selectedRegionKey = key
                                 page = 1
                                 videos = emptyList()
+                                resetHomeScroll()
                             },
                             onSelectCinema = { t ->
                                 cinemaType = t
                                 page = 1
                                 videos = emptyList()
+                                resetHomeScroll()
                             },
                             onSelectWeekly = { num ->
                                 weeklyIssue = num
                                 page = 1
                                 videos = emptyList()
+                                resetHomeScroll()
                             },
-                            onRefresh = { loadHomeFeed(1, append = false) },
+                            onRefresh = {
+                                resetHomeScroll()
+                                if (page != 1) page = 1 else loadHomeFeed(1, append = false)
+                            },
                             onLoadMore = { page += 1 },
                             onOpenVideo = { v ->
                                 if (v.liveRoomId > 0L || v.seasonId > 0L) {
-                                    playVideo(v, v.cid)
+                                    openDirectPlay(BiliRoute.Home, v, v.cid)
                                 } else {
-                                    route = BiliRoute.Detail(v)
+                                    openDetail(BiliRoute.Home, v)
                                 }
                             },
                             onOpenSearch = { searchOpen = true },
                         )
 
                         BiliRoute.Dynamic -> BiliDynamicPage(
-                            onBack = { route = BiliRoute.Home },
-                            onOpenVideo = { route = BiliRoute.Detail(it) },
+                            onBack = { navigatePrimary(BiliRoute.Home) },
+                            onOpenVideo = { video, dynamicId ->
+                                openDetail(BiliRoute.Dynamic, video, anchorKey = dynamicId)
+                            },
                             onLogin = { loginOpen = true },
+                            listState = dynamicListState,
+                            stateHolder = dynamicStateHolder,
+                            restoreFocusKey = navStack.anchorFor(BiliRoute.Dynamic),
+                            restoreFocusTick = if (restoreTargetRoute == BiliRoute.Dynamic) restoreFocusTick else 0,
                         )
 
                         BiliRoute.Live -> BiliSailLivePane(
                             rooms = liveRooms,
                             loading = liveLoading,
-                            onRefresh = { loadLive() },
-                            onOpenRoom = { playVideo(it, 0L) },
+                            gridState = liveGridState,
+                            restoreFocusKey = navStack.anchorFor(BiliRoute.Live),
+                            restoreFocusTick = if (restoreTargetRoute == BiliRoute.Live) restoreFocusTick else 0,
+                            onRefresh = {
+                                navStack.clearAnchor(BiliRoute.Live)
+                                if (restoreTargetRoute == BiliRoute.Live) restoreTargetRoute = null
+                                scope.launch { runCatching { liveGridState.scrollToItem(0) } }
+                                loadLive()
+                            },
+                            onOpenRoom = { openDirectPlay(BiliRoute.Live, it, 0L) },
                         )
 
                         BiliRoute.Mine -> BiliSailMinePane(
@@ -616,11 +721,34 @@ fun BiliScreen(modifier: Modifier = Modifier) {
                             items = mineList,
                             loading = mineLoading,
                             error = mineError,
-                            onSelectSub = { mineSub = it },
-                            onOpenVideo = { route = BiliRoute.Detail(it) },
-                            onOpenFavorites = { fid, title -> route = BiliRoute.Favorites(fid, title) },
+                            gridState = mineGridState,
+                            restoreFocusKey = navStack.anchorFor(BiliRoute.Mine),
+                            restoreFocusTick = if (restoreTargetRoute == BiliRoute.Mine) restoreFocusTick else 0,
+                            onSelectSub = {
+                                if (mineSub != it) {
+                                    mineSub = it
+                                    loadedMineSub = null
+                                    mineList = emptyList()
+                                    mineError = null
+                                    navStack.clearAnchor(BiliRoute.Mine)
+                                    if (restoreTargetRoute == BiliRoute.Mine) restoreTargetRoute = null
+                                    scope.launch { runCatching { mineGridState.scrollToItem(0) } }
+                                }
+                            },
+                            onOpenVideo = { openDetail(BiliRoute.Mine, it) },
+                            onOpenFavorites = { fid, title ->
+                                navStack.push(BiliRoute.Mine)
+                                restoreTargetRoute = null
+                                route = BiliRoute.Favorites(fid, title)
+                            },
                             onLogin = { loginOpen = true },
-                            onRefresh = { loadMine() },
+                            onRefresh = {
+                                navStack.clearAnchor(BiliRoute.Mine)
+                                if (restoreTargetRoute == BiliRoute.Mine) restoreTargetRoute = null
+                                scope.launch { runCatching { mineGridState.scrollToItem(0) } }
+                                loadedMineSub = mineSub
+                                loadMine()
+                            },
                         )
 
                         BiliRoute.Search -> BiliSailSearchPane(
@@ -631,6 +759,9 @@ fun BiliScreen(modifier: Modifier = Modifier) {
                             results = searchResults,
                             searching = searching,
                             error = error,
+                            gridState = searchGridState,
+                            restoreFocusKey = navStack.anchorFor(BiliRoute.Search),
+                            restoreFocusTick = if (restoreTargetRoute == BiliRoute.Search) restoreFocusTick else 0,
                             onEditQuery = { searchOpen = true },
                             onSelectOrder = {
                                 searchOrder = it
@@ -642,27 +773,38 @@ fun BiliScreen(modifier: Modifier = Modifier) {
                             },
                             onPickKeyword = { runSearch(it, 1) },
                             onClearHistory = { BiliSettings.clearSearchHistory() },
-                            onOpenVideo = { route = BiliRoute.Detail(it) },
+                            onOpenVideo = { openDetail(BiliRoute.Search, it) },
                         )
 
                         BiliRoute.Profile -> BiliProfilePage(
-                            onBack = { route = BiliRoute.Home },
-                            onFavorites = { id, title -> route = BiliRoute.Favorites(id, title) },
-                            onDynamic = { route = BiliRoute.Dynamic },
+                            onBack = { navigatePrimary(BiliRoute.Home) },
+                            onFavorites = { id, title ->
+                                navStack.push(BiliRoute.Profile)
+                                restoreTargetRoute = null
+                                route = BiliRoute.Favorites(id, title)
+                            },
+                            onDynamic = { navigatePrimary(BiliRoute.Dynamic) },
                             onSwitchAccount = { BiliSettings.logout(); loginOpen = true },
                         )
 
                         is BiliRoute.Favorites -> BiliFavoritesPage(
                             folderId = r.folderId,
                             title = r.title,
-                            onBack = { route = BiliRoute.Mine },
-                            onOpenVideo = { route = BiliRoute.Detail(it) },
+                            onBack = { backToPrevious() },
+                            onOpenVideo = { openDetail(r, it) },
                             onLogin = { loginOpen = true },
+                            gridState = favoritesGridState,
+                            stateHolder = favoritesStateHolder,
+                            restoreFocusKey = navStack.anchorFor(r),
+                            restoreFocusTick = if (restoreTargetRoute == r) restoreFocusTick else 0,
                         )
 
                         BiliRoute.Settings -> BiliSettingsPage(
-                            onBack = { route = BiliRoute.Home },
-                            onSettingsChanged = { loadHomeFeed(1, append = false) },
+                            onBack = { navigatePrimary(BiliRoute.Home) },
+                            onSettingsChanged = {
+                                resetHomeScroll()
+                                if (page != 1) page = 1 else loadHomeFeed(1, append = false)
+                            },
                             editText = { title, hint, initial, onSave ->
                                 editRequest = BiliEditRequest(title, hint, initial, onSave)
                             },
@@ -676,12 +818,13 @@ fun BiliScreen(modifier: Modifier = Modifier) {
                             wide = wide,
                             resolving = resolving,
                             playError = playError,
+                            playerClosedTick = playerClosedTick,
                             onRetryPlay = {
                                 lastPlay?.let { (v, c, p) -> playVideo(v, c, p) }
                             },
-                            onBack = { backToHome() },
+                            onBack = { backToPrevious() },
                             onPlay = { v, cid, part, durSec -> playVideo(v, cid, part, durSec) },
-                            onOpenRelated = { rel -> route = BiliRoute.Detail(rel) },
+                            onOpenRelated = { rel -> openDetail(r, rel) },
                             onFullComments = { aid, t -> route = BiliRoute.Comments(r.video, aid, t) },
                             onLogin = { loginOpen = true },
                         )
@@ -869,6 +1012,9 @@ private fun BiliSailHomePane(
     videos: List<BiliVideo>,
     loading: Boolean,
     error: String?,
+    gridState: LazyGridState,
+    restoreFocusKey: String?,
+    restoreFocusTick: Int,
     onSelectChannel: (BiliChannel) -> Unit,
     onSelectPopularSub: (BiliPopularSub) -> Unit,
     onSelectRegion: (String) -> Unit,
@@ -880,6 +1026,14 @@ private fun BiliSailHomePane(
     onOpenSearch: () -> Unit,
 ) {
     val cols = BiliSettings.gridColumns
+    val anchorFocus = remember { FocusRequester() }
+    RestoreGridItemFocus(
+        gridState = gridState,
+        keys = videos.map { it.bvid },
+        targetKey = restoreFocusKey,
+        tick = restoreFocusTick,
+        focusRequester = anchorFocus,
+    )
     Column(Modifier.fillMaxSize()) {
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -950,6 +1104,7 @@ private fun BiliSailHomePane(
             }
             else -> {
                 LazyVerticalGrid(
+                    state = gridState,
                     columns = GridCells.Fixed(cols),
                     modifier = Modifier.weight(1f),
                     verticalArrangement = Arrangement.spacedBy(12.dp),
@@ -960,6 +1115,7 @@ private fun BiliSailHomePane(
                         BiliVideoCard(
                             video = video,
                             showStats = BiliSettings.showStats,
+                            focusRequester = if (video.bvid == restoreFocusKey) anchorFocus else null,
                             onClick = { onOpenVideo(video) },
                         )
                     }
@@ -985,9 +1141,20 @@ private fun BiliSailHomePane(
 private fun BiliSailLivePane(
     rooms: List<BiliVideo>,
     loading: Boolean,
+    gridState: LazyGridState,
+    restoreFocusKey: String?,
+    restoreFocusTick: Int,
     onRefresh: () -> Unit,
     onOpenRoom: (BiliVideo) -> Unit,
 ) {
+    val anchorFocus = remember { FocusRequester() }
+    RestoreGridItemFocus(
+        gridState = gridState,
+        keys = rooms.map { it.bvid },
+        targetKey = restoreFocusKey,
+        tick = restoreFocusTick,
+        focusRequester = anchorFocus,
+    )
     Column(Modifier.fillMaxSize()) {
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -1004,6 +1171,7 @@ private fun BiliSailLivePane(
             BiliHint("暂未加载到推荐直播间", Modifier.weight(1f))
         } else {
             LazyVerticalGrid(
+                state = gridState,
                 columns = GridCells.Fixed(BiliSettings.gridColumns),
                 modifier = Modifier.weight(1f),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
@@ -1014,6 +1182,7 @@ private fun BiliSailLivePane(
                     BiliVideoCard(
                         video = room,
                         showStats = true,
+                        focusRequester = if (room.bvid == restoreFocusKey) anchorFocus else null,
                         onClick = { onOpenRoom(room) },
                     )
                 }
@@ -1028,12 +1197,23 @@ private fun BiliSailMinePane(
     items: List<BiliVideo>,
     loading: Boolean,
     error: String?,
+    gridState: LazyGridState,
+    restoreFocusKey: String?,
+    restoreFocusTick: Int,
     onSelectSub: (BiliMineSub) -> Unit,
     onOpenVideo: (BiliVideo) -> Unit,
     onOpenFavorites: (Long, String) -> Unit,
     onLogin: () -> Unit,
     onRefresh: () -> Unit,
 ) {
+    val anchorFocus = remember { FocusRequester() }
+    RestoreGridItemFocus(
+        gridState = gridState,
+        keys = items.map { it.bvid },
+        targetKey = restoreFocusKey,
+        tick = restoreFocusTick,
+        focusRequester = anchorFocus,
+    )
     Column(Modifier.fillMaxSize()) {
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -1066,6 +1246,7 @@ private fun BiliSailMinePane(
             loading && items.isEmpty() -> BiliHint("正在读取…", Modifier.weight(1f))
             error != null && items.isEmpty() -> BiliHint(error, Modifier.weight(1f))
             else -> LazyVerticalGrid(
+                state = gridState,
                 columns = GridCells.Fixed(BiliSettings.gridColumns),
                 modifier = Modifier.weight(1f),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
@@ -1073,7 +1254,12 @@ private fun BiliSailMinePane(
                 contentPadding = PaddingValues(bottom = 20.dp),
             ) {
                 items(items, key = { it.bvid }) { v ->
-                    BiliVideoCard(v, showStats = BiliSettings.showStats, onClick = { onOpenVideo(v) })
+                    BiliVideoCard(
+                        video = v,
+                        showStats = BiliSettings.showStats,
+                        focusRequester = if (v.bvid == restoreFocusKey) anchorFocus else null,
+                        onClick = { onOpenVideo(v) },
+                    )
                 }
             }
         }
@@ -1089,6 +1275,9 @@ private fun BiliSailSearchPane(
     results: List<BiliVideo>,
     searching: Boolean,
     error: String?,
+    gridState: LazyGridState,
+    restoreFocusKey: String?,
+    restoreFocusTick: Int,
     onEditQuery: () -> Unit,
     onSelectOrder: (String) -> Unit,
     onSelectDuration: (Int) -> Unit,
@@ -1096,6 +1285,14 @@ private fun BiliSailSearchPane(
     onClearHistory: () -> Unit,
     onOpenVideo: (BiliVideo) -> Unit,
 ) {
+    val anchorFocus = remember { FocusRequester() }
+    RestoreGridItemFocus(
+        gridState = gridState,
+        keys = results.map { it.bvid },
+        targetKey = restoreFocusKey,
+        tick = restoreFocusTick,
+        focusRequester = anchorFocus,
+    )
     Column(Modifier.fillMaxSize()) {
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -1166,6 +1363,7 @@ private fun BiliSailSearchPane(
                 searching && results.isEmpty() -> BiliHint("正在搜索「$query」…", Modifier.weight(1f))
                 error != null && results.isEmpty() -> BiliHint(error, Modifier.weight(1f))
                 else -> LazyVerticalGrid(
+                    state = gridState,
                     columns = GridCells.Fixed(BiliSettings.gridColumns),
                     modifier = Modifier.weight(1f),
                     verticalArrangement = Arrangement.spacedBy(12.dp),
@@ -1173,7 +1371,12 @@ private fun BiliSailSearchPane(
                     contentPadding = PaddingValues(bottom = 20.dp),
                 ) {
                     items(results, key = { it.bvid }) { v ->
-                        BiliVideoCard(v, showStats = BiliSettings.showStats, onClick = { onOpenVideo(v) })
+                        BiliVideoCard(
+                            video = v,
+                            showStats = BiliSettings.showStats,
+                            focusRequester = if (v.bvid == restoreFocusKey) anchorFocus else null,
+                            onClick = { onOpenVideo(v) },
+                        )
                     }
                 }
             }
@@ -1187,6 +1390,7 @@ private fun BiliSailDetailPane(
     wide: Boolean,
     resolving: Boolean,
     playError: String?,
+    playerClosedTick: Int,
     onRetryPlay: () -> Unit,
     onBack: () -> Unit,
     onPlay: (BiliVideo, Long, String?, Long) -> Unit,
@@ -1226,6 +1430,12 @@ private fun BiliSailDetailPane(
     }
 
     LaunchedEffect(loading) { if (!loading) runCatching { playFocus.requestFocus() } }
+    LaunchedEffect(playerClosedTick) {
+        if (playerClosedTick > 0) {
+            delay(80)
+            runCatching { playFocus.requestFocus() }
+        }
+    }
 
     fun startPlay(page: BiliPage?) {
         val cid = page?.cid?.takeIf { it > 0 } ?: detail?.cid?.takeIf { it > 0 } ?: video.cid.takeIf { it > 0 }

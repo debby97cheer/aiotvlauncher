@@ -52,6 +52,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Brush
@@ -103,6 +104,7 @@ import com.aiotvlauncher.feature.media.SmallButton
 import com.aiotvlauncher.ui.components.FocusableTile
 import com.aiotvlauncher.ui.shell.NavSignals
 import com.aiotvlauncher.ui.theme.Palette
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import okhttp3.OkHttpClient
@@ -143,6 +145,10 @@ fun DouyinVideoPlayerOverlay(
     val firstActionFocus = remember { FocusRequester() }
     var actionRailFocused by remember { mutableStateOf(false) }
     var pendingFocusRail by remember { mutableStateOf(false) }
+    var okLongPressJob by remember { mutableStateOf<Job?>(null) }
+    var okLongPressFired by remember { mutableStateOf(false) }
+    var lastKeySeekTargetMs by remember { mutableLongStateOf(0L) }
+    var lastKeySeekAtMs by remember { mutableLongStateOf(0L) }
 
     var index by remember(startIndex) { mutableIntStateOf(startIndex.coerceIn(0, videos.lastIndex)) }
     val currentVideo = videos.getOrNull(index) ?: videos.first()
@@ -534,12 +540,17 @@ fun DouyinVideoPlayerOverlay(
 
     LaunchedEffect(pendingFocusRail, hudVisible) {
         if (pendingFocusRail && hudVisible) {
-            delay(40)
+            delay(50)
             if (runCatching { firstActionFocus.requestFocus(); true }.getOrDefault(false)) {
                 actionRailFocused = true
             }
             pendingFocusRail = false
         }
+    }
+
+    LaunchedEffect(Unit) {
+        withFrameNanos { }
+        runCatching { playerFocus.requestFocus() }
     }
 
     LaunchedEffect(notice) {
@@ -557,6 +568,7 @@ fun DouyinVideoPlayerOverlay(
     }
 
     fun switchDelta(delta: Int) {
+        lastKeySeekAtMs = 0L
         val next = index + delta
         if (next in videos.indices) {
             index = next
@@ -566,6 +578,31 @@ fun DouyinVideoPlayerOverlay(
         } else {
             notice = "已经是第一条视频"
         }
+    }
+
+    fun seekBy(deltaMs: Long) {
+        val now = SystemClock.elapsedRealtime()
+        val maxDur = durMs.takeIf { it > 0L } ?: player.duration.coerceAtLeast(0L)
+        val target = computeDouyinKeySeekTarget(
+            currentPosMs = player.currentPosition.coerceAtLeast(0L),
+            durationMs = maxDur,
+            deltaMs = deltaMs,
+            lastTargetMs = lastKeySeekTargetMs,
+            elapsedSinceLastMs = if (lastKeySeekAtMs > 0L) now - lastKeySeekAtMs else Long.MAX_VALUE,
+        )
+        lastKeySeekTargetMs = target
+        lastKeySeekAtMs = now
+        hudVisible = true
+        player.seekTo(target)
+        posMs = target
+        val sec = deltaMs / 1000L
+        val prefix = if (sec >= 0) "快进 +${sec}s" else "快退 ${sec}s"
+        notice = "$prefix（${formatDouyinDuration(target)}）"
+    }
+
+    fun enterActionRail() {
+        hudVisible = true
+        pendingFocusRail = true
     }
 
     fun toggleLike() {
@@ -619,12 +656,22 @@ fun DouyinVideoPlayerOverlay(
             .focusRequester(playerFocus)
             .focusable()
             .onPreviewKeyEvent { ev ->
-                if (menuOpen || ev.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
-                // 焦点位于右侧悬浮操作栏时：↑↓ 与确认键完全交给右侧按钮导航，按 ← 退回视频控制态
+                if (menuOpen || errorMsg != null) return@onPreviewKeyEvent false
+                val isConfirm = ev.key == Key.DirectionCenter || ev.key == Key.Enter || ev.key == Key.Spacebar
+                // 长按 OK 刚送焦到右侧按钮栏时，吞掉同一次按键后续重复 KeyDown 及松手 KeyUp，防止误触发首个按钮
+                if (okLongPressFired && isConfirm) {
+                    if (ev.type == KeyEventType.KeyUp) {
+                        okLongPressFired = false
+                    }
+                    return@onPreviewKeyEvent true
+                }
+                // 焦点位于右侧悬浮操作栏时：↑↓ 与确认键交给右侧按钮导航，按 ← 退回视频快进控制态
                 if (actionRailFocused) {
+                    if (ev.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
                     return@onPreviewKeyEvent when (ev.key) {
                         Key.DirectionLeft -> {
                             actionRailFocused = false
+                            pendingFocusRail = false
                             runCatching { playerFocus.requestFocus() }
                             true
                         }
@@ -635,6 +682,34 @@ fun DouyinVideoPlayerOverlay(
                         else -> false
                     }
                 }
+                if (isConfirm) {
+                    return@onPreviewKeyEvent when (ev.type) {
+                        KeyEventType.KeyDown -> {
+                            if (ev.nativeKeyEvent.repeatCount == 0) {
+                                okLongPressFired = false
+                                okLongPressJob?.cancel()
+                                okLongPressJob = scope.launch {
+                                    delay(450L)
+                                    okLongPressFired = true
+                                    enterActionRail()
+                                }
+                            }
+                            true
+                        }
+                        KeyEventType.KeyUp -> {
+                            okLongPressJob?.cancel()
+                            okLongPressJob = null
+                            if (!okLongPressFired) {
+                                hudVisible = true
+                                if (player.isPlaying) player.pause() else player.play()
+                            }
+                            okLongPressFired = false
+                            true
+                        }
+                        else -> false
+                    }
+                }
+                if (ev.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
                 when (ev.key) {
                     Key.DirectionDown, Key.ChannelDown, Key.PageDown -> {
                         switchDelta(+1); true
@@ -642,31 +717,18 @@ fun DouyinVideoPlayerOverlay(
                     Key.DirectionUp, Key.ChannelUp, Key.PageUp -> {
                         switchDelta(-1); true
                     }
-                    Key.DirectionRight -> {
-                        // 右键直接把遥控器焦点送入右侧操作栏（作者/点赞/收藏/关注/弹幕/倍速/更多）
-                        hudVisible = true
-                        pendingFocusRail = true
+                    Key.DirectionRight, Key.MediaFastForward -> {
+                        // 右键固定执行快进（不再抢焦进入右侧功能按钮栏）
+                        seekBy(+10_000L)
                         true
                     }
                     Key.DirectionLeft, Key.MediaRewind -> {
-                        hudVisible = true
-                        val target = (player.currentPosition - 10_000L).coerceAtLeast(0L)
-                        player.seekTo(target)
-                        true
-                    }
-                    Key.MediaFastForward -> {
-                        hudVisible = true
-                        val target = (player.currentPosition + 10_000L).coerceAtMost(durMs.coerceAtLeast(0L))
-                        player.seekTo(target)
-                        true
-                    }
-                    Key.DirectionCenter, Key.Enter, Key.Spacebar -> {
-                        hudVisible = true
-                        if (player.isPlaying) player.pause() else player.play()
+                        seekBy(-10_000L)
                         true
                     }
                     Key.Menu -> {
-                        menuOpen = true
+                        // 菜单键进入右侧功能按钮栏；已在按钮栏内再按菜单键打开完整设置面板
+                        enterActionRail()
                         true
                     }
                     else -> false
@@ -960,9 +1022,10 @@ fun DouyinVideoPlayerOverlay(
             }
         }
 
-        // 右侧抖音风格悬浮操作栏（触屏点击 / 遥控器按 → 进入、↑↓ 选按钮、OK 执行、← 返回视频）
+        // 右侧抖音风格悬浮操作栏（触屏直接点击；遥控器按 菜单键 / 长按 OK 进入，↑↓ 选按钮，← / 返回退回视频）
         if (hudVisible && !menuOpen) {
             val hasAuthor = currentVideo.author != null
+            val railFocusable = actionRailFocused || pendingFocusRail
             Column(
                 modifier = Modifier
                     .align(Alignment.CenterEnd)
@@ -975,6 +1038,7 @@ fun DouyinVideoPlayerOverlay(
                     TouchActionPill(
                         title = "作者",
                         sub = author.nickname.take(4),
+                        canFocus = railFocusable,
                         focusRequester = firstActionFocus,
                     ) {
                         onClose()
@@ -986,6 +1050,7 @@ fun DouyinVideoPlayerOverlay(
                     sub = formatDouyinCount(currentVideo.likeCount),
                     highlighted = liked,
                     highlightColor = Color(0xFFEF4444),
+                    canFocus = railFocusable,
                     focusRequester = if (!hasAuthor) firstActionFocus else null,
                     onClick = ::toggleLike,
                 )
@@ -994,6 +1059,7 @@ fun DouyinVideoPlayerOverlay(
                     sub = formatDouyinCount(currentVideo.collectCount),
                     highlighted = collected,
                     highlightColor = Color(0xFFF59E0B),
+                    canFocus = railFocusable,
                     onClick = ::toggleCollect,
                 )
                 if (currentVideo.author != null) {
@@ -1002,6 +1068,7 @@ fun DouyinVideoPlayerOverlay(
                         sub = if (followed) "已关注" else "+关注",
                         highlighted = followed,
                         highlightColor = Color(0xFF22C55E),
+                        canFocus = railFocusable,
                         onClick = ::toggleFollow,
                     )
                 }
@@ -1009,11 +1076,13 @@ fun DouyinVideoPlayerOverlay(
                     title = if (DouyinSettings.danmakuEnabled) "弹幕开" else "弹幕关",
                     sub = "弹幕",
                     highlighted = DouyinSettings.danmakuEnabled,
+                    canFocus = railFocusable,
                     onClick = { DouyinSettings.chooseDanmakuEnabled(!DouyinSettings.danmakuEnabled) },
                 )
                 TouchActionPill(
                     title = "${DouyinSettings.playbackSpeed}x",
                     sub = "倍速",
+                    canFocus = railFocusable,
                     onClick = {
                         val quick = listOf(1.0f, 1.25f, 1.5f, 2.0f, 0.75f)
                         val nextIdx = (quick.indexOf(DouyinSettings.playbackSpeed) + 1) % quick.size
@@ -1021,7 +1090,7 @@ fun DouyinVideoPlayerOverlay(
                         notice = "倍速：${quick[nextIdx]}x"
                     },
                 )
-                TouchActionPill("更多", "设置") { menuOpen = true }
+                TouchActionPill("更多", "设置", canFocus = railFocusable) { menuOpen = true }
             }
         }
 
@@ -1138,9 +1207,9 @@ fun DouyinVideoPlayerOverlay(
                 Spacer(Modifier.height(2.dp))
                 Text(
                     if (actionRailFocused) {
-                        "右侧操作栏：↑↓ 选按钮 · 确认键执行 · ← / 返回键回到视频"
+                        "右侧操作栏：↑↓ 选按钮 · 确认键执行 · 菜单键打开完整设置 · ← / 返回键回到视频"
                     } else {
-                        "触控：上下滑切视频 · 左右滑快进退 · 双击暂停 · 长按 2x  |  遥控：↑↓切视频 · →右侧按钮 · ←快退 · 菜单键"
+                        "触控：上下滑切视频 · 左右滑快进退 · 双击暂停 · 长按 2x  |  遥控：↑↓切视频 · ←→快退快进 · 菜单/长按OK选右侧按钮"
                     },
                     color = if (actionRailFocused) Palette.FocusGreen else Color(0x88FFFFFF),
                     fontSize = 11.sp,
@@ -1257,16 +1326,39 @@ fun DouyinVideoPlayerOverlay(
     }
 }
 
+/**
+ * 计算遥控器方向键快进/快退的目标进度：
+ * 在 600ms 连续按键窗口内基于上一次目标叠加，防止 ExoPlayer 异步 seek 尚未落盘时吞掉连按步进。
+ */
+internal fun computeDouyinKeySeekTarget(
+    currentPosMs: Long,
+    durationMs: Long,
+    deltaMs: Long,
+    lastTargetMs: Long,
+    elapsedSinceLastMs: Long,
+    coalesceWindowMs: Long = 600L,
+): Long {
+    val base = if (elapsedSinceLastMs in 0L until coalesceWindowMs) {
+        lastTargetMs.coerceAtLeast(0L)
+    } else {
+        currentPosMs.coerceAtLeast(0L)
+    }
+    val raw = base + deltaMs
+    return if (durationMs > 0L) raw.coerceIn(0L, durationMs) else raw.coerceAtLeast(0L)
+}
+
 @Composable
 private fun TouchActionPill(
     title: String,
     sub: String,
     highlighted: Boolean = false,
     highlightColor: Color = Color(0xFF60A5FA),
+    canFocus: Boolean = true,
     focusRequester: FocusRequester? = null,
     onClick: () -> Unit,
 ) {
     FocusableTile(
+        modifier = Modifier.focusProperties { this.canFocus = canFocus },
         corner = 14.dp,
         focusedScale = 1.06f,
         baseColor = if (highlighted) highlightColor.copy(alpha = 0.30f) else Color(0x8814161D),
