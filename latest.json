@@ -1,27 +1,27 @@
 {
-    "versionName":  "1.0.4",
-    "versionCode":  5,
-    "tag":  "v1.0.4",
-    "publishedAt":  "2026-12-15T21:53:19+08:00",
-    "changelog":  "- 优化 B 站观看视频返回交互（v1.0.4）：退出播放器或稿件详情页后保留原滚动位置与来源页面，并将遥控器焦点精准还原到原视频卡片；修复退出全屏播放器时顶栏自动抢焦点问题。\n- 修复抖音播放器遥控器右键无法快进的问题：← / → 恢复为支持连按叠加的快退/快进 10 秒并锁定右侧按钮防误入；按菜单键或长按确认键进入右侧功能按钮栏。",
+    "versionName":  "1.0.5",
+    "versionCode":  6,
+    "tag":  "v1.0.5",
+    "publishedAt":  "2026-12-15T22:23:14+08:00",
+    "changelog":  "- 全面修复自定义音乐源兼容性与 B 站兜底错歌/歌词不同步问题（v1.0.5）：\n  1) 修复洛雪 JS 网络桥不支持 HEAD 与丢失 content-length/content-range/location 响应头的底层缺陷，完整支持现代带验真的自定义 .js 音源（如 HYW / Dialen / 星尘 / 椰子）；\n  2) 新增音频流轻验真拦截 HTML 假链与 30 秒试听，支持多自定义音乐源优先竞速；\n  3) B 站音频兜底新增 BiliMusicMatcher 严格时长与标题打分过滤，拒绝超长合集/解说/剧情 MV，显著改善错歌与歌词不同步。",
     "apks":  {
                  "arm64-v8a":  {
-                                   "file":  "app_v1.0.4_arm64-v8a.apk",
-                                   "url":  "https://github.com/debby97cheer/aiotvlauncher/releases/download/v1.0.4/app_v1.0.4_arm64-v8a.apk",
-                                   "size":  27664739,
-                                   "sha256":  "bf66585a0892ab2e3b05a1f7d1097708f99779fcfc46a8235db29a7a79ddf223"
+                                   "file":  "app_v1.0.5_arm64-v8a.apk",
+                                   "url":  "https://github.com/debby97cheer/aiotvlauncher/releases/download/v1.0.5/app_v1.0.5_arm64-v8a.apk",
+                                   "size":  27670718,
+                                   "sha256":  "40eb6101aaa86d61b361eafc9821625857276c37c34b193ff8c29090d3f2e78e"
                                },
                  "armeabi-v7a":  {
-                                     "file":  "app_v1.0.4_armeabi-v7a.apk",
-                                     "url":  "https://github.com/debby97cheer/aiotvlauncher/releases/download/v1.0.4/app_v1.0.4_armeabi-v7a.apk",
-                                     "size":  27025660,
-                                     "sha256":  "deeeb88dfeac649b2df7fa8292bed4e4bd7540d6a66c374527ac69d2cc00b8b5"
+                                     "file":  "app_v1.0.5_armeabi-v7a.apk",
+                                     "url":  "https://github.com/debby97cheer/aiotvlauncher/releases/download/v1.0.5/app_v1.0.5_armeabi-v7a.apk",
+                                     "size":  27031626,
+                                     "sha256":  "c01cfd912599e89c69f9e7023dfc0e780175e0e65746bf9b5f733d8a721ba973"
                                  },
                  "universal":  {
-                                   "file":  "app_v1.0.4_universal.apk",
-                                   "url":  "https://github.com/debby97cheer/aiotvlauncher/releases/download/v1.0.4/app_v1.0.4_universal.apk",
-                                   "size":  39885956,
-                                   "sha256":  "83bd0530ac85242c50e02b5b92825f0279d4506d69d5d0fe80c6a7f4464ceeb1"
+                                   "file":  "app_v1.0.5_universal.apk",
+                                   "url":  "https://github.com/debby97cheer/aiotvlauncher/releases/download/v1.0.5/app_v1.0.5_universal.apk",
+                                   "size":  39891914,
+                                   "sha256":  "05f891e6cd00580281e099b1cc4ac4bf81a1a001d70ab9154064a1e1846a0df1"
                                }
              }
 }
