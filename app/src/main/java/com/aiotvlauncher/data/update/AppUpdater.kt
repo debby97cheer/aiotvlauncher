@@ -56,10 +56,10 @@ object AppUpdater {
 
     /** 当前内置版本更新说明（离线或在设置页查看「本次更新内容」时直接展示）。 */
     const val CURRENT_VERSION_NOTES: String =
-        "- 全面修复自定义音乐源兼容性与 B 站兜底错歌/歌词不同步问题（v1.0.5）：\n" +
-            "  1) 修复洛雪 JS 脚本网络桥不支持 HEAD 请求与丢失 content-length/content-range/location 响应头的底层缺陷，完整支持现代带验真的自定义 .js 音源（如 HYW / Dialen / 星尘 / 椰子）；\n" +
-            "  2) 新增音频流轻验真拦截 HTML 假链与 30 秒试听，支持多自定义音乐源优先竞速；\n" +
-            "  3) B 站音频兜底新增 BiliMusicMatcher 严格时长与标题打分过滤，拒绝 1 小时合集/解说/剧情 MV，显著改善错歌与歌词不同步"
+        "- 音乐 Tab 全量升级为 Olbyine Music TV / 宽屏体验（v1.0.6）：\n" +
+            "  1) 全新 Olbyine 顶栏胶囊导航、首页精选歌单/30+官方榜单/今日热歌、单曲与歌单搜索、沉浸式双栏大字双语歌词播放页；\n" +
+            "  2) 切源立即生效且绝不私自回跳 B 站，配合自定义洛雪 .js 音源可直通 320K/FLAC，音频缓冲升级至 15s~60s 消除卡顿；\n" +
+            "- 修复动漫 Tab 顶部导航及今日更新行遥控器焦点无法向下移动的问题"
 
     data class UpdateApk(
         val abi: String,

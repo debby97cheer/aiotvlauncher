@@ -30,6 +30,23 @@ object MusicLyric {
         }
     }
 
+    fun activeIndex(lines: List<LyricLine>, positionMs: Long): Int {
+        if (lines.isEmpty()) return -1
+        var lo = 0
+        var hi = lines.lastIndex
+        var ans = -1
+        while (lo <= hi) {
+            val mid = (lo + hi) ushr 1
+            if (lines[mid].timeMs <= positionMs) {
+                ans = mid
+                lo = mid + 1
+            } else {
+                hi = mid - 1
+            }
+        }
+        return ans
+    }
+
     private fun parseRaw(text: String): List<Pair<Long, String>> {
         if (text.isBlank()) return emptyList()
         val out = ArrayList<Pair<Long, String>>()

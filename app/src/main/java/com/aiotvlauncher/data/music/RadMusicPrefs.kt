@@ -201,6 +201,11 @@ object RadMusicPrefs {
         prefs(context).edit { putBoolean("compact_bar", value) }
     }
 
+    fun setPreferredQuality(context: Context, label: String) {
+        preferredQualityLabel = label
+        prefs(context).edit { putString("quality_label", label) }
+    }
+
     fun cycleQuality(context: Context) {
         val opts = listOf("自动最高", "无损 FLAC", "极高 320K", "标准 128K")
         val next = opts[(opts.indexOf(preferredQualityLabel).coerceAtLeast(0) + 1) % opts.size]

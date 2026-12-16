@@ -1,496 +1,534 @@
 package com.aiotvlauncher.feature.music
 
-import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.slideInHorizontally
-import androidx.compose.animation.slideOutHorizontally
+import androidx.activity.compose.BackHandler
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import coil.compose.AsyncImage
 import com.aiotvlauncher.data.music.MusicLibrary
+import com.aiotvlauncher.data.music.MusicLyric
 import com.aiotvlauncher.data.music.MusicPlayer
 import com.aiotvlauncher.data.music.MusicSourceStore
-import com.aiotvlauncher.data.music.RadMusicPrefs
-import com.aiotvlauncher.data.music.RadMusicPrefs.RadPlayerMode
 import com.aiotvlauncher.data.music.RepeatMode
-import kotlinx.coroutines.delay
+import com.aiotvlauncher.data.providers.LyricLine
+import com.aiotvlauncher.ui.components.FocusableTile
+import com.aiotvlauncher.ui.theme.Metrics
 
 /**
- * Rad Music 全屏双模式播放页（移植 `zbl201054/rad-music` `.player-page`）：
- * 1. **壁纸沉浸模式（`COVER_WALLPAPER`，默认）**：全屏高清封面衬底 + 4 段纵向暗角遮罩 +
- *    底部居中歌名/单行高亮动态歌词 + 纯白进度条 + 白色 Squircle 主播放键 + 透明玻璃控制胶囊；
- * 2. **歌词分栏模式（`LYRIC_SPLIT`）**：左栏大封面 + 音质胶囊 + 控制区，右栏主题主色高亮实时滚动歌词。
+ * Olbyine TV 沉浸式全屏音乐播放页（100% 净室原创）：
+ * - 动态流光氛围背景；
+ * - 宽屏 / TV 双栏：左 38% 呼吸缩放圆角封面 + 歌名/歌手/音质徽标，右 62% 大字号居中滚屏双语歌词；
+ * - 窄屏手机：单击封面切换大字全屏歌词；
+ * - 底部统一遥控/触屏双友好进度条与主控行 + 右侧滑出待播队列抽屉。
  */
 @Composable
 fun MusicPlayerPage(
-    showPlaylist: Boolean,
-    onTogglePlaylist: () -> Unit,
     onClose: () -> Unit,
+    onOpenSources: (() -> Unit)? = null,
 ) {
-    val context = LocalContext.current
     val track = MusicPlayer.current
-    val lyric = MusicPlayer.lyric
-    val theme = RadMusicPrefs.theme
-    var mode by remember { mutableStateOf(RadMusicPrefs.playerMode) }
-    var currentLine by remember { mutableIntStateOf(0) }
-    val listState = rememberLazyListState()
+    val wide = LocalConfiguration.current.screenWidthDp >= 780
+    var queueOpen by remember { mutableStateOf(false) }
+    var mobileShowLyric by remember { mutableStateOf(false) }
+    val playFocus = remember { FocusRequester() }
 
-    LaunchedEffect(lyric, MusicPlayer.positionMs) {
-        if (lyric.isNotEmpty()) {
-            val idx = lyric.indexOfLast { it.timeMs <= MusicPlayer.positionMs }
-            currentLine = if (idx < 0) 0 else idx
+    BackHandler {
+        if (queueOpen) {
+            queueOpen = false
+        } else {
+            onClose()
         }
     }
-    LaunchedEffect(currentLine, mode) {
-        if (mode == RadPlayerMode.LYRIC_SPLIT && lyric.isNotEmpty()) {
-            runCatching {
-                listState.animateScrollToItem((currentLine - 2).coerceAtLeast(0))
+
+    LaunchedEffect(Unit) {
+        runCatching { playFocus.requestFocus() }
+    }
+
+    Box(Modifier.fillMaxSize()) {
+        OlbyineFlowBackdrop(seedKey = track?.id ?: track?.title ?: "olbyine")
+
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(horizontal = if (wide) 36.dp else 18.dp, vertical = if (wide) 22.dp else 14.dp),
+        ) {
+            // ── 顶部极简导航条 ───────────────────────────────────────────
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                OlbyinePill("‹ 返回", onClick = onClose)
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    val qualityBadge = MusicPlayer.activeStreamLabel
+                        ?: MusicSourceStore.active.name.take(10)
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(14.dp))
+                            .background(OlbyinePalette.PinkSoft)
+                            .border(1.dp, OlbyinePalette.Pink.copy(alpha = 0.55f), RoundedCornerShape(14.dp))
+                            .padding(horizontal = 12.dp, vertical = 5.dp),
+                    ) {
+                        Text(
+                            text = if (MusicPlayer.loading) "正在解析音轨…" else qualityBadge,
+                            color = OlbyinePalette.Pink,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1,
+                        )
+                    }
+                    if (onOpenSources != null) {
+                        OlbyinePill("换源", onClick = {
+                            onClose()
+                            onOpenSources()
+                        })
+                    }
+                    OlbyinePill("队列 ${MusicPlayer.queue.size}", selected = queueOpen) {
+                        queueOpen = !queueOpen
+                    }
+                }
+            }
+
+            MusicPlayer.message?.let { msg ->
+                Spacer(Modifier.height(8.dp))
+                Text(
+                    text = msg,
+                    color = OlbyinePalette.Pink,
+                    fontSize = 12.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier
+                        .align(Alignment.CenterHorizontally)
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(Color(0x88111218))
+                        .padding(horizontal = 12.dp, vertical = 4.dp),
+                )
+            }
+
+            Spacer(Modifier.height(if (wide) 18.dp else 10.dp))
+
+            // ── 中央双栏（TV/平板）或单栏（手机） ─────────────────────────
+            Box(Modifier.weight(1f).fillMaxWidth()) {
+                if (track == null) {
+                    EmptyHint("当前播放队列为空")
+                } else if (wide) {
+                    Row(
+                        modifier = Modifier.fillMaxSize(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(36.dp),
+                    ) {
+                        // 左栏：呼吸封面 + 标题信息
+                        Column(
+                            modifier = Modifier.weight(0.40f),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.Center,
+                        ) {
+                            OlbyinePlayerArtwork(
+                                coverUrl = MusicPlayer.coverUrl ?: track.cover,
+                                title = track.title,
+                                playing = MusicPlayer.playing,
+                                size = 252.dp,
+                            )
+                            Spacer(Modifier.height(22.dp))
+                            Text(
+                                text = track.title,
+                                color = OlbyinePalette.TextPrimary,
+                                fontSize = 23.sp,
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis,
+                                textAlign = TextAlign.Center,
+                            )
+                            Spacer(Modifier.height(6.dp))
+                            val sub = listOfNotNull(
+                                track.artist?.takeIf { it.isNotBlank() },
+                                track.album?.takeIf { it.isNotBlank() },
+                            ).joinToString(" · ").ifBlank { "未知艺术家" }
+                            Text(
+                                text = sub,
+                                color = OlbyinePalette.TextSecondary,
+                                fontSize = 14.sp,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                textAlign = TextAlign.Center,
+                            )
+                        }
+
+                        // 右栏：大字号滚动双语歌词
+                        OlbyineLyricPane(
+                            lines = MusicPlayer.lyric,
+                            positionMs = MusicPlayer.positionMs,
+                            modifier = Modifier.weight(0.60f).fillMaxHeight(),
+                            onSeekTo = { MusicPlayer.seekTo(it) },
+                        )
+                    }
+                } else {
+                    if (mobileShowLyric) {
+                        OlbyineLyricPane(
+                            lines = MusicPlayer.lyric,
+                            positionMs = MusicPlayer.positionMs,
+                            modifier = Modifier.fillMaxSize(),
+                            onSeekTo = { MusicPlayer.seekTo(it) },
+                        )
+                    } else {
+                        Column(
+                            modifier = Modifier.fillMaxSize(),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.Center,
+                        ) {
+                            FocusableTile(
+                                corner = 24.dp,
+                                focusedScale = 1.02f,
+                                onClick = { mobileShowLyric = true },
+                            ) {
+                                OlbyinePlayerArtwork(
+                                    coverUrl = MusicPlayer.coverUrl ?: track.cover,
+                                    title = track.title,
+                                    playing = MusicPlayer.playing,
+                                    size = 210.dp,
+                                )
+                            }
+                            Spacer(Modifier.height(16.dp))
+                            Text(
+                                text = track.title,
+                                color = OlbyinePalette.TextPrimary,
+                                fontSize = 20.sp,
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 2,
+                                textAlign = TextAlign.Center,
+                            )
+                            Spacer(Modifier.height(4.dp))
+                            Text(
+                                text = track.artist.orEmpty().ifBlank { "未知艺术家" },
+                                color = OlbyinePalette.TextSecondary,
+                                fontSize = 13.5.sp,
+                                maxLines = 1,
+                            )
+                            Spacer(Modifier.height(10.dp))
+                            val curLine = MusicLyric.activeIndex(MusicPlayer.lyric, MusicPlayer.positionMs)
+                                .takeIf { it >= 0 }?.let { MusicPlayer.lyric[it].text }
+                            Text(
+                                text = curLine ?: "点击封面查看完整歌词",
+                                color = OlbyinePalette.Pink,
+                                fontSize = 13.sp,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                    }
+                }
+            }
+
+            Spacer(Modifier.height(12.dp))
+
+            // ── 底部进度条与主控按钮行 ───────────────────────────────────
+            val pos = MusicPlayer.positionMs
+            val dur = MusicPlayer.durationMs
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = formatDuration(pos),
+                    color = OlbyinePalette.TextSecondary,
+                    fontSize = 12.sp,
+                    modifier = Modifier.width(46.dp),
+                )
+                TvSlider(
+                    value = progressOf(pos, dur),
+                    step = 0.04f,
+                    onChange = { frac ->
+                        if (dur > 0L) MusicPlayer.seekTo((dur * frac).toLong())
+                    },
+                    modifier = Modifier.weight(1f),
+                )
+                Text(
+                    text = formatDuration(dur),
+                    color = OlbyinePalette.TextSecondary,
+                    fontSize = 12.sp,
+                    textAlign = TextAlign.End,
+                    modifier = Modifier.width(46.dp),
+                )
+            }
+
+            Spacer(Modifier.height(10.dp))
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.Center,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                val liked = track != null && MusicLibrary.isFavorite(track.id)
+                OlbyinePill(
+                    label = if (liked) "♥ 已收藏" else "♡ 收藏",
+                    selected = liked,
+                ) {
+                    if (track != null) MusicLibrary.toggleFavorite(track)
+                }
+                Spacer(Modifier.width(12.dp))
+
+                val modeLabel = when {
+                    MusicPlayer.shuffle -> "随机播放"
+                    MusicPlayer.repeatMode == RepeatMode.ONE -> "单曲循环"
+                    MusicPlayer.repeatMode == RepeatMode.OFF -> "顺序播放"
+                    else -> "列表循环"
+                }
+                OlbyinePill(modeLabel) {
+                    if (MusicPlayer.shuffle) {
+                        MusicPlayer.toggleShuffle()
+                    } else if (MusicPlayer.repeatMode == RepeatMode.OFF) {
+                        MusicPlayer.cycleRepeat()
+                        MusicPlayer.toggleShuffle()
+                    } else {
+                        MusicPlayer.cycleRepeat()
+                    }
+                }
+                Spacer(Modifier.width(18.dp))
+
+                CircleButton("⏮", size = 48.dp, onClick = { MusicPlayer.prev() })
+                Spacer(Modifier.width(16.dp))
+
+                FocusableTile(
+                    corner = 34.dp,
+                    focusedScale = 1.07f,
+                    baseColor = OlbyinePalette.FocusBg,
+                    focusedColor = OlbyinePalette.Pink,
+                    focusedBorderColor = OlbyinePalette.FocusBg,
+                    focusRequester = playFocus,
+                    onClick = { MusicPlayer.toggle() },
+                ) {
+                    Box(Modifier.size(64.dp), contentAlignment = Alignment.Center) {
+                        Text(
+                            text = if (MusicPlayer.playing) "❚❚" else "▶",
+                            color = OlbyinePalette.FocusInk,
+                            fontSize = 22.sp,
+                            fontWeight = FontWeight.Bold,
+                        )
+                    }
+                }
+                Spacer(Modifier.width(16.dp))
+
+                CircleButton("⏭", size = 48.dp, onClick = { MusicPlayer.next() })
+                if (wide) {
+                    Spacer(Modifier.width(18.dp))
+                    OlbyinePill("音量 -") { MusicPlayer.adjustVolume(-0.1f) }
+                    Spacer(Modifier.width(6.dp))
+                    Text(
+                        text = volumeLabel(MusicPlayer.volume),
+                        color = OlbyinePalette.TextSecondary,
+                        fontSize = 12.sp,
+                        modifier = Modifier.width(38.dp),
+                        textAlign = TextAlign.Center,
+                    )
+                    Spacer(Modifier.width(6.dp))
+                    OlbyinePill("音量 +") { MusicPlayer.adjustVolume(+0.1f) }
+                } else {
+                    Spacer(Modifier.width(12.dp))
+                    OlbyinePill(if (mobileShowLyric) "封面" else "歌词") {
+                        mobileShowLyric = !mobileShowLyric
+                    }
+                }
+            }
+        }
+
+        // ── 右侧滑出 Olbyine 待播队列面板 ────────────────────────────────
+        if (queueOpen) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(Color(0x66000000)),
+            ) {
+                Column(
+                    modifier = Modifier
+                        .align(Alignment.CenterEnd)
+                        .fillMaxHeight()
+                        .width(if (wide) 420.dp else 320.dp)
+                        .background(OlbyinePalette.PanelDark)
+                        .border(1.dp, OlbyinePalette.Border)
+                        .padding(18.dp),
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            text = "待播清单（${MusicPlayer.queue.size}）",
+                            color = OlbyinePalette.TextPrimary,
+                            fontSize = 18.sp,
+                            fontWeight = FontWeight.Bold,
+                        )
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            if (MusicPlayer.queue.isNotEmpty()) {
+                                OlbyinePill("清空") { MusicPlayer.clearQueue() }
+                            }
+                            OlbyinePill("关闭") { queueOpen = false }
+                        }
+                    }
+                    Spacer(Modifier.height(12.dp))
+                    LazyColumn(
+                        modifier = Modifier.weight(1f),
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                        contentPadding = PaddingValues(bottom = 16.dp),
+                    ) {
+                        itemsIndexed(MusicPlayer.queue, key = { idx, t -> "q_${idx}_${t.id}" }) { idx, item ->
+                            OlbyineTrackRow(
+                                track = item,
+                                index = idx,
+                                active = idx == MusicPlayer.index,
+                                onClick = { MusicPlayer.playAt(idx) },
+                                onLongClick = { MusicPlayer.removeAt(idx) },
+                            )
+                        }
+                    }
+                }
             }
         }
     }
+}
 
-    LaunchedEffect(MusicPlayer.message) {
-        if (MusicPlayer.message != null) {
-            delay(3200)
-            MusicPlayer.clearMessage()
-        }
+@Composable
+private fun OlbyinePlayerArtwork(
+    coverUrl: String?,
+    title: String,
+    playing: Boolean,
+    size: androidx.compose.ui.unit.Dp,
+) {
+    val scale by animateFloatAsState(
+        targetValue = if (playing) 1.0f else 0.92f,
+        animationSpec = spring(dampingRatio = 0.85f, stiffness = Spring.StiffnessLow),
+        label = "olbyineArtworkScale",
+    )
+    Box(
+        modifier = Modifier
+            .size(size)
+            .graphicsLayer {
+                scaleX = scale
+                scaleY = scale
+            }
+            .clip(RoundedCornerShape(22.dp))
+            .background(OlbyinePalette.Card)
+            .border(1.dp, Color(0x33FFFFFF), RoundedCornerShape(22.dp)),
+    ) {
+        MusicCover(
+            url = coverUrl,
+            modifier = Modifier.size(size),
+            corner = 22.dp,
+            fallbackText = title.ifBlank { "♪" },
+        )
     }
+}
 
-    if (track == null) {
-        Box(
-            Modifier.fillMaxSize().background(theme.surface),
-            contentAlignment = Alignment.Center,
-        ) {
+@Composable
+private fun OlbyineLyricPane(
+    lines: List<LyricLine>,
+    positionMs: Long,
+    modifier: Modifier = Modifier,
+    onSeekTo: (Long) -> Unit,
+) {
+    if (lines.isEmpty()) {
+        Box(modifier, contentAlignment = Alignment.Center) {
             Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                Text("还没有正在播放的歌曲", color = RadColors.OnSurfaceVariant, fontSize = 16.sp)
-                Spacer(Modifier.height(14.dp))
-                com.aiotvlauncher.feature.media.SmallButton("返回", onClick = onClose)
+                Text("纯音乐或暂无同步歌词", color = OlbyinePalette.TextSecondary, fontSize = 18.sp, fontWeight = FontWeight.Medium)
+                Spacer(Modifier.height(6.dp))
+                Text("沉浸聆听当前音轨", color = OlbyinePalette.TextMuted, fontSize = 13.sp)
             }
         }
         return
     }
+    val activeIdx = MusicLyric.activeIndex(lines, positionMs)
+    val listState = rememberLazyListState()
+    LaunchedEffect(activeIdx) {
+        if (activeIdx >= 0) {
+            val target = (activeIdx - 2).coerceAtLeast(0)
+            runCatching { listState.animateScrollToItem(target) }
+        }
+    }
 
-    val coverUrl = MusicPlayer.coverUrl ?: track.cover
-    val sourceName = MusicSourceStore.byKey(track.sourceKey ?: "")?.name ?: MusicSourceStore.active.name
-
-    Box(Modifier.fillMaxSize().background(theme.surface)) {
-        if (mode == RadPlayerMode.COVER_WALLPAPER) {
-            // ── 模式 A：壁纸沉浸模式 ──────────────────────────────────────
-            if (!coverUrl.isNullOrBlank()) {
-                AsyncImage(
-                    model = coverUrl,
-                    contentDescription = track.title,
-                    contentScale = ContentScale.Crop,
-                    modifier = Modifier.fillMaxSize(),
-                )
-            }
-            val wallScrim = remember {
-                Brush.verticalGradient(
-                    0f to Color(0x75000000),
-                    0.28f to Color(0x26000000),
-                    0.62f to Color(0x6B000000),
-                    1f to Color(0xDE000000),
-                )
-            }
-            Box(Modifier.fillMaxSize().background(wallScrim))
-
-            Column(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(horizontal = 48.dp, vertical = 22.dp),
-                verticalArrangement = Arrangement.SpaceBetween,
+    LazyColumn(
+        state = listState,
+        modifier = modifier,
+        contentPadding = PaddingValues(vertical = 48.dp, horizontal = 8.dp),
+        verticalArrangement = Arrangement.spacedBy(16.dp),
+    ) {
+        itemsIndexed(lines, key = { idx, l -> "lrc_${idx}_${l.timeMs}" }) { idx, line ->
+            val isCurrent = idx == activeIdx
+            val near = activeIdx >= 0 && kotlin.math.abs(idx - activeIdx) == 1
+            FocusableTile(
+                modifier = Modifier.fillMaxWidth(),
+                corner = 14.dp,
+                focusedScale = 1.02f,
+                baseColor = if (isCurrent) Color(0x16FFFFFF) else Color.Transparent,
+                focusedColor = Color(0x28FFFFFF),
+                focusedBorderColor = OlbyinePalette.Pink,
+                onClick = { onSeekTo(line.timeMs) },
             ) {
-                // 顶部：关闭 / 正在播放 / 队列
-                Row(
-                    Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                ) {
-                    com.aiotvlauncher.feature.media.SmallButton("‹ 收起", onClick = onClose)
-                    Text(
-                        "正在播放 · $sourceName · ${RadMusicPrefs.preferredQualityLabel}",
-                        color = Color(0xCCFFFFFF),
-                        fontSize = 12.sp,
-                        letterSpacing = 1.sp,
-                    )
-                    com.aiotvlauncher.feature.media.SmallButton("队列 ${MusicPlayer.queue.size}", onClick = onTogglePlaylist)
-                }
-
-                // 底部居中：歌名 + 单行高对比动态歌词 + 纯白进度条 + 白色 Squircle 主播放键
                 Column(
                     modifier = Modifier
-                        .align(Alignment.CenterHorizontally)
-                        .widthIn(max = 680.dp)
-                        .fillMaxWidth(),
-                    horizontalAlignment = Alignment.CenterHorizontally,
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 8.dp),
                 ) {
                     Text(
-                        track.title,
-                        color = Color.White,
-                        fontSize = 24.sp,
-                        fontWeight = FontWeight.Bold,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                    Spacer(Modifier.height(3.dp))
-                    Text(
-                        listOfNotNull(track.artist, track.album).joinToString(" · ").ifBlank { "未知歌手" },
-                        color = Color(0xBFFFFFFF),
-                        fontSize = 13.sp,
-                        maxLines = 1,
-                    )
-                    Spacer(Modifier.height(14.dp))
-
-                    val activeLyric = lyric.getOrNull(currentLine)
-                    Text(
-                        text = activeLyric?.text ?: if (MusicPlayer.loading) "正在获取歌词…" else "纯音乐或暂无歌词",
-                        color = Color.White,
-                        fontSize = 23.sp,
-                        fontWeight = FontWeight.Bold,
-                        textAlign = TextAlign.Center,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                    activeLyric?.translation?.takeIf { it.isNotBlank() }?.let { tr ->
-                        Spacer(Modifier.height(4.dp))
-                        Text(
-                            text = tr,
-                            color = Color(0xC0FFFFFF),
-                            fontSize = 14.sp,
-                            textAlign = TextAlign.Center,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                    }
-
-                    Spacer(Modifier.height(14.dp))
-                    RadControlsStrip(
-                        accent = Color.White,
-                        whitePrimaryFab = true,
-                        mode = mode,
-                        onToggleMode = {
-                            val next = mode.toggle()
-                            mode = next
-                            RadMusicPrefs.setPlayerMode(context, next)
+                        text = line.text,
+                        color = when {
+                            isCurrent -> OlbyinePalette.TextPrimary
+                            near -> Color(0x99F4F4F6)
+                            else -> Color(0x55F4F4F6)
                         },
-                        onTogglePlaylist = onTogglePlaylist,
+                        fontSize = if (isCurrent) 25.sp else 18.sp,
+                        lineHeight = if (isCurrent) 34.sp else 26.sp,
+                        fontWeight = if (isCurrent) FontWeight.Bold else FontWeight.Medium,
                     )
-                }
-            }
-        } else {
-            // ── 模式 B：歌词分栏模式 ──────────────────────────────────────
-            Column(Modifier.fillMaxSize().padding(horizontal = 48.dp, vertical = 22.dp)) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(
-                        "正在播放 · $sourceName",
-                        color = theme.primary,
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        letterSpacing = 1.sp,
-                    )
-                    Spacer(Modifier.weight(1f))
-                    com.aiotvlauncher.feature.media.SmallButton("✕ 收起", onClick = onClose)
-                }
-
-                Spacer(Modifier.height(12.dp))
-
-                Row(Modifier.weight(1f), horizontalArrangement = Arrangement.spacedBy(36.dp)) {
-                    MusicCover(
-                        url = coverUrl,
-                        modifier = Modifier.fillMaxHeight().aspectRatio(1f),
-                        corner = 26.dp,
-                        fallbackText = track.title,
-                    )
-
-                    Column(Modifier.weight(1f).fillMaxHeight()) {
-                        Text(
-                            track.title,
-                            color = RadColors.OnSurface,
-                            fontSize = 26.sp,
-                            fontWeight = FontWeight.Bold,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
+                    if (!line.translation.isNullOrBlank()) {
                         Spacer(Modifier.height(4.dp))
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Text(
-                                listOfNotNull(track.artist, track.album).joinToString(" · ").ifBlank { "未知歌手" },
-                                color = RadColors.OnSurfaceVariant,
-                                fontSize = 13.sp,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.weight(1f, fill = false),
-                            )
-                            Spacer(Modifier.width(10.dp))
-                            TinyTag(RadMusicPrefs.preferredQualityLabel, RadColors.BadgeLossless)
-                        }
-                        Spacer(Modifier.height(14.dp))
-                        if (lyric.isEmpty()) {
-                            Text(
-                                if (MusicPlayer.loading) "正在加载歌词…" else "暂无同步歌词",
-                                color = RadColors.Outline,
-                                fontSize = 14.sp,
-                            )
-                        } else {
-                            LazyColumn(Modifier.weight(1f), state = listState) {
-                                itemsIndexed(lyric) { i, line ->
-                                    val active = i == currentLine
-                                    Column(Modifier.padding(vertical = 5.dp)) {
-                                        Text(
-                                            line.text,
-                                            color = if (active) theme.primary else RadColors.OnSurfaceVariant.copy(alpha = 0.65f),
-                                            fontSize = if (active) 19.sp else 15.sp,
-                                            fontWeight = if (active) FontWeight.Bold else FontWeight.Normal,
-                                            lineHeight = 26.sp,
-                                        )
-                                        line.translation?.let { tr ->
-                                            Text(
-                                                tr,
-                                                color = if (active) theme.onSecondaryContainer else RadColors.Outline,
-                                                fontSize = if (active) 13.sp else 12.sp,
-                                            )
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-
-                Spacer(Modifier.height(10.dp))
-                RadControlsStrip(
-                    accent = theme.primary,
-                    whitePrimaryFab = false,
-                    mode = mode,
-                    onToggleMode = {
-                        val next = mode.toggle()
-                        mode = next
-                        RadMusicPrefs.setPlayerMode(context, next)
-                    },
-                    onTogglePlaylist = onTogglePlaylist,
-                )
-            }
-        }
-
-        MusicPlayer.message?.let {
-            Text(
-                it,
-                color = RadColors.BadgeHiRes,
-                fontSize = 12.sp,
-                modifier = Modifier
-                    .align(Alignment.TopCenter)
-                    .padding(top = 56.dp)
-                    .clip(RoundedCornerShape(8.dp))
-                    .background(Color(0xB3000000))
-                    .padding(horizontal = 12.dp, vertical = 5.dp),
-            )
-        }
-
-        AnimatedVisibility(
-            visible = showPlaylist,
-            enter = fadeIn() + slideInHorizontally { it / 2 },
-            exit = fadeOut() + slideOutHorizontally { it / 2 },
-            modifier = Modifier.align(Alignment.CenterEnd),
-        ) {
-            QueuePanel(onClose = onTogglePlaylist)
-        }
-    }
-}
-
-@Composable
-private fun RadControlsStrip(
-    accent: Color,
-    whitePrimaryFab: Boolean,
-    mode: RadPlayerMode,
-    onToggleMode: () -> Unit,
-    onTogglePlaylist: () -> Unit,
-) {
-    val track = MusicPlayer.current ?: return
-    val theme = RadMusicPrefs.theme
-    val dur = MusicPlayer.durationMs
-    var volumeFocused by remember { mutableStateOf(false) }
-
-    Column(Modifier.fillMaxWidth()) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Text(formatDuration(MusicPlayer.positionMs), color = RadColors.OnSurfaceVariant, fontSize = 12.sp)
-            Spacer(Modifier.width(14.dp))
-            TvSlider(
-                value = progressOf(MusicPlayer.positionMs, dur),
-                onChange = { pct -> if (dur > 0) MusicPlayer.seekTo((pct * dur).toLong()) },
-                step = 0.01f,
-                accent = accent,
-                modifier = Modifier.weight(1f),
-            )
-            Spacer(Modifier.width(14.dp))
-            Text(formatDuration(dur), color = RadColors.OnSurfaceVariant, fontSize = 12.sp)
-        }
-
-        Spacer(Modifier.height(6.dp))
-
-        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                CircleButton(
-                    glyph = "⇄",
-                    onClick = { MusicPlayer.toggleShuffle() },
-                    size = 38.dp,
-                    fontSize = 14,
-                    baseColor = if (MusicPlayer.shuffle) theme.secondaryContainer else Color(0x18FFFFFF),
-                )
-                CircleButton(
-                    glyph = when (MusicPlayer.repeatMode) {
-                        RepeatMode.ALL -> "↻"
-                        RepeatMode.ONE -> "↻1"
-                        RepeatMode.OFF -> "→"
-                    },
-                    onClick = { MusicPlayer.cycleRepeat() },
-                    size = 38.dp,
-                    fontSize = 12,
-                    baseColor = if (MusicPlayer.repeatMode != RepeatMode.OFF) theme.secondaryContainer else Color(0x18FFFFFF),
-                )
-                com.aiotvlauncher.feature.media.SmallButton(
-                    if (mode == RadPlayerMode.COVER_WALLPAPER) "切到歌词分栏" else "切到壁纸沉浸",
-                    onClick = onToggleMode,
-                )
-            }
-
-            Spacer(Modifier.weight(1f))
-
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(16.dp),
-            ) {
-                CircleButton("|‹", onClick = { MusicPlayer.prev() }, size = 44.dp, fontSize = 16)
-                CircleButton(
-                    glyph = when {
-                        MusicPlayer.loading -> "…"
-                        MusicPlayer.playing -> "❚❚"
-                        else -> "▶\uFE0E"
-                    },
-                    onClick = { MusicPlayer.toggle() },
-                    size = 62.dp,
-                    primary = !whitePrimaryFab,
-                    fontSize = 20,
-                    baseColor = if (whitePrimaryFab) Color(0xF2FFFFFF) else theme.primary,
-                    corner = 20.dp,
-                )
-                CircleButton("›|", onClick = { MusicPlayer.next() }, size = 44.dp, fontSize = 16)
-            }
-
-            Spacer(Modifier.weight(1f))
-
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                CircleButton(
-                    glyph = if (MusicLibrary.isFavorite(track.id)) "★" else "☆",
-                    onClick = { MusicLibrary.toggleFavorite(track) },
-                    size = 38.dp,
-                    fontSize = 16,
-                    baseColor = if (MusicLibrary.isFavorite(track.id)) theme.primaryContainer else Color(0x18FFFFFF),
-                )
-                Text(
-                    if (volumeFocused) "OK调节" else "音量",
-                    color = if (volumeFocused) accent else RadColors.Outline,
-                    fontSize = 11.sp,
-                )
-                TvSlider(
-                    value = MusicPlayer.volume,
-                    onChange = { MusicPlayer.applyVolume(it) },
-                    step = 0.05f,
-                    accent = accent,
-                    modifier = Modifier.width(96.dp),
-                    armToAdjust = true,
-                    onFocusChange = { volumeFocused = it },
-                )
-                com.aiotvlauncher.feature.media.SmallButton("队列 ${MusicPlayer.queue.size}", onClick = onTogglePlaylist)
-            }
-        }
-    }
-}
-
-@Composable
-private fun QueuePanel(onClose: () -> Unit) {
-    val theme = RadMusicPrefs.theme
-    Box(
-        Modifier
-            .width(430.dp)
-            .fillMaxHeight()
-            .padding(top = 68.dp, bottom = 114.dp)
-            .clip(RoundedCornerShape(24.dp, 0.dp, 0.dp, 24.dp))
-            .background(theme.surfaceHigh)
-            .border(1.dp, theme.outlineVariant, RoundedCornerShape(24.dp, 0.dp, 0.dp, 24.dp))
-    ) {
-        Column(Modifier.fillMaxSize().padding(horizontal = 14.dp, vertical = 16.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(
-                    "播放队列（${MusicPlayer.queue.size}）",
-                    color = RadColors.OnSurface,
-                    fontSize = 16.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    modifier = Modifier.weight(1f),
-                )
-                com.aiotvlauncher.feature.media.SmallButton("收起", onClick = onClose)
-            }
-            Spacer(Modifier.height(8.dp))
-            if (MusicPlayer.queue.isEmpty()) {
-                EmptyHint("队列是空的")
-            } else {
-                LazyColumn(Modifier.weight(1f)) {
-                    itemsIndexed(MusicPlayer.queue) { i, t ->
-                        TrackRow(
-                            track = t,
-                            position = i + 1,
-                            isCurrent = i == MusicPlayer.index,
-                            isPlaying = MusicPlayer.playing,
-                            isFavorite = MusicLibrary.isFavorite(t.id),
-                            onClick = { MusicPlayer.playAt(i) },
-                            onLongClick = { MusicPlayer.removeAt(i) },
+                        Text(
+                            text = line.translation,
+                            color = if (isCurrent) OlbyinePalette.Pink else Color(0x4DF2839E),
+                            fontSize = if (isCurrent) 15.sp else 13.sp,
+                            fontWeight = FontWeight.Medium,
                         )
                     }
-                }
-                Spacer(Modifier.height(6.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    com.aiotvlauncher.feature.media.SmallButton("清空队列") { MusicPlayer.clearQueue() }
-                    com.aiotvlauncher.feature.media.SmallButton("关闭", onClick = onClose)
                 }
             }
         }

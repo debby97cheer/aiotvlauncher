@@ -22,6 +22,7 @@ import org.json.JSONObject
  * - [GD]        GD Studio 风格：`api.php?types=search|url|pic|lyric|playlist&source=`
  */
 enum class MusicSourceKind(val label: String) {
+    KUWO("酷我曲库"),
     BILI("B站音频"),
     NETEASE("网易云直连"),
     LX_SCRIPT("洛雪脚本"),
@@ -114,8 +115,9 @@ object MusicSourceStore {
     private const val K_SOURCES = "sources"
     private const val K_ACTIVE = "active"
     private const val K_MIGRATED_BILI = "migrated_bili_default_v1"
+    private const val K_MIGRATED_OLBYINE = "migrated_olbyine_v3"
 
-    /** 开源空壳版仅保留 B 站音频，其余音乐源或洛雪脚本由用户自行添加。 */
+    /** 开源空壳版仅内置 B 站音频，其余酷我/洛雪自定义 `.js` 音源由用户自行导入。 */
     val coreBuiltins: List<MusicSourceDef> = listOf(
         MusicSourceDef(
             key = "builtin-bili",
@@ -127,7 +129,7 @@ object MusicSourceStore {
         ),
     )
 
-    /** 全部内置源（核心直连源 + 来自 `pdone/lx-music-source` 与 `xzh767/lxmusic-source-all` 的全量安全脚本）。 */
+    /** 全部内置源（开源空壳版不随包内置任何第三方洛雪 `.js` 脚本）。 */
     val builtins: List<MusicSourceDef>
         get() = coreBuiltins + LxScriptCatalog.toSourceDefs()
 
@@ -181,6 +183,14 @@ object MusicSourceStore {
             }
             p.edit().putBoolean(K_MIGRATED_BILI, true).putString(K_ACTIVE, act).apply()
         }
+        // Olbyine 音乐全量升级：优先保留用户自导洛雪脚本，未导入时保持内置 B 站音频
+        if (!p.getBoolean(K_MIGRATED_OLBYINE, false)) {
+            if (act.isBlank() || act == "builtin-lx") {
+                act = merged.firstOrNull { it.enabled && it.kind == MusicSourceKind.LX_SCRIPT }?.key
+                    ?: "builtin-bili"
+            }
+            p.edit().putBoolean(K_MIGRATED_OLBYINE, true).putString(K_ACTIVE, act).apply()
+        }
         activeKey = act.takeIf { k -> merged.any { it.key == k && it.enabled } }
             ?: merged.firstOrNull { it.enabled }?.key
             ?: builtins.first().key
@@ -188,7 +198,19 @@ object MusicSourceStore {
 
     fun byKey(key: String): MusicSourceDef? = defs.firstOrNull { it.key == key }
 
-    fun biliSource(): MusicSource = source(defs.firstOrNull { it.kind == MusicSourceKind.BILI } ?: builtins.first())
+    fun kuwoSource(): MusicSource = source(
+        defs.firstOrNull { it.kind == MusicSourceKind.KUWO }
+            ?: MusicSourceDef(
+                key = KuwoMusicEngine.SOURCE_KEY,
+                name = "酷我音乐",
+                kind = MusicSourceKind.KUWO,
+                url = "http://www.kuwo.cn",
+                builtin = true,
+                enabled = true,
+            )
+    )
+
+    fun biliSource(): MusicSource = source(defs.firstOrNull { it.kind == MusicSourceKind.BILI } ?: builtins.last())
 
     fun neteaseSource(): MusicSource = source(
         defs.firstOrNull { it.kind == MusicSourceKind.NETEASE }
@@ -212,6 +234,7 @@ object MusicSourceStore {
 
     /** 当前选中源对应的实现。 */
     fun source(def: MusicSourceDef = active): MusicSource = when (def.kind) {
+        MusicSourceKind.KUWO -> KuwoMusicSource(def)
         MusicSourceKind.BILI -> BiliMusicSource(def)
         MusicSourceKind.NETEASE -> NeteaseMusicSource(def)
         MusicSourceKind.LX_SCRIPT -> LxScriptMusicSource(def)
@@ -290,9 +313,10 @@ object MusicSourceStore {
         persist()
     }
 
-    /** `.js` → 洛雪脚本；`bilibili.com` → B 站音频；`api.php` → GD 风格；其余按洛雪标准。 */
+    /** `.js` → 洛雪脚本；`kuwo.cn` → 酷我曲库；`bilibili.com` → B 站音频；`api.php` → GD 风格；其余按洛雪标准。 */
     fun detectKind(url: String): MusicSourceKind = when {
         url.substringBefore('?').trim().endsWith(".js", true) -> MusicSourceKind.LX_SCRIPT
+        url.contains("kuwo.cn", true) -> MusicSourceKind.KUWO
         url.contains("bilibili.com", true) -> MusicSourceKind.BILI
         url.contains("music.163.com", true) -> MusicSourceKind.NETEASE
         url.contains("api.php", true) -> MusicSourceKind.GD

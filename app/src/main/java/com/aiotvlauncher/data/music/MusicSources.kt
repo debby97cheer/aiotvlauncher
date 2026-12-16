@@ -763,11 +763,87 @@ internal object MusicStreamValidator {
 }
 
 /**
- * 洛雪（LX-Music v2）JS 音源脚本适配源。
+ * 酷我原生曲库源（免登录直连搜歌 / 榜单 / 歌单 / 逐字歌词 + 官方 MP3 直连）。
+ * 配合 [MusicStreamValidator] 自动拦截 180KB VIP 短试听，仅放行完整免费音频。
+ */
+class KuwoMusicSource(private val def: MusicSourceDef) : MusicSource {
+
+    override val key: String = def.key
+    override val label: String = def.name
+
+    private val headers = mapOf(
+        "User-Agent" to "Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 Chrome/120 Mobile Safari/537.36",
+        "Referer" to "http://www.kuwo.cn/",
+    )
+
+    override suspend fun test(): Result<String> = runCatching {
+        val list = KuwoMusicEngine.searchSongs("周杰伦", page = 0, limit = 10, sourceKey = def.key)
+        if (list.isEmpty()) error("酷我接口无返回")
+        "连接正常，搜到 ${list.size} 首"
+    }
+
+    override suspend fun search(query: String, page: Int, type: String): List<MusicTrack> =
+        KuwoMusicEngine.searchSongs(query, page = (page - 1).coerceAtLeast(0), limit = 30, sourceKey = def.key)
+
+    override suspend fun collections(): List<MusicCollection> =
+        KuwoMusicEngine.leaderboards().take(12).map {
+            MusicCollection(id = it.id, title = it.name, cover = it.cover, desc = it.info, sourceKey = def.key)
+        }
+
+    override suspend fun tracks(collection: MusicCollection): List<MusicTrack> =
+        KuwoMusicEngine.boardSongs(collection.id, sourceKey = def.key).songs
+
+    override suspend fun cover(track: MusicTrack): String? = track.cover
+
+    override suspend fun lyric(track: MusicTrack): List<LyricLine> {
+        val songId = resolveKuwoSongId(track) ?: return emptyList()
+        val kwLyrics = runCatching { KuwoMusicEngine.fetchLyrics(songId) }.getOrDefault(emptyList())
+        if (kwLyrics.isNotEmpty()) return kwLyrics
+        val kw = "${cleanBiliTitle(track.title)} ${track.artist.orEmpty()}".trim()
+        if (kw.isBlank()) return emptyList()
+        return runCatching {
+            val ne = MusicSourceStore.neteaseSource()
+            val match = ne.search(kw, 1).firstOrNull() ?: return emptyList()
+            ne.lyric(match)
+        }.getOrElse { emptyList() }
+    }
+
+    override suspend fun resolve(track: MusicTrack): String? = resolveStream(track)?.url
+
+    override suspend fun resolveStream(track: MusicTrack): ResolvedMusicStream? {
+        val songId = resolveKuwoSongId(track) ?: return null
+        val pref = RadMusicPrefs.preferredQualityLabel
+        val url = KuwoMusicEngine.directPlayUrl(songId, pref) ?: return null
+        val ok = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+            MusicStreamValidator.probeSync(url, headers, track.durationMs)
+        }
+        if (!ok) return null
+        return ResolvedMusicStream(
+            url = url,
+            headers = headers,
+            qualityLabel = "酷我直连 320K",
+        )
+    }
+
+    private suspend fun resolveKuwoSongId(track: MusicTrack): String? {
+        if (KuwoMusicEngine.isKuwoId(track.id)) {
+            return KuwoMusicEngine.extractSongId(track.id).takeIf { it.isNotBlank() }
+        }
+        val kw = "${cleanBiliTitle(track.title)} ${track.artist.orEmpty()}".trim()
+        if (kw.isBlank()) return null
+        val match = runCatching { KuwoMusicEngine.searchSongs(kw, page = 0, limit = 5) }
+            .getOrDefault(emptyList())
+            .firstOrNull() ?: return null
+        return KuwoMusicEngine.extractSongId(match.id).takeIf { it.isNotBlank() }
+    }
+}
+
+/**
+ * 洛雪（LX-Music v2）JS 音源脚本适配源（Olbyine 双平台路由架构）：
  *
- * 目录浏览 / 搜歌 / 官方榜单 / 封面 / 歌词统一依托网易云官方接口（`wy` 平台），
- * 真正点播取流时在沙箱化 WebView V8（[JsRuntime.lxInstall] + [JsRuntime.lxRequest]）
- * 内执行随包内置或用户导入的 `.js` 脚本，把原本受限的 VIP / 版权曲目直链解析出来。
+ * - 曲库目录 / 搜歌 / 榜单 / 歌词默认依托酷我原生全曲库（`kw:`），同时无缝兼容网易云数字曲目（`wy`）；
+ * - 点播取流时按曲目平台自动路由 `kw` / `wy`（主平台无返回时自动跨平台映射尝试另一平台），
+ *   彻底打破单一平台版权墙并杜绝私自回退 B 站视频。
  */
 class LxScriptMusicSource(private val def: MusicSourceDef) : MusicSource {
 
@@ -775,13 +851,14 @@ class LxScriptMusicSource(private val def: MusicSourceDef) : MusicSource {
     override val label: String = def.name
 
     private val netease by lazy { MusicSourceStore.neteaseSource() }
+    private val kuwo by lazy { MusicSourceStore.kuwoSource() }
 
     private fun bindKey(tracks: List<MusicTrack>): List<MusicTrack> =
         tracks.map { it.copy(sourceKey = def.key) }
 
     override suspend fun test(): Result<String> = runCatching {
         val sample = MusicTrack(
-            id = "186016",
+            id = "kw:228908",
             title = "晴天",
             artist = "周杰伦",
             album = "叶惠美",
@@ -794,19 +871,19 @@ class LxScriptMusicSource(private val def: MusicSourceDef) : MusicSource {
     }
 
     override suspend fun search(query: String, page: Int, type: String): List<MusicTrack> =
-        bindKey(netease.search(query, page, type))
+        bindKey(KuwoMusicEngine.searchSongs(query, page = (page - 1).coerceAtLeast(0), limit = 30, sourceKey = def.key))
 
     override suspend fun collections(): List<MusicCollection> =
-        MusicCharts.all.map { MusicCollection(it.id, it.title, desc = it.subtitle, sourceKey = def.key) }
+        kuwo.collections().map { it.copy(sourceKey = def.key) }
 
     override suspend fun tracks(collection: MusicCollection): List<MusicTrack> =
-        bindKey(netease.tracks(collection))
+        bindKey(KuwoMusicEngine.boardSongs(collection.id, sourceKey = def.key).songs)
 
     override suspend fun cover(track: MusicTrack): String? =
-        track.cover ?: netease.cover(track)
+        track.cover ?: if (KuwoMusicEngine.isKuwoId(track.id)) null else netease.cover(track)
 
     override suspend fun lyric(track: MusicTrack): List<LyricLine> =
-        netease.lyric(track)
+        if (KuwoMusicEngine.isKuwoId(track.id)) kuwo.lyric(track) else netease.lyric(track)
 
     override suspend fun resolve(track: MusicTrack): String? = resolveStream(track)?.url
 
@@ -818,13 +895,46 @@ class LxScriptMusicSource(private val def: MusicSourceDef) : MusicSource {
             .toString()
         val initObj = JsRuntime.lxInstall(def.key, code, metaJson).getOrNull() ?: return null
 
-        val declared = declaredQualities(initObj)
+        val isKuwoTrack = KuwoMusicEngine.isKuwoId(track.id)
+        val primaryPlatform = if (isKuwoTrack) "kw" else "wy"
+        val primaryId = if (isKuwoTrack) KuwoMusicEngine.extractSongId(track.id) else track.id
+
+        requestForPlatform(initObj, primaryPlatform, primaryId, track)?.let { return it }
+
+        val altPlatform = if (primaryPlatform == "kw") "wy" else "kw"
+        val sourcesObj = initObj.optJSONObject("sources")
+        if (sourcesObj != null && declaredQualities(initObj, altPlatform).isEmpty()) return null
+
+        val kwQuery = "${cleanBiliTitle(track.title)} ${track.artist.orEmpty()}".trim()
+        if (kwQuery.isBlank()) return null
+        val altId = if (altPlatform == "wy") {
+            runCatching { netease.search(kwQuery, 1).firstOrNull()?.id }.getOrNull()
+        } else {
+            runCatching {
+                KuwoMusicEngine.searchSongs(kwQuery, page = 0, limit = 5).firstOrNull()?.id
+                    ?.let { KuwoMusicEngine.extractSongId(it) }
+            }.getOrNull()
+        }
+        if (!altId.isNullOrBlank()) {
+            requestForPlatform(initObj, altPlatform, altId, track)?.let { return it }
+        }
+        return null
+    }
+
+    private suspend fun requestForPlatform(
+        initObj: JSONObject,
+        platform: String,
+        songId: String,
+        track: MusicTrack,
+    ): ResolvedMusicStream? {
+        val declared = declaredQualities(initObj, platform)
+        val sourcesObj = initObj.optJSONObject("sources")
+        if (sourcesObj != null && declared.isEmpty()) return null
+
         val pref = RadMusicPrefs.preferredQualityLabel
         val preferredOrder = when {
             pref.contains("128") -> listOf("128k", "320k")
             pref.contains("无损") || pref.contains("FLAC", ignoreCase = true) -> listOf("flac", "320k", "128k")
-            // 「自动最高」与「320K」优先 320k 再试 flac/128k：实测 320k 命中率与首包速度均最高（<1s），
-            // 避免每个音源先花数秒试无损失败再降级。
             else -> listOf("320k", "flac", "128k")
         }
         val candidates = if (declared.isNotEmpty()) {
@@ -838,30 +948,29 @@ class LxScriptMusicSource(private val def: MusicSourceDef) : MusicSource {
         val singer = track.artist.orEmpty()
         val albumName = track.album.orEmpty()
 
-        // 最多试 3 个音质（如 flac -> 320k -> 128k），给足 9.5s 预算兼容部分脚本冷启动初始化；
-        // 若首个请求明确超时或网络不通仍立即终止，不空等。
-        val triedCandidates = candidates.take(3)
+        val triedCandidates = candidates.take(2)
         val startedMs = android.os.SystemClock.elapsedRealtime()
         for (q in triedCandidates) {
-            val remaining = 9_500L - (android.os.SystemClock.elapsedRealtime() - startedMs)
+            val remaining = 8_500L - (android.os.SystemClock.elapsedRealtime() - startedMs)
             if (remaining < 1_500L) break
             val musicInfo = JSONObject()
-                .put("id", track.id)
-                .put("songmid", track.id)
-                .put("hash", track.id)
+                .put("id", songId)
+                .put("songmid", songId)
+                .put("rid", songId)
+                .put("hash", songId)
                 .put("name", track.title)
                 .put("singer", singer)
                 .put("albumName", albumName)
                 .put("albumId", "")
-                .put("source", "wy")
+                .put("source", platform)
                 .put("interval", interval)
-                .put("meta", JSONObject().put("songId", track.id).put("albumName", albumName))
+                .put("meta", JSONObject().put("songId", songId).put("albumName", albumName))
             val infoJson = JSONObject()
                 .put("type", q)
                 .put("musicInfo", musicInfo)
                 .toString()
 
-            val res = JsRuntime.lxRequest(def.key, "wy", "musicUrl", infoJson, timeoutMs = remaining.coerceAtMost(6_500L))
+            val res = JsRuntime.lxRequest(def.key, platform, "musicUrl", infoJson, timeoutMs = remaining.coerceAtMost(5_500L))
             val url = res.getOrNull()
                 ?.takeIf { it.startsWith("http://", true) || it.startsWith("https://", true) }
             if (!url.isNullOrBlank()) {
@@ -887,9 +996,9 @@ class LxScriptMusicSource(private val def: MusicSourceDef) : MusicSource {
         return null
     }
 
-    private fun declaredQualities(initObj: JSONObject): List<String> {
-        val wy = initObj.optJSONObject("sources")?.optJSONObject("wy") ?: return emptyList()
-        val arr = wy.optJSONArray("qualitys") ?: return emptyList()
+    private fun declaredQualities(initObj: JSONObject, platform: String = "kw"): List<String> {
+        val target = initObj.optJSONObject("sources")?.optJSONObject(platform) ?: return emptyList()
+        val arr = target.optJSONArray("qualitys") ?: return emptyList()
         return (0 until arr.length()).mapNotNull { i ->
             arr.optString(i).trim().takeIf { it.isNotBlank() }
         }

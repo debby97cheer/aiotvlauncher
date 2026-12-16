@@ -30,6 +30,7 @@ import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.grid.itemsIndexed
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
@@ -38,6 +39,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -48,8 +50,14 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
@@ -71,10 +79,12 @@ import com.aiotvlauncher.data.tvbox.CmsApi
 import com.aiotvlauncher.feature.player.PlaybackHub
 import com.aiotvlauncher.ui.components.FocusableTile
 import com.aiotvlauncher.ui.components.TextInputPanel
+import com.aiotvlauncher.ui.shell.NavSignals
 import com.aiotvlauncher.ui.shell.ShellChrome
 import com.aiotvlauncher.ui.shell.TopNavPrefs
 import com.aiotvlauncher.ui.theme.Metrics
 import com.aiotvlauncher.ui.theme.Palette
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import java.util.Calendar
 
@@ -237,6 +247,12 @@ fun AnimeScreen(modifier: Modifier = Modifier) {
     }
 
     val lowEnd = remember(context) { com.aiotvlauncher.data.tmdb.Images.isLowEnd(context) }
+    val firstTabFocus = remember { FocusRequester() }
+    val contentFirstFocus = remember { FocusRequester() }
+    DisposableEffect(Unit) {
+        NavSignals.registerContentFocus(firstTabFocus)
+        onDispose { NavSignals.unregisterContentFocus(firstTabFocus) }
+    }
     val navPos = TopNavPrefs.navPos
     val navTopInset by animateDpAsState(
         targetValue = if (ShellChrome.topBarVisible && !navPos.atBottom) 68.dp else 0.dp,
@@ -278,7 +294,13 @@ fun AnimeScreen(modifier: Modifier = Modifier) {
             ) {
                 // ── AnimeFlow 顶部玻璃胶囊导航 ───────────────────────────
                 Row(
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .onKeyEvent { ev ->
+                            if (ev.type == KeyEventType.KeyDown && ev.key == Key.DirectionDown) {
+                                runCatching { contentFirstFocus.requestFocus(); true }.getOrDefault(false)
+                            } else false
+                        },
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween,
                 ) {
@@ -319,6 +341,7 @@ fun AnimeScreen(modifier: Modifier = Modifier) {
                                     focusedColor = AnimeColors.Elevated,
                                     borderColor = if (selected) accent.copy(alpha = 0.7f) else Color.Transparent,
                                     focusedBorderColor = Color.White,
+                                    focusRequester = if (selected) firstTabFocus else null,
                                     onClick = {
                                         if (tab == AnimeTab.SEARCH && searchQuery.isBlank()) {
                                             searchInputOpen = true
@@ -369,6 +392,8 @@ fun AnimeScreen(modifier: Modifier = Modifier) {
                         trending = trending,
                         loading = recLoading,
                         error = recError,
+                        firstContentFocus = contentFirstFocus,
+                        topBarFocus = firstTabFocus,
                         onOpenCalendar = { activeTab = AnimeTab.CALENDAR },
                         onOpenSubject = { detailSubjectId = it },
                         onLoadMore = { scope.launch { loadRecommend(reset = false) } },
@@ -380,6 +405,7 @@ fun AnimeScreen(modifier: Modifier = Modifier) {
                         accent = accent,
                         days = calendarDays,
                         selectedDay = selectedWeekday,
+                        firstContentFocus = contentFirstFocus,
                         onSelectDay = { selectedWeekday = it },
                         onOpenSubject = { detailSubjectId = it },
                         onRefresh = { scope.launch { loadRecommend(reset = true) } },
@@ -394,6 +420,7 @@ fun AnimeScreen(modifier: Modifier = Modifier) {
                         items = rankItems,
                         loading = rankLoading,
                         error = rankError,
+                        firstContentFocus = contentFirstFocus,
                         onSort = { rankSort = it },
                         onYear = { rankYear = it },
                         onOpenSubject = { detailSubjectId = it },
@@ -403,6 +430,7 @@ fun AnimeScreen(modifier: Modifier = Modifier) {
                     AnimeTab.MINE -> AnimeMinePane(
                         wide = wide,
                         accent = accent,
+                        firstContentFocus = contentFirstFocus,
                         onOpenSubject = { detailSubjectId = it },
                     )
 
@@ -420,6 +448,7 @@ fun AnimeScreen(modifier: Modifier = Modifier) {
                     AnimeTab.SETTINGS -> AnimeSettingsPane(
                         accent = accent,
                         accentSoft = accentSoft,
+                        firstContentFocus = contentFirstFocus,
                         onEditMirror = { mirrorInputOpen = true },
                         onRefreshMirrors = {
                             scope.launch {
@@ -501,6 +530,8 @@ private fun AnimeRecommendPane(
     trending: List<AnimeSubject>,
     loading: Boolean,
     error: String?,
+    firstContentFocus: FocusRequester,
+    topBarFocus: FocusRequester,
     onOpenCalendar: () -> Unit,
     onOpenSubject: (Int) -> Unit,
     onLoadMore: () -> Unit,
@@ -510,6 +541,28 @@ private fun AnimeRecommendPane(
     val todayDay = calendarDays.firstOrNull { it.weekday == today } ?: calendarDays.firstOrNull()
     val history = AnimeSettings.history
     val cols = if (wide) AnimeSettings.gridColumns else 3
+    val gridState = rememberLazyGridState()
+    val scope = rememberCoroutineScope()
+
+    val hasToday = todayDay != null && todayDay.items.isNotEmpty()
+    val hasHistory = history.isNotEmpty()
+    val todayFirstFocus = if (hasToday) firstContentFocus else remember { FocusRequester() }
+    val historyFirstFocus = if (!hasToday && hasHistory) firstContentFocus else remember { FocusRequester() }
+    val trendingFirstFocus = if (!hasToday && !hasHistory) firstContentFocus else remember { FocusRequester() }
+
+    // 计算每一段在 LazyVerticalGrid 中的真实起始下标，按 ↓/↑ 跨段时主动滚动并送焦，
+    // 彻底解决电视 540dp 屏幕高度下 LazyVerticalGrid 嵌套 LazyRow 导致视口外下一行按 ↓ 无法聚焦的问题。
+    val todayRowIdx = if (hasToday) 1 else -1
+    val historyRowIdx = if (hasHistory) (if (hasToday) 3 else 1) else -1
+    val trendingFirstItemIdx = (if (hasToday) 2 else 0) + (if (hasHistory) 2 else 0) + 1
+
+    fun jumpToSection(gridIdx: Int, requester: FocusRequester) {
+        scope.launch {
+            runCatching { gridState.animateScrollToItem(gridIdx.coerceAtLeast(0)) }
+            delay(55)
+            runCatching { requester.requestFocus() }
+        }
+    }
 
     if (loading && trending.isEmpty() && calendarDays.isEmpty()) {
         Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
@@ -522,20 +575,28 @@ private fun AnimeRecommendPane(
             Column(horizontalAlignment = Alignment.CenterHorizontally) {
                 Text(error, color = Palette.Warn, fontSize = 14.sp)
                 Spacer(Modifier.height(10.dp))
-                AnimePillChip("重试加载", selected = true, accent = accent, onClick = onRetry)
+                AnimePillChip(
+                    "重试加载",
+                    selected = true,
+                    accent = accent,
+                    focusRequester = firstContentFocus,
+                    onClick = onRetry,
+                )
             }
         }
         return
     }
 
     LazyVerticalGrid(
+        state = gridState,
         columns = GridCells.Fixed(cols),
         modifier = Modifier.fillMaxSize(),
         verticalArrangement = Arrangement.spacedBy(12.dp),
         horizontalArrangement = Arrangement.spacedBy(12.dp),
         contentPadding = PaddingValues(bottom = 24.dp),
     ) {
-        if (todayDay != null && todayDay.items.isNotEmpty()) {
+        if (hasToday) {
+            val todayItems = todayDay!!.items
             item(span = { GridItemSpan(cols) }, key = "today_header") {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -543,7 +604,7 @@ private fun AnimeRecommendPane(
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Text(
-                        "今日放送 · ${todayDay.label}（${todayDay.items.size} 部）",
+                        "今日放送 · ${todayDay.label}（${todayItems.size} 部）",
                         color = AnimeColors.TextPrimary,
                         fontSize = 18.sp,
                         fontWeight = FontWeight.Bold,
@@ -553,14 +614,32 @@ private fun AnimeRecommendPane(
             }
             item(span = { GridItemSpan(cols) }, key = "today_row") {
                 LazyRow(
+                    modifier = Modifier.onKeyEvent { ev ->
+                        if (ev.type != KeyEventType.KeyDown) return@onKeyEvent false
+                        when (ev.key) {
+                            Key.DirectionDown -> {
+                                when {
+                                    hasHistory -> jumpToSection(historyRowIdx, historyFirstFocus)
+                                    trending.isNotEmpty() -> jumpToSection(trendingFirstItemIdx, trendingFirstFocus)
+                                    else -> return@onKeyEvent false
+                                }
+                                true
+                            }
+                            Key.DirectionUp -> {
+                                runCatching { topBarFocus.requestFocus(); true }.getOrDefault(false)
+                            }
+                            else -> false
+                        }
+                    },
                     horizontalArrangement = Arrangement.spacedBy(12.dp),
                     contentPadding = PaddingValues(vertical = 4.dp),
                 ) {
-                    items(todayDay.items, key = { "cal_${it.id}" }) { sub ->
+                    itemsIndexed(todayItems, key = { _, it -> "cal_${it.id}" }) { idx, sub ->
                         AnimePosterCard(
                             subject = sub,
                             accent = accent,
                             modifier = Modifier.width(148.dp),
+                            focusRequester = if (idx == 0) todayFirstFocus else null,
                             onClick = { onOpenSubject(sub.id) },
                         )
                     }
@@ -568,7 +647,7 @@ private fun AnimeRecommendPane(
             }
         }
 
-        if (history.isNotEmpty()) {
+        if (hasHistory) {
             item(span = { GridItemSpan(cols) }, key = "history_header") {
                 Text(
                     "播放记录 · 继续观看",
@@ -578,8 +657,30 @@ private fun AnimeRecommendPane(
                 )
             }
             item(span = { GridItemSpan(cols) }, key = "history_row") {
-                LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    items(history.take(8), key = { "hist_${it.subjectId}" }) { h ->
+                LazyRow(
+                    modifier = Modifier.onKeyEvent { ev ->
+                        if (ev.type != KeyEventType.KeyDown) return@onKeyEvent false
+                        when (ev.key) {
+                            Key.DirectionDown -> {
+                                if (trending.isNotEmpty()) {
+                                    jumpToSection(trendingFirstItemIdx, trendingFirstFocus)
+                                    true
+                                } else false
+                            }
+                            Key.DirectionUp -> {
+                                if (hasToday) {
+                                    jumpToSection(todayRowIdx, todayFirstFocus)
+                                    true
+                                } else {
+                                    runCatching { topBarFocus.requestFocus(); true }.getOrDefault(false)
+                                }
+                            }
+                            else -> false
+                        }
+                    },
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    itemsIndexed(history.take(8), key = { _, it -> "hist_${it.subjectId}" }) { idx, h ->
                         val frac = if (h.totalEpisodes > 0) {
                             ((h.episodeIndex + 1).toFloat() / h.totalEpisodes.toFloat()).coerceIn(0.05f, 1f)
                         } else 0.35f
@@ -591,6 +692,7 @@ private fun AnimeRecommendPane(
                             focusedColor = AnimeColors.Elevated,
                             borderColor = AnimeColors.CapsuleBorder,
                             focusedBorderColor = accent,
+                            focusRequester = if (idx == 0) historyFirstFocus else null,
                             onClick = { onOpenSubject(h.subjectId) },
                         ) {
                             Column {
@@ -666,10 +768,22 @@ private fun AnimeRecommendPane(
             )
         }
 
-        items(trending, key = { "tr_${it.id}" }) { sub ->
+        itemsIndexed(trending, key = { _, it -> "tr_${it.id}" }) { idx, sub ->
             AnimePosterCard(
                 subject = sub,
                 accent = accent,
+                modifier = if (idx < cols) {
+                    Modifier.onKeyEvent { ev ->
+                        if (ev.type == KeyEventType.KeyDown && ev.key == Key.DirectionUp) {
+                            when {
+                                hasHistory -> { jumpToSection(historyRowIdx, historyFirstFocus); true }
+                                hasToday -> { jumpToSection(todayRowIdx, todayFirstFocus); true }
+                                else -> runCatching { topBarFocus.requestFocus(); true }.getOrDefault(false)
+                            }
+                        } else false
+                    }
+                } else Modifier,
+                focusRequester = if (idx == 0) trendingFirstFocus else null,
                 onClick = { onOpenSubject(sub.id) },
             )
         }
@@ -700,6 +814,7 @@ private fun AnimeCalendarPane(
     accent: Color,
     days: List<CalendarDay>,
     selectedDay: Int,
+    firstContentFocus: FocusRequester,
     onSelectDay: (Int) -> Unit,
     onOpenSubject: (Int) -> Unit,
     onRefresh: () -> Unit,
@@ -721,6 +836,7 @@ private fun AnimeCalendarPane(
                         text = if (cnt > 0) "$suffix · $cnt" else suffix,
                         selected = selectedDay == d,
                         accent = accent,
+                        focusRequester = if (selectedDay == d) firstContentFocus else null,
                         onClick = { onSelectDay(d) },
                     )
                 }
@@ -763,6 +879,7 @@ private fun AnimeRankingPane(
     items: List<AnimeSubject>,
     loading: Boolean,
     error: String?,
+    firstContentFocus: FocusRequester,
     onSort: (String) -> Unit,
     onYear: (Int?) -> Unit,
     onOpenSubject: (Int) -> Unit,
@@ -775,7 +892,13 @@ private fun AnimeRankingPane(
     Column(Modifier.fillMaxSize()) {
         LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             items(sorts, key = { it.first }) { (key, label) ->
-                AnimePillChip(label, selected = sort == key, accent = accent, onClick = { onSort(key) })
+                AnimePillChip(
+                    label,
+                    selected = sort == key,
+                    accent = accent,
+                    focusRequester = if (sort == key) firstContentFocus else null,
+                    onClick = { onSort(key) },
+                )
             }
             item { Spacer(Modifier.width(10.dp)) }
             items(years, key = { it ?: 0 }) { y ->
@@ -844,6 +967,7 @@ private fun AnimeRankingPane(
 private fun AnimeMinePane(
     wide: Boolean,
     accent: Color,
+    firstContentFocus: FocusRequester,
     onOpenSubject: (Int) -> Unit,
 ) {
     val context = LocalContext.current
@@ -875,7 +999,7 @@ private fun AnimeMinePane(
                 )
             }
         } else {
-            items(follows, key = { "fl_${it.subjectId}" }) { f ->
+            itemsIndexed(follows, key = { _, it -> "fl_${it.subjectId}" }) { idx, f ->
                 val sub = AnimeSubject(
                     id = f.subjectId,
                     name = f.title,
@@ -893,6 +1017,7 @@ private fun AnimeMinePane(
                 AnimePosterCard(
                     subject = sub,
                     accent = accent,
+                    focusRequester = if (idx == 0) firstContentFocus else null,
                     onClick = { onOpenSubject(f.subjectId) },
                 )
             }
@@ -1546,6 +1671,7 @@ private fun RatingHistogramCard(
 private fun AnimeSettingsPane(
     accent: Color,
     accentSoft: Color,
+    firstContentFocus: FocusRequester,
     onEditMirror: () -> Unit,
     onRefreshMirrors: () -> Unit,
     onImportCustomPlugin: () -> Unit,
@@ -1563,7 +1689,7 @@ private fun AnimeSettingsPane(
             horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            Accent.entries.forEach { preset ->
+            Accent.entries.forEachIndexed { idx, preset ->
                 val active = AnimeSettings.accent == preset
                 val swatchColor = Color(preset.argb)
                 FocusableTile(
@@ -1573,6 +1699,7 @@ private fun AnimeSettingsPane(
                     focusedColor = AnimeColors.Elevated,
                     borderColor = if (active) swatchColor else AnimeColors.CapsuleBorder,
                     focusedBorderColor = Color.White,
+                    focusRequester = if (idx == 0) firstContentFocus else null,
                     onClick = { AnimeSettings.setAccent(context, preset) },
                 ) {
                     Row(
@@ -1744,6 +1871,7 @@ private fun AnimePillChip(
     text: String,
     selected: Boolean,
     accent: Color,
+    focusRequester: FocusRequester? = null,
     onClick: () -> Unit,
 ) {
     FocusableTile(
@@ -1753,6 +1881,7 @@ private fun AnimePillChip(
         focusedColor = AnimeColors.Elevated,
         borderColor = if (selected) accent else AnimeColors.CapsuleBorder,
         focusedBorderColor = Color.White,
+        focusRequester = focusRequester,
         onClick = onClick,
     ) {
         Text(
@@ -1772,6 +1901,7 @@ private fun AnimePosterCard(
     accent: Color,
     modifier: Modifier = Modifier,
     badgeText: String? = null,
+    focusRequester: FocusRequester? = null,
     onClick: () -> Unit,
 ) {
     FocusableTile(
@@ -1782,6 +1912,7 @@ private fun AnimePosterCard(
         focusedColor = AnimeColors.Elevated,
         borderColor = AnimeColors.CapsuleBorder,
         focusedBorderColor = accent,
+        focusRequester = focusRequester,
         onClick = onClick,
     ) {
         Box(

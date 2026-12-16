@@ -191,8 +191,14 @@ object MusicPlayer {
         val httpFactory = OkHttpDataSource.Factory(PlaybackHttp.client)
             .setUserAgent(UA)
         val dataSource = DefaultDataSource.Factory(ctx, httpFactory)
+        val loadControl = androidx.media3.exoplayer.DefaultLoadControl.Builder()
+            // 音乐专用低内存深缓冲（320K 音频 15 秒仅约 600KB），起播快且彻底消除网络波动导致的播放卡顿
+            .setBufferDurationsMs(15_000, 60_000, 600, 1_500)
+            .setPrioritizeTimeOverSizeThresholds(true)
+            .build()
         val p = ExoPlayer.Builder(ctx)
             .setMediaSourceFactory(DefaultMediaSourceFactory(dataSource))
+            .setLoadControl(loadControl)
             .build()
             .apply {
                 setAudioAttributes(
@@ -227,15 +233,13 @@ object MusicPlayer {
                         val track = current
                         val name = track?.title.orEmpty()
                         Log.w(TAG, "播放失败「$name」：${error.errorCodeName} ${error.message}")
-                        // 原音源流 403/503/超时时自动用 B 站音频兜底重试一次
-                        if (track != null && fallbackTriedIds.add(track.id) &&
-                            track.sourceKey != MusicSourceStore.biliSource().key
-                        ) {
+                        // 播放中途流异常（如 CDN 403/断流）：优先切换其他真实音乐源重播，绝不私自切回 B 站放视频
+                        if (track != null && fallbackTriedIds.add(track.id)) {
                             scope.launch {
-                                val alt = resolveBiliFallback(track)
+                                val alt = resolveNextRealMusicSource(track, excludeKey = sourceFor(track).key)
                                 if (alt != null && current?.id == track.id) {
-                                    message = "原音源流异常，已切至 B站音频"
-                                    startPlayback(alt, track, MusicSourceStore.biliSource(), fetchMeta = false)
+                                    message = "原线路波动，已切换 ${alt.second.label} 续播"
+                                    startPlayback(alt.first, track, alt.second, fetchMeta = false)
                                     return@launch
                                 }
                                 markFailedAndSkip(track, "「$name」播放失败（${error.errorCodeName}），已跳过")
@@ -497,104 +501,15 @@ object MusicPlayer {
             }
             var actualSrc = primarySrc
 
-            // 主音源返回空（例如所选脚本后端挂掉或 VIP 受限）时，分两阶段恢复：
-            // 阶段 1：仅在「其他未冷却洛雪优选音源」之间并行竞速（最多 3 路），绝不让 B 站兜底抢跑；
-            // 阶段 2：全部真音乐源均无可用完整音频时，再回退网易云免费直连与严格时长筛选的 B 站音频兜底。
+            // 主音源返回空时，只在真实音乐源之间竞速（最多 3 路未冷却洛雪脚本 → 酷我完整直连 / 网易云完整直连），
+            // 严格遵守用户所选音源：除非用户主动选择了 B 站音频源或曲目本身是 BV 号，否则绝不偷偷切回 B 站放视频！
             val isBiliTrack = track.id.startsWith("BV") || primaryDef?.kind == MusicSourceKind.BILI
-            if (stream == null) {
-                data class RaceWin(
-                    val stream: ResolvedMusicStream,
-                    val source: MusicSource,
-                    val notice: String,
-                    val isBiliFallback: Boolean = false,
-                )
-
-                // 阶段 1：优先竞速其他真实音乐源（确保原版音轨与官方歌词 100% 同步）
-                var won: RaceWin? = if (!isBiliTrack) {
-                    val altLx = MusicSourceStore.recommendedLxSources(6)
-                        .filter { it.key != primarySrc.key && !MusicSourceCooldown.isCooled(it.key) }
-                        .take(3)
-                    if (altLx.isNotEmpty()) {
-                        kotlinx.coroutines.withTimeoutOrNull(6_800L) {
-                            kotlinx.coroutines.coroutineScope {
-                                val winner = kotlinx.coroutines.CompletableDeferred<RaceWin?>()
-                                val racers = altLx.map { lx ->
-                                    launch(kotlinx.coroutines.Dispatchers.IO) {
-                                        val lxStream = runCatching { lx.resolveStream(track) }.getOrNull()
-                                        if (lxStream != null && lxStream.url.isNotBlank()) {
-                                            MusicSourceCooldown.recordSuccess(lx.key)
-                                            winner.complete(
-                                                RaceWin(lxStream, lx, "「${track.title}」已由 ${lx.label} 播放"),
-                                            )
-                                        } else {
-                                            MusicSourceCooldown.recordFailure(lx.key)
-                                        }
-                                    }
-                                }
-                                launch {
-                                    racers.forEach { it.join() }
-                                    winner.complete(null)
-                                }
-                                val picked = winner.await()
-                                racers.forEach { it.cancel() }
-                                picked
-                            }
-                        }
-                    } else null
-                } else null
-
-                // 阶段 2：全部音乐源均受限或未命中时，按「网易云完整免费直连 → 精准时长筛选 B 站音频」兜底
-                if (won == null) {
-                    won = kotlinx.coroutines.withTimeoutOrNull(6_500L) {
-                        kotlinx.coroutines.coroutineScope {
-                            val winner = kotlinx.coroutines.CompletableDeferred<RaceWin?>()
-                            val racers = mutableListOf<kotlinx.coroutines.Job>()
-                            if (!isBiliTrack && primarySrc.key != MusicSourceStore.neteaseSource().key) {
-                                racers += launch(kotlinx.coroutines.Dispatchers.IO) {
-                                    val neteaseStream = runCatching { resolveNeteaseFallback(track) }.getOrNull()
-                                    if (neteaseStream != null && neteaseStream.url.isNotBlank()) {
-                                        winner.complete(
-                                            RaceWin(
-                                                neteaseStream,
-                                                MusicSourceStore.neteaseSource(),
-                                                "已切换网易云直连播放「${track.title}」",
-                                            ),
-                                        )
-                                    }
-                                }
-                            }
-                            if (primarySrc.key != MusicSourceStore.biliSource().key) {
-                                racers += launch(kotlinx.coroutines.Dispatchers.IO) {
-                                    // 略晚 250ms 给网易云免费原曲先赢，避免免费歌曲也落去 B 站
-                                    if (!isBiliTrack) delay(250)
-                                    val biliStream = runCatching { resolveBiliFallback(track) }.getOrNull()
-                                    if (biliStream != null && biliStream.url.isNotBlank()) {
-                                        winner.complete(
-                                            RaceWin(
-                                                biliStream,
-                                                MusicSourceStore.biliSource(),
-                                                "「${track.title}」已精准匹配 B站音频播放",
-                                                isBiliFallback = true,
-                                            ),
-                                        )
-                                    }
-                                }
-                            }
-                            launch {
-                                racers.forEach { it.join() }
-                                winner.complete(null)
-                            }
-                            val picked = winner.await()
-                            racers.forEach { it.cancel() }
-                            picked
-                        }
-                    }
-                }
-                if (won != null) {
-                    stream = won.stream
-                    actualSrc = won.source
-                    if (won.isBiliFallback) fallbackTriedIds += track.id
-                    message = won.notice
+            if (stream == null && !isBiliTrack) {
+                val alt = resolveNextRealMusicSource(track, excludeKey = primarySrc.key)
+                if (alt != null) {
+                    stream = alt.first
+                    actualSrc = alt.second
+                    message = "「${track.title}」已由 ${alt.second.label} 播放"
                 }
             }
 
@@ -640,24 +555,73 @@ object MusicPlayer {
         }
     }
 
-    private suspend fun resolveBiliFallback(track: MusicTrack): ResolvedMusicStream? {
-        val baseKw = "${cleanBiliTitle(track.title)} ${track.artist.orEmpty()}".trim()
-        if (baseKw.isBlank()) return null
-        return runCatching {
-            val bili = MusicSourceStore.biliSource()
-            // 先搜「歌名 歌手 无损 音频」优先命中 1:1 纯音频投稿（无 MV 剧情前奏、歌词同步率高），
-            // 若无合格时长匹配再搜「歌名 歌手」并严格经过 BiliMusicMatcher 过滤超长合集/解说/翻唱。
-            val queries = listOf("$baseKw 无损 音频", baseKw)
-            for (q in queries) {
-                val raw = runCatching { bili.search(q, 1) }.getOrDefault(emptyList())
-                val ranked = BiliMusicMatcher.selectBestCandidates(track, raw, maxReturn = 2)
-                for (cand in ranked) {
-                    val s = runCatching { bili.resolveStream(cand) }.getOrNull()
-                    if (s != null) return@runCatching s
+    /**
+     * 仅在真实音乐源池内竞速接管（绝不私自跳转 B 站视频）：
+     * 1) 优先并行竞速最多 3 个未冷却的洛雪脚本源（支持 kw/wy 双平台）；
+     * 2) 全部未命中时尝试酷我完整直连与网易云完整直连（已严格拦截 10s/30s VIP 试听）。
+     */
+    private suspend fun resolveNextRealMusicSource(
+        track: MusicTrack,
+        excludeKey: String,
+    ): Pair<ResolvedMusicStream, MusicSource>? {
+        val altLx = MusicSourceStore.recommendedLxSources(6)
+            .filter { it.key != excludeKey && !MusicSourceCooldown.isCooled(it.key) }
+            .take(3)
+        if (altLx.isNotEmpty()) {
+            val lxWon = kotlinx.coroutines.withTimeoutOrNull(7_000L) {
+                kotlinx.coroutines.coroutineScope {
+                    val winner = kotlinx.coroutines.CompletableDeferred<Pair<ResolvedMusicStream, MusicSource>?>()
+                    val jobs = altLx.map { lx ->
+                        launch(kotlinx.coroutines.Dispatchers.IO) {
+                            val s = runCatching { lx.resolveStream(track) }.getOrNull()
+                            if (s != null && s.url.isNotBlank()) {
+                                MusicSourceCooldown.recordSuccess(lx.key)
+                                winner.complete(s to lx)
+                            } else {
+                                MusicSourceCooldown.recordFailure(lx.key)
+                            }
+                        }
+                    }
+                    launch {
+                        jobs.forEach { it.join() }
+                        winner.complete(null)
+                    }
+                    val picked = winner.await()
+                    jobs.forEach { it.cancel() }
+                    picked
                 }
             }
-            null
-        }.getOrNull()
+            if (lxWon != null) return lxWon
+        }
+
+        // 二级直连兜底：酷我完整直连 ↔ 网易云完整直连（不回跳 B 站）
+        return kotlinx.coroutines.withTimeoutOrNull(5_000L) {
+            kotlinx.coroutines.coroutineScope {
+                val winner = kotlinx.coroutines.CompletableDeferred<Pair<ResolvedMusicStream, MusicSource>?>()
+                val jobs = mutableListOf<kotlinx.coroutines.Job>()
+                val kwSrc = MusicSourceStore.kuwoSource()
+                if (kwSrc.key != excludeKey) {
+                    jobs += launch(kotlinx.coroutines.Dispatchers.IO) {
+                        val s = runCatching { kwSrc.resolveStream(track) }.getOrNull()
+                        if (s != null && s.url.isNotBlank()) winner.complete(s to kwSrc)
+                    }
+                }
+                val neSrc = MusicSourceStore.neteaseSource()
+                if (neSrc.key != excludeKey) {
+                    jobs += launch(kotlinx.coroutines.Dispatchers.IO) {
+                        val s = runCatching { resolveNeteaseFallback(track) }.getOrNull()
+                        if (s != null && s.url.isNotBlank()) winner.complete(s to neSrc)
+                    }
+                }
+                launch {
+                    jobs.forEach { it.join() }
+                    winner.complete(null)
+                }
+                val picked = winner.await()
+                jobs.forEach { it.cancel() }
+                picked
+            }
+        }
     }
 
     private suspend fun resolveNeteaseFallback(track: MusicTrack): ResolvedMusicStream? {
@@ -665,7 +629,11 @@ object MusicPlayer {
         if (kw.isBlank()) return null
         return runCatching {
             val ne = MusicSourceStore.neteaseSource()
-            val cand = ne.search(kw, 1).firstOrNull() ?: return@runCatching null
+            val cand = if (!KuwoMusicEngine.isKuwoId(track.id) && track.id.all { it.isDigit() }) {
+                track
+            } else {
+                ne.search(kw, 1).firstOrNull() ?: return@runCatching null
+            }
             ne.resolveStream(cand)
         }.getOrNull()
     }
