@@ -391,18 +391,121 @@ object StoreInstaller {
         }
     }
 
-    fun installViaFileProvider(context: Context, apkFile: File): Boolean {
-        if (!apkFile.isFile) return false
-        return runCatching {
-            val uri = FileProvider.getUriForFile(context, "${context.packageName}.files", apkFile)
-            val intent = Intent(Intent.ACTION_VIEW).apply {
-                setDataAndType(uri, "application/vnd.android.package-archive")
-                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
+    private const val SELF_UPDATE_APP_ID = "__self_update__"
+
+    /**
+     * 全版本兼容的系统安装器拉起（解决 Android 5/6 小米电视不认 `content://` 报 `No Activity found`）：
+     * - API < 24（Android 5/6）：将 APK 复制到全局可读的 `externalCacheDir/apks/`（并 `chmod 644`），
+     *   优先使用 `file://` URI 匹配 `ACTION_VIEW` / `ACTION_INSTALL_PACKAGE`；
+     * - API >= 24（Android 7+）：使用 `FileProvider` `content://` 匹配 `ACTION_VIEW` / `ACTION_INSTALL_PACKAGE`；
+     * - 每个候选 Intent 均经过 `resolveActivity` 校验，避免无响应崩溃。
+     */
+    fun launchCompatSystemInstaller(context: Context, apkFile: File): Result<String> {
+        if (!apkFile.isFile || apkFile.length() < 4096L) {
+            return Result.failure(IllegalStateException("安装包文件不存在或体积异常"))
+        }
+        val pm = context.packageManager
+        val mime = "application/vnd.android.package-archive"
+        val candidates = mutableListOf<Pair<String, Intent>>()
+
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.N) {
+            val publicFile = prepareWorldReadableApk(context, apkFile)
+            val fileUri = Uri.fromFile(publicFile)
+            candidates += "系统安装器 (file:// VIEW)" to Intent(Intent.ACTION_VIEW).apply {
+                setDataAndType(fileUri, mime)
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             }
-            context.startActivity(intent)
-            true
-        }.getOrDefault(false)
+            @Suppress("DEPRECATION")
+            candidates += "系统安装器 (file:// INSTALL_PACKAGE)" to Intent(Intent.ACTION_INSTALL_PACKAGE).apply {
+                data = fileUri
+                putExtra(Intent.EXTRA_NOT_UNKNOWN_SOURCE, true)
+                putExtra(Intent.EXTRA_RETURN_RESULT, false)
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+        }
+
+        runCatching {
+            FileProvider.getUriForFile(context, "${context.packageName}.files", apkFile)
+        }.getOrNull()?.let { contentUri ->
+            candidates += "系统安装器 (FileProvider VIEW)" to Intent(Intent.ACTION_VIEW).apply {
+                setDataAndType(contentUri, mime)
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            }
+            @Suppress("DEPRECATION")
+            candidates += "系统安装器 (FileProvider INSTALL_PACKAGE)" to Intent(Intent.ACTION_INSTALL_PACKAGE).apply {
+                data = contentUri
+                putExtra(Intent.EXTRA_NOT_UNKNOWN_SOURCE, true)
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            }
+        }
+
+        var lastErr: Throwable? = null
+        for ((label, intent) in candidates) {
+            val resolved = runCatching { intent.resolveActivity(pm) }.getOrNull()
+            if (resolved == null) continue
+            val started = runCatching { context.startActivity(intent) }
+            if (started.isSuccess) {
+                Log.i(TAG, "已通过 $label 拉起安装：${resolved.flattenToShortString()}")
+                return Result.success("已唤起系统安装界面，请确认安装")
+            }
+            lastErr = started.exceptionOrNull()
+        }
+        return Result.failure(lastErr ?: IllegalStateException("系统未注册可用的 APK 安装器 Activity"))
     }
+
+    /** Android 5.0+ 原生 PackageInstaller 会话自更新兜底（即使厂商阉割 ACTION_VIEW 安装入口也能触发安装确认）。 */
+    fun commitSelfUpdateSession(context: Context, apkFile: File): String? {
+        return try {
+            val pi = context.packageManager.packageInstaller
+            val params = PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_FULL_INSTALL)
+            params.setAppPackageName(context.packageName)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                params.setRequireUserAction(PackageInstaller.SessionParams.USER_ACTION_NOT_REQUIRED)
+            }
+            val sessionId = pi.createSession(params)
+            val session = pi.openSession(sessionId)
+            session.use { s ->
+                s.openWrite("base.apk", 0, apkFile.length()).use { out ->
+                    apkFile.inputStream().use { input -> input.copyTo(out, 32 * 1024) }
+                    s.fsync(out)
+                }
+                val callbackIntent = Intent(context, StoreInstallReceiver::class.java).apply {
+                    putExtra(EXTRA_APP_ID, SELF_UPDATE_APP_ID)
+                    putExtra(EXTRA_APK_PATH, apkFile.absolutePath)
+                }
+                val flags = PendingIntent.FLAG_UPDATE_CURRENT or
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) PendingIntent.FLAG_MUTABLE else 0
+                val sender = PendingIntent.getBroadcast(context, sessionId, callbackIntent, flags).intentSender
+                s.commit(sender)
+            }
+            null
+        } catch (e: Throwable) {
+            Log.w(TAG, "PackageInstaller 自更新会话失败: ${e.message}")
+            e.message ?: "PackageInstaller 会话失败"
+        }
+    }
+
+    private fun prepareWorldReadableApk(context: Context, src: File): File {
+        val extDir = runCatching { context.externalCacheDir?.let { File(it, APK_DIR).apply { mkdirs() } } }.getOrNull()
+        val target = if (extDir != null && extDir.isDirectory && extDir.canWrite()) {
+            val dst = File(extDir, src.name)
+            if (dst.absolutePath != src.absolutePath) {
+                runCatching { src.copyTo(dst, overwrite = true) }
+            }
+            if (dst.isFile && dst.length() == src.length()) dst else src
+        } else {
+            src
+        }
+        runCatching {
+            target.parentFile?.setExecutable(true, false)
+            target.parentFile?.setReadable(true, false)
+            target.setReadable(true, false)
+        }
+        return target
+    }
+
+    fun installViaFileProvider(context: Context, apkFile: File): Boolean =
+        launchCompatSystemInstaller(context, apkFile).isSuccess
 
     internal suspend fun updateState(appId: String, state: JobState) {
         withContext(Dispatchers.Main) {
@@ -426,20 +529,32 @@ object StoreInstaller {
                 }
             }
             PackageInstaller.STATUS_SUCCESS -> {
-                jobs[appId] = JobState.Succeeded("安装成功")
+                if (appId == SELF_UPDATE_APP_ID) {
+                    com.aiotvlauncher.data.update.AppUpdater.onExternalInstallCallback(true, "系统安装会话已完成更新")
+                } else {
+                    jobs[appId] = JobState.Succeeded("安装成功")
+                    scope.launch {
+                        StoreCatalog.refreshInstalled(context.applicationContext)
+                    }
+                }
                 if (!apkPath.isNullOrBlank()) {
                     runCatching { File(apkPath).delete() }
                 }
-                scope.launch {
-                    StoreCatalog.refreshInstalled(context.applicationContext)
-                }
             }
             PackageInstaller.STATUS_FAILURE_ABORTED -> {
-                jobs.remove(appId)
+                if (appId == SELF_UPDATE_APP_ID) {
+                    com.aiotvlauncher.data.update.AppUpdater.onExternalInstallCallback(false, "已取消本次安装")
+                } else {
+                    jobs.remove(appId)
+                }
             }
             else -> {
                 val hint = humanizeInstallFailure(status, message)
-                jobs[appId] = JobState.Failed(hint, apkPath)
+                if (appId == SELF_UPDATE_APP_ID) {
+                    com.aiotvlauncher.data.update.AppUpdater.onExternalInstallCallback(false, hint)
+                } else {
+                    jobs[appId] = JobState.Failed(hint, apkPath)
+                }
             }
         }
     }

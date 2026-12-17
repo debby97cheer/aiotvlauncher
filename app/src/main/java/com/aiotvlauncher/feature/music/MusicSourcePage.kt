@@ -5,6 +5,8 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -39,13 +41,16 @@ import com.aiotvlauncher.data.music.MusicSourceStore
 import com.aiotvlauncher.data.music.RadMusicPrefs
 import com.aiotvlauncher.ui.components.FocusableTile
 import com.aiotvlauncher.ui.components.TextInputPanel
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.launch
 
 /**
  * Olbyine 风格音源与音质管理页（同时供「音乐 → 音源」与「设置 → 阅读与音乐」复用）：
  * - 单选切换活跃音源后立即生效并清冷却，不再私自回跳 B 站源；
- * - 支持一键导入远程 `.js` 洛雪自定义源、一键连通性实测与音质偏好切换。
+ * - 支持一键导入远程 `.js` 洛雪自定义源、单源/全量并发测速与音质偏好切换。
  */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun MusicSourcePage(
     firstContentFocus: FocusRequester? = null,
@@ -56,6 +61,7 @@ fun MusicSourcePage(
     var addDialogOpen by remember { mutableStateOf(false) }
     var testStatus by remember { mutableStateOf<Map<String, String>>(emptyMap()) }
     var testingKey by remember { mutableStateOf<String?>(null) }
+    var testingAll by remember { mutableStateOf(false) }
 
     val defs = MusicSourceStore.defs
     val activeKey = MusicSourceStore.activeKey
@@ -64,6 +70,30 @@ fun MusicSourcePage(
 
     val qualityOptions = listOf("自动最高", "无损 FLAC", "极高 320K", "标准 128K")
 
+    fun testAllSources() {
+        if (testingAll) return
+        testingAll = true
+        val targets = defs.filter { it.enabled }
+        testStatus = testStatus + targets.associate { it.key to "测速中…" }
+        scope.launch {
+            targets.map { def ->
+                async {
+                    val t0 = System.currentTimeMillis()
+                    val r = MusicSourceStore.source(def).test()
+                    val dt = System.currentTimeMillis() - t0
+                    val msg = r.fold(
+                        onSuccess = { "可用 (${dt}ms)：$it" },
+                        onFailure = { "失败：${it.message ?: "超时"}" },
+                    )
+                    def.key to msg
+                }
+            }.awaitAll().forEach { (k, v) ->
+                testStatus = testStatus + (k to v)
+            }
+            testingAll = false
+        }
+    }
+
     Box(Modifier.fillMaxSize()) {
         LazyColumn(
             modifier = Modifier.fillMaxSize(),
@@ -71,12 +101,8 @@ fun MusicSourcePage(
             contentPadding = PaddingValues(bottom = 28.dp),
         ) {
             item(key = "header") {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Column(Modifier.weight(1f)) {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Column {
                         Text(
                             text = "音源与音质管理",
                             color = OlbyinePalette.TextPrimary,
@@ -85,18 +111,27 @@ fun MusicSourcePage(
                         )
                         Spacer(Modifier.height(3.dp))
                         Text(
-                            text = "当前活跃：${MusicSourceStore.active.name} · 切源立即生效，绝不私自跳回 B站",
+                            text = "当前活跃：${MusicSourceStore.active.name} · 共 ${defs.size} 个音源（切源立即生效，绝不私自跳回 B站）",
                             color = OlbyinePalette.Pink,
                             fontSize = 12.sp,
-                            maxLines = 1,
+                            maxLines = 2,
                             overflow = TextOverflow.Ellipsis,
                         )
                     }
-                    OlbyinePill(
-                        label = "+ 导入 .js 音源",
-                        accent = true,
-                        focusRequester = firstContentFocus,
-                    ) { addDialogOpen = true }
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        OlbyinePill(
+                            label = "+ 导入 .js 音源",
+                            accent = true,
+                            focusRequester = firstContentFocus,
+                        ) { addDialogOpen = true }
+                        OlbyinePill(
+                            label = if (testingAll) "正在全部测速…" else "一键全测速",
+                            selected = testingAll,
+                        ) { testAllSources() }
+                    }
                 }
             }
 
@@ -116,7 +151,10 @@ fun MusicSourcePage(
                         fontWeight = FontWeight.SemiBold,
                     )
                     Spacer(Modifier.height(8.dp))
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
                         qualityOptions.forEach { label ->
                             val sel = RadMusicPrefs.preferredQualityLabel == label
                             OlbyinePill(label, selected = sel) {
@@ -130,7 +168,7 @@ fun MusicSourcePage(
             if (lxSources.isNotEmpty()) {
                 item(key = "lx_hdr") {
                     Text(
-                        text = "洛雪自定义音源（支持酷我 kw / 网易云 wy 双平台自动路由 · ${lxSources.size} 个）",
+                        text = "多平台高速音源脚本（支持 网易 / QQ / 酷我 / 酷狗 / 咪咕 320K·FLAC · ${lxSources.size} 个）",
                         color = OlbyinePalette.Pink,
                         fontSize = 13.sp,
                         fontWeight = FontWeight.SemiBold,
@@ -142,19 +180,21 @@ fun MusicSourcePage(
                         def = def,
                         isActive = def.key == activeKey,
                         statusText = testStatus[def.key],
-                        testing = testingKey == def.key,
+                        testing = testingKey == def.key || testingAll,
                         onSelect = {
                             MusicSourceStore.setActive(def.key)
                             onSourceSwitched?.invoke()
                         },
                         onTest = {
-                            if (testingKey != null) return@OlbyineSourceRow
+                            if (testingKey != null || testingAll) return@OlbyineSourceRow
                             testingKey = def.key
                             testStatus = testStatus + (def.key to "正在测试取流…")
                             scope.launch {
+                                val t0 = System.currentTimeMillis()
                                 val r = MusicSourceStore.source(def).test()
+                                val dt = System.currentTimeMillis() - t0
                                 val msg = r.fold(
-                                    onSuccess = { "可用：$it" },
+                                    onSuccess = { "可用 (${dt}ms)：$it" },
                                     onFailure = { "失败：${it.message ?: "超时"}" },
                                 )
                                 testStatus = testStatus + (def.key to msg)
@@ -165,6 +205,30 @@ fun MusicSourcePage(
                             { MusicSourceStore.remove(def.key) }
                         } else null,
                     )
+                }
+            } else {
+                item(key = "lx_empty_guide") {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(14.dp))
+                            .background(OlbyinePalette.PurpleSoft)
+                            .border(1.dp, OlbyinePalette.Purple.copy(alpha = 0.55f), RoundedCornerShape(14.dp))
+                            .padding(14.dp),
+                    ) {
+                        Text(
+                            text = "尚未导入第三方洛雪 .js 音源（当前为纯净空壳版）",
+                            color = OlbyinePalette.TextPrimary,
+                            fontSize = 13.5.sp,
+                            fontWeight = FontWeight.SemiBold,
+                        )
+                        Spacer(Modifier.height(4.dp))
+                        Text(
+                            text = "点击上方「+ 导入 .js 音源」，粘贴任意 LX-Music v2 音源脚本 URL（支持 kw / wy / tx / kg / mg 无损解析）即可立享全网曲库。",
+                            color = OlbyinePalette.TextSecondary,
+                            fontSize = 12.sp,
+                        )
+                    }
                 }
             }
 
@@ -182,19 +246,21 @@ fun MusicSourcePage(
                     def = def,
                     isActive = def.key == activeKey,
                     statusText = testStatus[def.key],
-                    testing = testingKey == def.key,
+                    testing = testingKey == def.key || testingAll,
                     onSelect = {
                         MusicSourceStore.setActive(def.key)
                         onSourceSwitched?.invoke()
                     },
                     onTest = {
-                        if (testingKey != null) return@OlbyineSourceRow
+                        if (testingKey != null || testingAll) return@OlbyineSourceRow
                         testingKey = def.key
                         testStatus = testStatus + (def.key to "正在检测…")
                         scope.launch {
+                            val t0 = System.currentTimeMillis()
                             val r = MusicSourceStore.source(def).test()
+                            val dt = System.currentTimeMillis() - t0
                             val msg = r.fold(
-                                onSuccess = { "可用：$it" },
+                                onSuccess = { "可用 (${dt}ms)：$it" },
                                 onFailure = { "失败：${it.message ?: "超时"}" },
                             )
                             testStatus = testStatus + (def.key to msg)
@@ -274,6 +340,7 @@ private fun OlbyineSourceRow(
                         fontWeight = FontWeight.SemiBold,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f, fill = false),
                     )
                     Spacer(Modifier.width(8.dp))
                     Text(
@@ -281,6 +348,7 @@ private fun OlbyineSourceRow(
                         color = if (isActive) OlbyinePalette.FocusInk else OlbyinePalette.TextSecondary,
                         fontSize = 10.sp,
                         fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
                         modifier = Modifier
                             .clip(RoundedCornerShape(6.dp))
                             .background(if (isActive) OlbyinePalette.Pink else OlbyinePalette.Pill)
@@ -304,12 +372,12 @@ private fun OlbyineSourceRow(
                 )
             }
         }
-        Spacer(Modifier.width(10.dp))
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Spacer(Modifier.width(8.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             if (!isActive) {
                 OlbyinePill("启用", onClick = onSelect)
             }
-            OlbyinePill(if (testing) "测试中…" else "测试", onClick = onTest)
+            OlbyinePill(if (testing) "测速中…" else "测试", onClick = onTest)
             if (onDelete != null) {
                 OlbyinePill("删除", onClick = onDelete)
             }

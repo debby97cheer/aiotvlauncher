@@ -4,12 +4,12 @@
 
 .EXAMPLE
     .\tools\publish_release.ps1 -Notes "新增应用内在线更新（国内多镜像加速 + SHA-256 校验）"
-    .\tools\publish_release.ps1 -Repo "debby97cheer/aiotvlauncher" -Token "ghp_xxx" -Notes "修复若干问题"
+    .\tools\publish_release.ps1 -Repo "debby97cheer/pkg-mirror" -Token "ghp_xxx" -Notes "修复若干问题"
 #>
 param(
-    [string]$Repo = "debby97cheer/aiotvlauncher",
+    [string]$Repo = "debby97cheer/pkg-mirror",
     [string]$Token = $env:GITHUB_TOKEN,
-    [string]$Notes = "Routine maintenance and stability improvements.",
+    [string]$Notes = "",
     [string]$AssetPrefix = "app",
     [switch]$DryRun
 )
@@ -20,6 +20,30 @@ $ErrorActionPreference = "Stop"
 $root = Split-Path -Parent $PSScriptRoot
 $gradlePath = Join-Path $root "app\build.gradle.kts"
 $distDir = Join-Path $root "dist"
+
+# 未显式传入 -Notes 时，自动从 AppUpdater.kt 提取 CURRENT_VERSION_NOTES 写入 latest.json
+if ([string]::IsNullOrWhiteSpace($Notes)) {
+    $updaterPath = Join-Path $root "app\src\main\java\com\aiotvlauncher\data\update\AppUpdater.kt"
+    if (Test-Path $updaterPath) {
+        $uText = Get-Content $updaterPath -Raw -Encoding UTF8
+        $mNotes = [regex]::Match($uText, 'const\s+val\s+CURRENT_VERSION_NOTES\s*:\s*String\s*=\s*([\s\S]*?)\r?\n\r?\n\s*data\s+class')
+        if ($mNotes.Success) {
+            $parts = [regex]::Matches($mNotes.Groups[1].Value, '"((?:[^"\\]|\\.)*)"')
+            $sb = New-Object System.Text.StringBuilder
+            foreach ($p in $parts) {
+                $chunk = $p.Groups[1].Value -replace '\\n', "`n" -replace '\\"', '"'
+                [void]$sb.Append($chunk)
+            }
+            $extracted = $sb.ToString().Trim()
+            if (-not [string]::IsNullOrWhiteSpace($extracted)) {
+                $Notes = $extracted
+            }
+        }
+    }
+    if ([string]::IsNullOrWhiteSpace($Notes)) {
+        $Notes = "Routine maintenance and stability improvements."
+    }
+}
 
 # 1. 读取当前版本名与版本号
 $gradleText = Get-Content $gradlePath -Raw -Encoding UTF8

@@ -56,10 +56,9 @@ object AppUpdater {
 
     /** 当前内置版本更新说明（离线或在设置页查看「本次更新内容」时直接展示）。 */
     const val CURRENT_VERSION_NOTES: String =
-        "- 音乐 Tab 全量升级为 Olbyine Music TV / 宽屏体验（v1.0.6）：\n" +
-            "  1) 全新 Olbyine 顶栏胶囊导航、首页精选歌单/30+官方榜单/今日热歌、单曲与歌单搜索、沉浸式双栏大字双语歌词播放页；\n" +
-            "  2) 切源立即生效且绝不私自回跳 B 站，配合自定义洛雪 .js 音源可直通 320K/FLAC，音频缓冲升级至 15s~60s 消除卡顿；\n" +
-            "- 修复动漫 Tab 顶部导航及今日更新行遥控器焦点无法向下移动的问题"
+        "- 修复安卓 6.0 电视在线更新报 No Activity found：强化 Root/本地 ADB 自动静默升级，Android 5/6 兼容 file:// 安装并补充 PackageInstaller 会话兜底（v1.0.7）；\n" +
+            "- 彻底修复动漫详情页遥控器焦点无法下移问题；\n" +
+            "- Olbyine 音乐升级手机端高颜值适配与丰富功能：新增底部悬浮 5 栏 Dock、顶部常驻音源胶囊与一键全测速、每日推荐/私人漫游 FM 快捷卡、歌单场景筛选、手机三态播放页、睡眠定时、倍速播放与播中一键换源"
 
     data class UpdateApk(
         val abi: String,
@@ -332,6 +331,12 @@ object AppUpdater {
         }
     }
 
+    internal fun onExternalInstallCallback(succeeded: Boolean, msg: String) {
+        scope.launch(Dispatchers.Main) {
+            downloadState = if (succeeded) DownloadState.Succeeded(msg) else DownloadState.Failed(msg)
+        }
+    }
+
     /** 重新调起已下载完毕的安装包（例如用户授予「安装未知应用」权限返回后）。 */
     fun triggerSystemInstall(context: Context, apkPath: String) {
         val file = File(apkPath)
@@ -352,7 +357,8 @@ object AppUpdater {
     }
 
     private suspend fun installDownloadedApk(appCtx: Context, apkFile: File) {
-        // 1) 尝试 Root / 本地 ADB 静默覆盖安装（N1 等盒子一步到位，无系统确认弹窗）
+        SilentApkInstaller.init(appCtx)
+        // 1) 优先尝试 Root / 本地 ADB 静默覆盖安装（免弹窗一步到位，适用于已 Root 或开启网络 ADB 的电视/盒子）
         if (SilentApkInstaller.mode != SilentApkInstaller.InstallMode.SYSTEM) {
             setDlState(DownloadState.Installing("正在尝试静默覆盖安装…"))
             val outcome = SilentApkInstaller.trySilentInstall(appCtx, apkFile) { msg ->
@@ -368,7 +374,7 @@ object AppUpdater {
             }
         }
 
-        // 2) 标准系统安装器（FileProvider ACTION_VIEW：自更新场景跨 HyperOS / Android TV / API 21 最稳妥）
+        // 2) 回退系统安装链：Android 5/6 优先 file:// 公开可读路径 + PackageInstaller 会话兜底，Android 7+ 走 FileProvider + 会话兜底
         if (!StoreInstaller.canRequestPackageInstalls(appCtx)) {
             setDlState(
                 DownloadState.ReadyToInstall(
@@ -384,16 +390,25 @@ object AppUpdater {
     }
 
     private fun launchFileProviderInstall(appCtx: Context, apkFile: File) {
-        runCatching {
-            val uri: Uri = FileProvider.getUriForFile(appCtx, "${appCtx.packageName}.files", apkFile)
-            val intent = Intent(Intent.ACTION_VIEW).apply {
-                setDataAndType(uri, "application/vnd.android.package-archive")
-                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_GRANT_READ_URI_PERMISSION)
-            }
-            appCtx.startActivity(intent)
-            downloadState = DownloadState.ReadyToInstall(apkFile.absolutePath, "已唤起系统安装界面，请确认升级")
-        }.onFailure { e ->
-            downloadState = DownloadState.Failed("调起安装器失败：${e.message}")
+        val intentRes = StoreInstaller.launchCompatSystemInstaller(appCtx, apkFile)
+        if (intentRes.isSuccess) {
+            downloadState = DownloadState.ReadyToInstall(
+                apkFile.absolutePath,
+                intentRes.getOrDefault("已唤起系统安装界面，请确认升级"),
+            )
+            return
+        }
+        val sessionErr = StoreInstaller.commitSelfUpdateSession(appCtx, apkFile)
+        if (sessionErr == null) {
+            downloadState = DownloadState.ReadyToInstall(
+                apkFile.absolutePath,
+                "已通过系统安装会话提交升级，请在弹窗中确认安装",
+            )
+        } else {
+            val firstMsg = intentRes.exceptionOrNull()?.message.orEmpty()
+            downloadState = DownloadState.Failed(
+                "调起安装器失败：${firstMsg.ifBlank { sessionErr }}（建议开启电视网络 ADB 5555 以启用全自动静默升级）",
+            )
         }
     }
 

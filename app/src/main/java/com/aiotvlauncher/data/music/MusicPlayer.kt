@@ -113,6 +113,7 @@ object MusicPlayer {
     private val scope = CoroutineScope(Dispatchers.Main + SupervisorJob())
     private var ticker: Job? = null
     private var loadJob: Job? = null
+    private var sleepJob: Job? = null
     private var appContext: Context? = null
 
     var queue by mutableStateOf<List<MusicTrack>>(emptyList())
@@ -144,6 +145,15 @@ object MusicPlayer {
         private set
     /** 当前正在播放的实际音质 / 来源标签（如 `B站 192K`、`Hi-Res FLAC`）。 */
     var activeStreamLabel by mutableStateOf<String?>(null)
+        private set
+    /** 播放倍速（0.75x ~ 1.5x）。 */
+    var playbackSpeed by mutableStateOf(1.0f)
+        private set
+    /** 睡眠定时剩余秒数（0 表示未开启）。 */
+    var sleepRemainingSec by mutableStateOf(0)
+        private set
+    /** 是否开启「播完当前歌曲后停止」。 */
+    var sleepAfterCurrent by mutableStateOf(false)
         private set
 
     private val fallbackTriedIds = mutableSetOf<String>()
@@ -430,9 +440,72 @@ object MusicPlayer {
         message = null
     }
 
+    /** 设置播放倍速（支持 0.75x / 1.0x / 1.25x / 1.5x）。 */
+    fun applyPlaybackSpeed(speed: Float) {
+        val clamped = speed.coerceIn(0.5f, 2.0f)
+        playbackSpeed = clamped
+        player?.setPlaybackSpeed(clamped)
+        message = "播放速度已调至 ${clamped}x"
+    }
+
+    /** 设置睡眠定时（分钟；传入 <= 0 表示关闭）。 */
+    fun setSleepTimerMinutes(minutes: Int) {
+        sleepJob?.cancel()
+        sleepAfterCurrent = false
+        if (minutes <= 0) {
+            sleepRemainingSec = 0
+            message = "已关闭睡眠定时"
+            return
+        }
+        sleepRemainingSec = minutes * 60
+        message = "睡眠定时已开启：$minutes 分钟后自动暂停"
+        sleepJob = scope.launch {
+            while (sleepRemainingSec > 0 && isActive) {
+                delay(1_000)
+                sleepRemainingSec = (sleepRemainingSec - 1).coerceAtLeast(0)
+            }
+            if (isActive && sleepRemainingSec == 0) {
+                player?.pause()
+                message = "睡眠定时已到，已自动暂停播放"
+            }
+        }
+    }
+
+    /** 设置「播完当前这一首后自动暂停」。 */
+    fun setSleepAfterCurrentTrack() {
+        sleepJob?.cancel()
+        sleepRemainingSec = 0
+        sleepAfterCurrent = true
+        message = "将在播完当前歌曲后自动暂停"
+    }
+
+    fun cancelSleepTimer() {
+        sleepJob?.cancel()
+        sleepRemainingSec = 0
+        sleepAfterCurrent = false
+    }
+
+    /** 播中一键切换音源并按当前进度重新起播本曲（无需重头听）。 */
+    fun replayWithSource(sourceKey: String) {
+        val track = current ?: return
+        val resumePos = positionMs
+        MusicSourceStore.setActive(sourceKey)
+        failedIds.clear()
+        fallbackTriedIds.clear()
+        val label = MusicSourceStore.byKey(sourceKey)?.name ?: sourceKey
+        message = "正在切换至「$label」重播…"
+        load(index, seekAfterReadyMs = resumePos)
+    }
+
     // ───────────────────── 内部 ─────────────────────
 
     private fun onTrackEnded() {
+        if (sleepAfterCurrent) {
+            sleepAfterCurrent = false
+            player?.pause()
+            message = "本曲播放完毕，已按睡眠定时暂停"
+            return
+        }
         when (repeatMode) {
             RepeatMode.ONE -> {
                 player?.seekTo(0)
@@ -442,10 +515,10 @@ object MusicPlayer {
         }
     }
 
-    private fun load(i: Int) {
+    private fun load(i: Int, seekAfterReadyMs: Long = 0L) {
         val track = queue.getOrNull(i) ?: return
         index = i
-        positionMs = 0
+        positionMs = seekAfterReadyMs
         durationMs = track.durationMs ?: 0
         coverUrl = track.cover
         lyric = emptyList()
@@ -469,7 +542,7 @@ object MusicPlayer {
                 val localStream = ResolvedMusicStream(url = localFileUrl, qualityLabel = "本地 $extLabel")
                 failedIds.clear()
                 MusicLibrary.addRecent(track)
-                startPlayback(localStream, track, sourceFor(track), fetchMeta = false)
+                startPlayback(localStream, track, sourceFor(track), fetchMeta = false, seekAfterReadyMs = seekAfterReadyMs)
                 val lrcRaw = withContext(kotlinx.coroutines.Dispatchers.IO) {
                     MusicLibrary.readSiblingLyric(localFileUrl)
                 }
@@ -520,7 +593,7 @@ object MusicPlayer {
             }
             failedIds.clear()
             MusicLibrary.addRecent(track)
-            startPlayback(stream, track, actualSrc, fetchMeta = true)
+            startPlayback(stream, track, actualSrc, fetchMeta = true, seekAfterReadyMs = seekAfterReadyMs)
         }
     }
 
@@ -529,14 +602,19 @@ object MusicPlayer {
         track: MusicTrack,
         metaSource: MusicSource,
         fetchMeta: Boolean,
+        seekAfterReadyMs: Long = 0L,
     ) {
         activeStreamLabel = stream.qualityLabel
         val p = ensurePlayer()
         // 只记主机名：播放地址带签名参数，整条写进诊断日志等于把凭证落盘
         Log.i(TAG, "起播「${track.title}」← ${runCatching { Uri.parse(stream.url).host }.getOrNull() ?: "?"}")
         p.volume = volume
+        p.setPlaybackSpeed(playbackSpeed)
         p.setMediaSource(buildMediaSource(stream.url, stream.headers))
         p.prepare()
+        if (seekAfterReadyMs > 1_000L) {
+            p.seekTo(seekAfterReadyMs)
+        }
         p.play()
         loading = false
 
@@ -679,6 +757,7 @@ object MusicPlayer {
         runCatching {
             ticker?.cancel()
             loadJob?.cancel()
+            sleepJob?.cancel()
             player?.release()
         }.onFailure { Log.w(TAG, "release: ${it.message}") }
         player = null

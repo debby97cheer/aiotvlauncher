@@ -78,6 +78,8 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.launch
+import java.util.Calendar
+import kotlin.random.Random
 
 sealed interface MusicRoute {
     data object Home : MusicRoute
@@ -102,19 +104,30 @@ private enum class SearchMode(val label: String) {
     PLAYLISTS("歌单"),
 }
 
+private val PLAYLIST_CATEGORIES = listOf(
+    "hot" to "最热",
+    "new" to "最新",
+    "华语" to "华语",
+    "经典老歌" to "经典",
+    "轻音乐" to "轻音乐",
+    "欧美" to "欧美",
+    "日韩" to "日韩",
+    "助眠" to "助眠",
+    "车载 DJ" to "车载",
+)
+
 /**
- * 音乐 Tab（Olbyine Music TV / 宽屏体验，100% 净室原创实现）：
- * - 顶部横排导航胶囊（正在播放 / 首页 / 榜单 / 歌单 / 搜索 / 曲库 / 网易云 / 音源 + 活跃音源徽标），支持电视遥控器方向键与竖屏手机横滑；
- * - 首页：最近常听 + 精选推荐歌单 + 官方排行榜 + 今日热歌直播；
- * - 榜单 / 歌单：酷我 30+ 官方榜、热门/最新歌单与歌单搜索，进入详情一键播放全部；
- * - 搜索：单曲/歌单双模式、实时热搜词、搜索历史；
- * - 音源直通：默认走酷我 `kw:` 主键配合洛雪脚本高速解析 320K/FLAC，绝不私自回跳 B 站源。
+ * 音乐 Tab（Olbyine Music 手机端 + 电视/宽屏自适应全功能体验，100% 净室原创）：
+ * - 手机竖屏（< 720dp）：顶部 Olbyine 品牌 + 常驻当前音源状态胶囊（绿点直达切源）+ 搜索按钮，底部悬浮毛玻璃 5 栏 Dock + 紧贴悬浮 MiniPlayer；
+ * - 电视 / 宽屏（>= 720dp）：单行遥控器友好胶囊顶栏 + 右侧常驻当前音源胶囊，按 ↓ 无缝落焦；
+ * - 发现首页：每日推荐（按日期洗牌）、私人漫游 FM（多榜混编连播）、网易云红心、音源管理 4 大氛围快捷卡 + 继续聆听 + 精选歌单 + 官方排行榜 + 全网热歌；
+ * - 音源直通：默认酷我 `kw:` 主键配合内置/自导洛雪脚本解析 320K/FLAC，绝不私自回跳 B 站。
  */
 @Composable
 fun MusicScreen(modifier: Modifier = Modifier) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    val wide = LocalConfiguration.current.screenWidthDp >= 780
+    val wide = LocalConfiguration.current.screenWidthDp >= 720
 
     var route by remember { mutableStateOf<MusicRoute>(MusicRoute.Home) }
     var lastTopRoute by remember { mutableStateOf<MusicRoute>(MusicRoute.Home) }
@@ -127,14 +140,16 @@ fun MusicScreen(modifier: Modifier = Modifier) {
     val topNavFocus = remember { FocusRequester() }
     val contentFirstFocus = remember { FocusRequester() }
 
-    // ── 酷我首页 / 榜单 / 歌单 / 热搜词共享状态（切换子页不重复请求） ────────
+    // ── 酷我首页 / 榜单 / 歌单 / 热搜词共享状态 ──────────────────────────────
     var boards by remember { mutableStateOf<List<KuwoMusicEngine.BoardItem>>(emptyList()) }
     var hotPlaylists by remember { mutableStateOf<List<KuwoMusicEngine.PlaylistItem>>(emptyList()) }
-    var newPlaylists by remember { mutableStateOf<List<KuwoMusicEngine.PlaylistItem>>(emptyList()) }
+    var categoryPlaylists by remember { mutableStateOf<Map<String, List<KuwoMusicEngine.PlaylistItem>>>(emptyMap()) }
+    var playlistCatKey by remember { mutableStateOf("hot") }
+    var playlistLoading by remember { mutableStateOf(false) }
     var homeHotTracks by remember { mutableStateOf<List<MusicTrack>>(emptyList()) }
     var hotWords by remember { mutableStateOf<List<String>>(MUSIC_HOT_WORDS) }
     var homeLoading by remember { mutableStateOf(false) }
-    var playlistOrder by remember { mutableStateOf("hot") } // "hot" or "new"
+    var fmLaunching by remember { mutableStateOf(false) }
 
     // ── 搜索状态 ─────────────────────────────────────────────────────────────
     var searchMode by remember { mutableStateOf(SearchMode.SONGS) }
@@ -146,7 +161,6 @@ fun MusicScreen(modifier: Modifier = Modifier) {
     var searchError by remember { mutableStateOf<String?>(null) }
     var searchPage by remember { mutableIntStateOf(0) }
 
-    // 初始化 + 后台静默预热洛雪 JS 引擎 + 并行加载 Olbyine 首页内容
     LaunchedEffect(Unit) {
         RadMusicPrefs.init(context)
         MusicLibrary.init(context)
@@ -158,22 +172,29 @@ fun MusicScreen(modifier: Modifier = Modifier) {
             homeLoading = true
             val boardsJob = async { runCatching { KuwoMusicEngine.leaderboards() }.getOrDefault(KuwoMusicEngine.FALLBACK_BOARDS) }
             val plJob = async { runCatching { KuwoMusicEngine.recommendPlaylists(order = "hot", page = 1, limit = 24) }.getOrDefault(emptyList()) }
-            val hotJob = async { runCatching { KuwoMusicEngine.boardSongs("16", page = 0, limit = 25).songs }.getOrDefault(emptyList()) }
+            val hotJob = async { runCatching { KuwoMusicEngine.boardSongs("16", page = 0, limit = 30).songs }.getOrDefault(emptyList()) }
             val wordsJob = async { runCatching { KuwoMusicEngine.hotWords() }.getOrDefault(MUSIC_HOT_WORDS) }
             boards = boardsJob.await()
-            hotPlaylists = plJob.await()
+            val pls = plJob.await()
+            hotPlaylists = pls
+            categoryPlaylists = categoryPlaylists + ("hot" to pls)
             homeHotTracks = hotJob.await()
             hotWords = wordsJob.await()
             homeLoading = false
         }
     }
 
-    // 切到“最新歌单”时按需加载
-    LaunchedEffect(route, playlistOrder) {
-        if (route == MusicRoute.Playlists && playlistOrder == "new" && newPlaylists.isEmpty()) {
-            newPlaylists = runCatching {
-                KuwoMusicEngine.recommendPlaylists(order = "new", page = 1, limit = 24)
-            }.getOrDefault(emptyList())
+    // 歌单分类按需加载
+    LaunchedEffect(route, playlistCatKey) {
+        if (route == MusicRoute.Playlists && categoryPlaylists[playlistCatKey].isNullOrEmpty()) {
+            playlistLoading = true
+            val loaded = when (playlistCatKey) {
+                "hot" -> runCatching { KuwoMusicEngine.recommendPlaylists(order = "hot", page = 1, limit = 24) }.getOrDefault(emptyList())
+                "new" -> runCatching { KuwoMusicEngine.recommendPlaylists(order = "new", page = 1, limit = 24) }.getOrDefault(emptyList())
+                else -> runCatching { KuwoMusicEngine.searchPlaylists(playlistCatKey, page = 0, limit = 24) }.getOrDefault(emptyList())
+            }
+            categoryPlaylists = categoryPlaylists + (playlistCatKey to loaded)
+            playlistLoading = false
         }
     }
 
@@ -182,6 +203,52 @@ fun MusicScreen(modifier: Modifier = Modifier) {
         lastTopRoute = target
         if (target == MusicRoute.Search && query.isBlank()) {
             searchDialogOpen = true
+        }
+    }
+
+    fun playTracks(list: List<MusicTrack>, index: Int, openFullscreen: Boolean = false) {
+        if (list.isEmpty()) return
+        MusicPlayer.play(list, index.coerceIn(0, list.lastIndex))
+        if (openFullscreen) {
+            queueOverlayOpen = false
+            MusicPlayerUi.fullscreen = true
+        }
+    }
+
+    /** 每日推荐：按当日日期生成确定性每日 30 首推荐歌单并开播。 */
+    fun playDailyRecommend() {
+        if (fmLaunching) return
+        fmLaunching = true
+        scope.launch {
+            val pool = buildList {
+                addAll(homeHotTracks)
+                if (size < 25) {
+                    addAll(runCatching { KuwoMusicEngine.boardSongs("93", page = 0, limit = 25).songs }.getOrDefault(emptyList()))
+                }
+            }.distinctBy { it.id }
+            val cal = Calendar.getInstance()
+            val seed = cal.get(Calendar.YEAR) * 10_000L + (cal.get(Calendar.MONTH) + 1) * 100L + cal.get(Calendar.DAY_OF_MONTH)
+            val daily = pool.shuffled(Random(seed)).take(30)
+            fmLaunching = false
+            if (daily.isNotEmpty()) {
+                playTracks(daily, 0, openFullscreen = true)
+            }
+        }
+    }
+
+    /** 私人漫游 FM：并发融合飙升榜 + 新歌榜 + 怀旧金曲榜随机连播。 */
+    fun playPrivateFm() {
+        if (fmLaunching) return
+        fmLaunching = true
+        scope.launch {
+            val b1 = async { runCatching { KuwoMusicEngine.boardSongs("93", page = 0, limit = 20).songs }.getOrDefault(emptyList()) }
+            val b2 = async { runCatching { KuwoMusicEngine.boardSongs("17", page = 0, limit = 20).songs }.getOrDefault(emptyList()) }
+            val b3 = async { runCatching { KuwoMusicEngine.boardSongs("145", page = 0, limit = 20).songs }.getOrDefault(emptyList()) }
+            val mix = (b1.await() + b2.await() + b3.await()).distinctBy { it.id }.shuffled()
+            fmLaunching = false
+            if (mix.isNotEmpty()) {
+                playTracks(mix, 0, openFullscreen = true)
+            }
         }
     }
 
@@ -203,7 +270,6 @@ fun MusicScreen(modifier: Modifier = Modifier) {
                             .getOrDefault(emptyList())
                     }
                     else -> {
-                        // 洛雪脚本 / 酷我统一用酷我全曲库搜出 `kw:` ID，保证脚本满血解析 320K/FLAC
                         runCatching {
                             KuwoMusicEngine.searchSongs(clean, page = nextPage, limit = 30, sourceKey = activeDef.key)
                         }.getOrDefault(emptyList())
@@ -232,16 +298,6 @@ fun MusicScreen(modifier: Modifier = Modifier) {
         }
     }
 
-    fun playTracks(list: List<MusicTrack>, index: Int, openFullscreen: Boolean = false) {
-        if (list.isEmpty()) return
-        MusicPlayer.play(list, index.coerceIn(0, list.lastIndex))
-        if (openFullscreen) {
-            queueOverlayOpen = false
-            MusicPlayerUi.fullscreen = true
-        }
-    }
-
-    // 注册主内容焦点入口，让全局顶部导航栏按 ↓ 键丝滑落进 Olbyine 顶栏
     DisposableEffect(topNavFocus) {
         NavSignals.registerContentFocus(topNavFocus)
         onDispose { NavSignals.unregisterContentFocus(topNavFocus) }
@@ -251,7 +307,6 @@ fun MusicScreen(modifier: Modifier = Modifier) {
         onDispose { MusicPlayerUi.fullscreen = false }
     }
 
-    // 消费全局搜索页发来的音乐直播请求
     LaunchedEffect(Unit) {
         snapshotFlow { MusicSearchHub.pending }
             .filterNotNull()
@@ -263,7 +318,6 @@ fun MusicScreen(modifier: Modifier = Modifier) {
             }
     }
 
-    // 播放状态提示自动消失
     LaunchedEffect(MusicPlayer.message) {
         if (MusicPlayer.message != null) {
             delay(4500)
@@ -294,6 +348,9 @@ fun MusicScreen(modifier: Modifier = Modifier) {
         label = "olbyineNavBottomInset",
     )
 
+    val activeSource = MusicSourceStore.active
+    val totalSources = MusicSourceStore.defs.size
+
     Box(
         modifier
             .fillMaxSize()
@@ -304,34 +361,46 @@ fun MusicScreen(modifier: Modifier = Modifier) {
                 modifier = Modifier
                     .fillMaxSize()
                     .padding(
-                        start = if (wide) 28.dp else 14.dp,
-                        end = if (wide) 28.dp else 14.dp,
-                        top = 10.dp + navTopInset,
-                        bottom = 10.dp + navBottomInset,
+                        start = if (wide) 28.dp else 12.dp,
+                        end = if (wide) 28.dp else 12.dp,
+                        top = (if (wide) 10.dp else 6.dp) + navTopInset,
+                        bottom = (if (wide) 10.dp else 8.dp) + navBottomInset,
                     ),
             ) {
-                // ── Olbyine 顶排胶囊导航条 ─────────────────────────────────
-                OlbyineTopNavBar(
-                    route = route,
-                    activeSourceName = MusicSourceStore.active.name,
-                    hasPlayingTrack = MusicPlayer.current != null,
-                    wide = wide,
-                    firstNavFocus = topNavFocus,
-                    onMoveDownToContent = { runCatching { contentFirstFocus.requestFocus() } },
-                    onOpenNowPlaying = { MusicPlayerUi.fullscreen = true },
-                    onSelectRoute = { navigateTop(it) },
-                )
+                // ── 顶部栏：宽屏单行胶囊导航 vs 手机端精致 Header（常驻当前音源状态胶囊）──
+                if (wide) {
+                    OlbyineWideTopNavBar(
+                        route = route,
+                        activeSourceName = activeSource.name,
+                        totalSources = totalSources,
+                        hasPlayingTrack = MusicPlayer.current != null,
+                        firstNavFocus = topNavFocus,
+                        onMoveDownToContent = { runCatching { contentFirstFocus.requestFocus() } },
+                        onOpenNowPlaying = { MusicPlayerUi.fullscreen = true },
+                        onSelectRoute = { navigateTop(it) },
+                    )
+                } else {
+                    OlbyineMobileHeader(
+                        activeSourceName = activeSource.name,
+                        totalSources = totalSources,
+                        firstFocus = topNavFocus,
+                        onOpenSources = { navigateTop(MusicRoute.Sources) },
+                        onOpenSearch = {
+                            navigateTop(MusicRoute.Search)
+                            searchDialogOpen = true
+                        },
+                    )
+                }
 
-                // ── 轻提示条（切源成功 / 解析回退等状态） ───────────────────
                 MusicPlayer.message?.let { msg ->
-                    Spacer(Modifier.height(8.dp))
+                    Spacer(Modifier.height(6.dp))
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
                             .clip(RoundedCornerShape(12.dp))
                             .background(OlbyinePalette.PinkSoft)
                             .border(1.dp, OlbyinePalette.Pink.copy(alpha = 0.45f), RoundedCornerShape(12.dp))
-                            .padding(horizontal = 14.dp, vertical = 7.dp),
+                            .padding(horizontal = 12.dp, vertical = 6.dp),
                     ) {
                         Text(
                             text = msg,
@@ -343,7 +412,7 @@ fun MusicScreen(modifier: Modifier = Modifier) {
                     }
                 }
 
-                Spacer(Modifier.height(12.dp))
+                Spacer(Modifier.height(if (wide) 12.dp else 8.dp))
 
                 // ── 主内容区 ───────────────────────────────────────────────
                 Box(Modifier.weight(1f).fillMaxWidth()) {
@@ -353,9 +422,17 @@ fun MusicScreen(modifier: Modifier = Modifier) {
                             playlists = hotPlaylists,
                             boards = boards,
                             hotTracks = homeHotTracks,
+                            activeSourceName = activeSource.name,
+                            totalSources = totalSources,
                             loading = homeLoading,
+                            fmLaunching = fmLaunching,
+                            wide = wide,
                             firstContentFocus = contentFirstFocus,
                             onPlay = { list, idx -> playTracks(list, idx) },
+                            onDailyRecommend = { playDailyRecommend() },
+                            onPrivateFm = { playPrivateFm() },
+                            onOpenNetease = { navigateTop(MusicRoute.Netease) },
+                            onOpenSources = { navigateTop(MusicRoute.Sources) },
                             onOpenPlaylist = { route = MusicRoute.PlaylistDetail(it) },
                             onOpenBoard = { route = MusicRoute.BoardDetail(it) },
                             onMorePlaylists = { navigateTop(MusicRoute.Playlists) },
@@ -370,11 +447,12 @@ fun MusicScreen(modifier: Modifier = Modifier) {
                         )
 
                         MusicRoute.Playlists -> OlbyinePlaylistsPane(
-                            order = playlistOrder,
-                            playlists = if (playlistOrder == "new") newPlaylists else hotPlaylists,
+                            activeCat = playlistCatKey,
+                            playlists = categoryPlaylists[playlistCatKey].orEmpty(),
+                            loading = playlistLoading,
                             wide = wide,
                             firstContentFocus = contentFirstFocus,
-                            onChangeOrder = { playlistOrder = it },
+                            onChangeCat = { playlistCatKey = it },
                             onSearchPlaylist = {
                                 searchMode = SearchMode.PLAYLISTS
                                 navigateTop(MusicRoute.Search)
@@ -409,6 +487,7 @@ fun MusicScreen(modifier: Modifier = Modifier) {
                             subTab = libraryTab,
                             firstContentFocus = contentFirstFocus,
                             onChangeTab = { libraryTab = it },
+                            onOpenNetease = { navigateTop(MusicRoute.Netease) },
                             onPlay = { list, idx -> playTracks(list, idx) },
                         )
 
@@ -419,12 +498,7 @@ fun MusicScreen(modifier: Modifier = Modifier) {
 
                         MusicRoute.Sources -> MusicSourcePage(
                             firstContentFocus = contentFirstFocus,
-                            onSourceSwitched = {
-                                if (query.isNotBlank()) {
-                                    // 切源后清旧结果缓存提示，方便立即重新搜索
-                                    searchError = null
-                                }
-                            },
+                            onSourceSwitched = { searchError = null },
                         )
 
                         is MusicRoute.BoardDetail -> OlbyineCollectionDetailPane(
@@ -470,10 +544,33 @@ fun MusicScreen(modifier: Modifier = Modifier) {
 
                 // ── 底部悬浮 MiniPlayer ────────────────────────────────────
                 if (MusicPlayer.current != null) {
-                    Spacer(Modifier.height(10.dp))
+                    Spacer(Modifier.height(8.dp))
                     OlbyineMiniPlayerBar(
                         onOpenFullscreen = { MusicPlayerUi.fullscreen = true },
                         onOpenQueue = { queueOverlayOpen = true },
+                    )
+                }
+
+                // ── 手机端专属悬浮毛玻璃底部 5 栏 Dock ─────────────────────
+                if (!wide) {
+                    Spacer(Modifier.height(8.dp))
+                    val dockRoutes = listOf(
+                        MusicRoute.Home,
+                        MusicRoute.Boards,
+                        MusicRoute.Playlists,
+                        MusicRoute.Library,
+                        MusicRoute.Sources,
+                    )
+                    val dockItems = listOf(
+                        Triple("♪", "发现", route == MusicRoute.Home),
+                        Triple("★", "榜单", route == MusicRoute.Boards || route is MusicRoute.BoardDetail),
+                        Triple("▤", "歌单", route == MusicRoute.Playlists || route is MusicRoute.PlaylistDetail),
+                        Triple("♥", "曲库", route == MusicRoute.Library || route == MusicRoute.Netease),
+                        Triple("⚡", "音源", route == MusicRoute.Sources),
+                    )
+                    OlbyineMobileBottomBar(
+                        items = dockItems,
+                        onSelectIndex = { idx -> navigateTop(dockRoutes[idx]) },
                     )
                 }
             }
@@ -487,7 +584,6 @@ fun MusicScreen(modifier: Modifier = Modifier) {
             )
         }
 
-        // ── 右侧待播队列悬浮抽屉（非全屏态点击 MiniPlayer「队列」） ─────────
         if (queueOverlayOpen && !playerOpen) {
             OlbyineQueueOverlay(
                 onDismiss = { queueOverlayOpen = false },
@@ -498,7 +594,6 @@ fun MusicScreen(modifier: Modifier = Modifier) {
             )
         }
 
-        // ── 搜索输入弹窗 ───────────────────────────────────────────────────
         if (searchDialogOpen) {
             TextInputPanel(
                 title = if (searchMode == SearchMode.SONGS) "搜索歌曲 / 歌手 / 专辑" else "搜索歌单",
@@ -513,7 +608,6 @@ fun MusicScreen(modifier: Modifier = Modifier) {
             )
         }
 
-        // ── 网易云扫码登录弹窗 ─────────────────────────────────────────────
         if (neteaseLoginOpen) {
             NeteaseLoginPanel(
                 onDismiss = { neteaseLoginOpen = false },
@@ -522,14 +616,81 @@ fun MusicScreen(modifier: Modifier = Modifier) {
     }
 }
 
-// ────────────────────────── 顶部导航条 ──────────────────────────
+// ────────────────────────── 手机端顶部精致 Header ──────────────────────────
 
 @Composable
-private fun OlbyineTopNavBar(
+private fun OlbyineMobileHeader(
+    activeSourceName: String,
+    totalSources: Int,
+    firstFocus: FocusRequester,
+    onOpenSources: () -> Unit,
+    onOpenSearch: () -> Unit,
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Box(
+            modifier = Modifier
+                .size(28.dp)
+                .clip(CircleShape)
+                .background(Brush.linearGradient(listOf(OlbyinePalette.Pink, OlbyinePalette.Purple))),
+            contentAlignment = Alignment.Center,
+        ) {
+            Text("♪", color = OlbyinePalette.FocusInk, fontSize = 14.sp, fontWeight = FontWeight.Black)
+        }
+        Text(
+            text = "Olbyine",
+            color = OlbyinePalette.TextPrimary,
+            fontSize = 16.sp,
+            fontWeight = FontWeight.Bold,
+        )
+        Spacer(Modifier.weight(1f))
+        // 常驻醒目音源状态胶囊：一眼看到当前活跃音源，点一下即可切源/导入 .js
+        FocusableTile(
+            corner = 16.dp,
+            focusedScale = 1.03f,
+            baseColor = OlbyinePalette.Card,
+            focusedColor = OlbyinePalette.CardHover,
+            borderColor = OlbyinePalette.Pink.copy(alpha = 0.55f),
+            focusedBorderColor = OlbyinePalette.FocusBg,
+            focusRequester = firstFocus,
+            onClick = onOpenSources,
+        ) {
+            Row(
+                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Box(
+                    Modifier
+                        .size(7.dp)
+                        .clip(CircleShape)
+                        .background(OlbyinePalette.Mint)
+                )
+                Spacer(Modifier.width(6.dp))
+                Text(
+                    text = "${activeSourceName.take(8)} ($totalSources)",
+                    color = OlbyinePalette.TextPrimary,
+                    fontSize = 11.5.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
+        OlbyinePill("搜索", accent = true, onClick = onOpenSearch)
+    }
+}
+
+// ────────────────────────── 宽屏 / 电视顶部导航条 ──────────────────────────
+
+@Composable
+private fun OlbyineWideTopNavBar(
     route: MusicRoute,
     activeSourceName: String,
+    totalSources: Int,
     hasPlayingTrack: Boolean,
-    wide: Boolean,
     firstNavFocus: FocusRequester,
     onMoveDownToContent: () -> Unit,
     onOpenNowPlaying: () -> Unit,
@@ -537,13 +698,13 @@ private fun OlbyineTopNavBar(
 ) {
     val navItems: List<Pair<MusicRoute, String>> = remember {
         listOf(
-            MusicRoute.Home to "首页",
+            MusicRoute.Home to "发现",
             MusicRoute.Boards to "榜单",
             MusicRoute.Playlists to "歌单",
             MusicRoute.Search to "搜索",
             MusicRoute.Library to "曲库",
-            MusicRoute.Netease to "网易云",
             MusicRoute.Sources to "音源",
+            MusicRoute.Netease to "网易云",
         )
     }
 
@@ -561,30 +722,26 @@ private fun OlbyineTopNavBar(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(10.dp),
     ) {
-        if (wide) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                modifier = Modifier.padding(end = 4.dp),
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier.padding(end = 4.dp),
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(28.dp)
+                    .clip(CircleShape)
+                    .background(Brush.linearGradient(listOf(OlbyinePalette.Pink, OlbyinePalette.Purple))),
+                contentAlignment = Alignment.Center,
             ) {
-                Box(
-                    modifier = Modifier
-                        .size(28.dp)
-                        .clip(CircleShape)
-                        .background(
-                            Brush.linearGradient(listOf(OlbyinePalette.Pink, OlbyinePalette.Purple))
-                        ),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Text("♪", color = OlbyinePalette.FocusInk, fontSize = 14.sp, fontWeight = FontWeight.Black)
-                }
-                Spacer(Modifier.width(8.dp))
-                Text(
-                    text = "Olbyine",
-                    color = OlbyinePalette.TextPrimary,
-                    fontSize = 16.sp,
-                    fontWeight = FontWeight.Bold,
-                )
+                Text("♪", color = OlbyinePalette.FocusInk, fontSize = 14.sp, fontWeight = FontWeight.Black)
             }
+            Spacer(Modifier.width(8.dp))
+            Text(
+                text = "Olbyine",
+                color = OlbyinePalette.TextPrimary,
+                fontSize = 16.sp,
+                fontWeight = FontWeight.Bold,
+            )
         }
 
         LazyRow(
@@ -614,17 +771,34 @@ private fun OlbyineTopNavBar(
             }
         }
 
-        if (wide) {
-            OlbyinePill(
-                label = "源 · ${activeSourceName.take(8)}",
-                selected = route == MusicRoute.Sources,
-                onClick = { onSelectRoute(MusicRoute.Sources) },
-            )
+        FocusableTile(
+            corner = 18.dp,
+            focusedScale = 1.04f,
+            baseColor = if (route == MusicRoute.Sources) OlbyinePalette.PinkSoft else OlbyinePalette.Card,
+            focusedColor = OlbyinePalette.CardHover,
+            borderColor = OlbyinePalette.Pink.copy(alpha = 0.55f),
+            focusedBorderColor = OlbyinePalette.FocusBg,
+            onClick = { onSelectRoute(MusicRoute.Sources) },
+        ) {
+            Row(
+                modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Box(Modifier.size(7.dp).clip(CircleShape).background(OlbyinePalette.Mint))
+                Spacer(Modifier.width(6.dp))
+                Text(
+                    text = "${activeSourceName.take(10)} · ${totalSources}源",
+                    color = OlbyinePalette.TextPrimary,
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                )
+            }
         }
     }
 }
 
-// ────────────────────────── 首页 Pane ──────────────────────────
+// ────────────────────────── 发现首页 Pane ──────────────────────────
 
 @Composable
 private fun OlbyineHomePane(
@@ -632,30 +806,129 @@ private fun OlbyineHomePane(
     playlists: List<KuwoMusicEngine.PlaylistItem>,
     boards: List<KuwoMusicEngine.BoardItem>,
     hotTracks: List<MusicTrack>,
+    activeSourceName: String,
+    totalSources: Int,
     loading: Boolean,
+    fmLaunching: Boolean,
+    wide: Boolean,
     firstContentFocus: FocusRequester,
     onPlay: (List<MusicTrack>, Int) -> Unit,
+    onDailyRecommend: () -> Unit,
+    onPrivateFm: () -> Unit,
+    onOpenNetease: () -> Unit,
+    onOpenSources: () -> Unit,
     onOpenPlaylist: (KuwoMusicEngine.PlaylistItem) -> Unit,
     onOpenBoard: (KuwoMusicEngine.BoardItem) -> Unit,
     onMorePlaylists: () -> Unit,
     onMoreBoards: () -> Unit,
 ) {
     val activeTrackId = MusicPlayer.current?.id
-    var focusAssigned = false
-    fun nextFirstFocus(): FocusRequester? {
-        if (focusAssigned) return null
-        focusAssigned = true
-        return firstContentFocus
-    }
 
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
-        verticalArrangement = Arrangement.spacedBy(18.dp),
-        contentPadding = PaddingValues(bottom = 24.dp),
+        verticalArrangement = Arrangement.spacedBy(16.dp),
+        contentPadding = PaddingValues(bottom = 20.dp),
     ) {
-        // 1. 最近常听（若有历史）
+        // 1. Olbyine 手机端精髓：4 大氛围快捷卡（宽屏 4 列，手机 2x2 网格）
+        item(key = "home_hero_cards") {
+            if (wide) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    OlbyineHeroTile(
+                        glyph = "☀",
+                        title = if (fmLaunching) "正在生成…" else "每日推荐",
+                        subtitle = "今日 30 首定制精选",
+                        startColor = Color(0xCC9C3B66),
+                        endColor = Color(0xCC532D6B),
+                        modifier = Modifier.weight(1f),
+                        focusRequester = firstContentFocus,
+                        onClick = onDailyRecommend,
+                    )
+                    OlbyineHeroTile(
+                        glyph = "∞",
+                        title = "私人漫游 FM",
+                        subtitle = "多榜随机无缝连播",
+                        startColor = Color(0xCC2C537A),
+                        endColor = Color(0xCC493170),
+                        modifier = Modifier.weight(1f),
+                        onClick = onPrivateFm,
+                    )
+                    OlbyineHeroTile(
+                        glyph = "⚡",
+                        title = "多平台音源 ($totalSources)",
+                        subtitle = activeSourceName,
+                        startColor = Color(0xCC286655),
+                        endColor = Color(0xCC24405A),
+                        modifier = Modifier.weight(1f),
+                        onClick = onOpenSources,
+                    )
+                    OlbyineHeroTile(
+                        glyph = "☁",
+                        title = "网易云红心",
+                        subtitle = "扫码同步我的歌单",
+                        startColor = Color(0xCC8A2D3B),
+                        endColor = Color(0xCC3C2645),
+                        modifier = Modifier.weight(1f),
+                        onClick = onOpenNetease,
+                    )
+                }
+            } else {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        OlbyineHeroTile(
+                            glyph = "☀",
+                            title = if (fmLaunching) "生成中…" else "每日推荐",
+                            subtitle = "今日 30 首精选",
+                            startColor = Color(0xCC9C3B66),
+                            endColor = Color(0xCC532D6B),
+                            modifier = Modifier.weight(1f),
+                            focusRequester = firstContentFocus,
+                            onClick = onDailyRecommend,
+                        )
+                        OlbyineHeroTile(
+                            glyph = "∞",
+                            title = "私人漫游 FM",
+                            subtitle = "多榜无缝连播",
+                            startColor = Color(0xCC2C537A),
+                            endColor = Color(0xCC493170),
+                            modifier = Modifier.weight(1f),
+                            onClick = onPrivateFm,
+                        )
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        OlbyineHeroTile(
+                            glyph = "⚡",
+                            title = "音源管理 ($totalSources)",
+                            subtitle = activeSourceName,
+                            startColor = Color(0xCC286655),
+                            endColor = Color(0xCC24405A),
+                            modifier = Modifier.weight(1f),
+                            onClick = onOpenSources,
+                        )
+                        OlbyineHeroTile(
+                            glyph = "☁",
+                            title = "网易云红心",
+                            subtitle = "扫码同步歌单",
+                            startColor = Color(0xCC8A2D3B),
+                            endColor = Color(0xCC3C2645),
+                            modifier = Modifier.weight(1f),
+                            onClick = onOpenNetease,
+                        )
+                    }
+                }
+            }
+        }
+
+        // 2. 最近常听
         if (recent.isNotEmpty()) {
-            val recentFocus = nextFirstFocus()
             item(key = "home_recent") {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     OlbyineShelfHeader(title = "继续聆听", subtitle = "最近播放 ${recent.size} 首")
@@ -665,8 +938,7 @@ private fun OlbyineHomePane(
                                 title = track.title,
                                 subtitle = track.artist ?: "点击继续播放",
                                 coverUrl = track.cover,
-                                width = 148.dp,
-                                focusRequester = if (idx == 0) recentFocus else null,
+                                width = if (wide) 148.dp else 128.dp,
                                 onClick = { onPlay(recent, idx) },
                             )
                         }
@@ -675,26 +947,24 @@ private fun OlbyineHomePane(
             }
         }
 
-        // 2. 精选推荐歌单
+        // 3. 精选推荐歌单
         if (playlists.isNotEmpty()) {
-            val plFocus = nextFirstFocus()
             item(key = "home_playlists") {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     OlbyineShelfHeader(
                         title = "推荐歌单",
                         subtitle = "全网热门歌单直通播放",
-                        actionLabel = "全部歌单 ›",
+                        actionLabel = "更多 ›",
                         onAction = onMorePlaylists,
                     )
-                    LazyRow(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-                        itemsIndexed(playlists.take(12), key = { _, p -> "pl_${p.id}" }) { idx, pl ->
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        itemsIndexed(playlists.take(12), key = { _, p -> "pl_${p.id}" }) { _, pl ->
                             OlbyineSquareCard(
                                 title = pl.name,
                                 subtitle = pl.creator.ifBlank { if (pl.songCount > 0) "${pl.songCount} 首" else "推荐歌单" },
                                 coverUrl = pl.cover,
                                 badge = formatPlayCount(pl.playCount).takeIf { it.isNotEmpty() },
-                                width = 166.dp,
-                                focusRequester = if (idx == 0) plFocus else null,
+                                width = if (wide) 166.dp else 138.dp,
                                 onClick = { onOpenPlaylist(pl) },
                             )
                         }
@@ -703,25 +973,23 @@ private fun OlbyineHomePane(
             }
         }
 
-        // 3. 官方排行榜
+        // 4. 官方排行榜
         if (boards.isNotEmpty()) {
-            val boardFocus = nextFirstFocus()
             item(key = "home_boards") {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     OlbyineShelfHeader(
                         title = "官方排行榜",
                         subtitle = "${boards.size} 个实时榜单",
-                        actionLabel = "全部榜单 ›",
+                        actionLabel = "全部 ›",
                         onAction = onMoreBoards,
                     )
-                    LazyRow(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-                        itemsIndexed(boards.take(10), key = { _, b -> "bd_${b.id}" }) { idx, board ->
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        itemsIndexed(boards.take(10), key = { _, b -> "bd_${b.id}" }) { _, board ->
                             OlbyineSquareCard(
                                 title = board.name,
                                 subtitle = board.info.ifBlank { "每日更新" },
                                 coverUrl = board.cover,
-                                width = 156.dp,
-                                focusRequester = if (idx == 0) boardFocus else null,
+                                width = if (wide) 156.dp else 132.dp,
                                 onClick = { onOpenBoard(board) },
                             )
                         }
@@ -730,9 +998,8 @@ private fun OlbyineHomePane(
             }
         }
 
-        // 4. 今日热歌直播
+        // 5. 全网热歌
         if (hotTracks.isNotEmpty()) {
-            val hotFocus = nextFirstFocus()
             item(key = "home_hot_header") {
                 OlbyineShelfHeader(
                     title = "全网热歌",
@@ -746,7 +1013,6 @@ private fun OlbyineHomePane(
                     track = track,
                     index = idx,
                     active = activeTrackId == track.id,
-                    focusRequester = if (idx == 0) hotFocus else null,
                     onClick = { onPlay(hotTracks, idx) },
                     onLongClick = { MusicLibrary.toggleFavorite(track) },
                 )
@@ -757,7 +1023,7 @@ private fun OlbyineHomePane(
             }
         } else {
             item(key = "home_empty") {
-                OlbyineEmptyState(title = "暂未拉取到在线曲库", subtitle = "请检查网络连接，或切换至「音源」/「搜索」页")
+                OlbyineEmptyState(title = "暂未拉取到在线曲库", subtitle = "请检查网络连接，或点击顶部切换音源 / 搜索")
             }
         }
     }
@@ -777,15 +1043,15 @@ private fun OlbyineBoardsPane(
             title = "官方排行榜",
             subtitle = "共 ${boards.size} 个音乐榜单 · 点击进入完整曲目列表",
         )
-        Spacer(Modifier.height(12.dp))
+        Spacer(Modifier.height(10.dp))
         if (boards.isEmpty()) {
             OlbyineEmptyState(title = "正在加载排行榜…", subtitle = "稍候片刻")
         } else {
             LazyVerticalGrid(
-                columns = GridCells.Adaptive(minSize = if (wide) 168.dp else 142.dp),
-                horizontalArrangement = Arrangement.spacedBy(14.dp),
-                verticalArrangement = Arrangement.spacedBy(14.dp),
-                contentPadding = PaddingValues(bottom = 24.dp),
+                columns = GridCells.Adaptive(minSize = if (wide) 168.dp else 136.dp),
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+                contentPadding = PaddingValues(bottom = 20.dp),
                 modifier = Modifier.fillMaxSize(),
             ) {
                 itemsIndexed(boards, key = { _, b -> b.id }) { idx, board ->
@@ -803,15 +1069,16 @@ private fun OlbyineBoardsPane(
     }
 }
 
-// ────────────────────────── 歌单广场 Pane ──────────────────────────
+// ────────────────────────── 歌单广场 Pane（带多场景分类筛选） ──────────────────────────
 
 @Composable
 private fun OlbyinePlaylistsPane(
-    order: String,
+    activeCat: String,
     playlists: List<KuwoMusicEngine.PlaylistItem>,
+    loading: Boolean,
     wide: Boolean,
     firstContentFocus: FocusRequester,
-    onChangeOrder: (String) -> Unit,
+    onChangeCat: (String) -> Unit,
     onSearchPlaylist: () -> Unit,
     onOpenPlaylist: (KuwoMusicEngine.PlaylistItem) -> Unit,
 ) {
@@ -819,35 +1086,34 @@ private fun OlbyinePlaylistsPane(
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            Row(
+            LazyRow(
+                modifier = Modifier.weight(1f),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalAlignment = Alignment.CenterVertically,
             ) {
-                OlbyinePill(
-                    label = "最热歌单",
-                    selected = order == "hot",
-                    focusRequester = firstContentFocus,
-                    onClick = { onChangeOrder("hot") },
-                )
-                OlbyinePill(
-                    label = "最新歌单",
-                    selected = order == "new",
-                    onClick = { onChangeOrder("new") },
-                )
+                itemsIndexed(PLAYLIST_CATEGORIES, key = { _, pair -> pair.first }) { idx, (key, label) ->
+                    OlbyinePill(
+                        label = label,
+                        selected = activeCat == key,
+                        focusRequester = if (idx == 0) firstContentFocus else null,
+                        onClick = { onChangeCat(key) },
+                    )
+                }
             }
             OlbyinePill(label = "搜索歌单", accent = false, onClick = onSearchPlaylist)
         }
-        Spacer(Modifier.height(12.dp))
-        if (playlists.isEmpty()) {
-            OlbyineEmptyState(title = "正在加载歌单…", subtitle = "稍候片刻")
+        Spacer(Modifier.height(10.dp))
+        if (loading && playlists.isEmpty()) {
+            OlbyineEmptyState(title = "正在加载分类歌单…", subtitle = "稍候片刻")
+        } else if (playlists.isEmpty()) {
+            OlbyineEmptyState(title = "该分类暂无歌单", subtitle = "可切换其他场景标签或点击搜索歌单")
         } else {
             LazyVerticalGrid(
-                columns = GridCells.Adaptive(minSize = if (wide) 172.dp else 144.dp),
-                horizontalArrangement = Arrangement.spacedBy(14.dp),
-                verticalArrangement = Arrangement.spacedBy(14.dp),
-                contentPadding = PaddingValues(bottom = 24.dp),
+                columns = GridCells.Adaptive(minSize = if (wide) 172.dp else 138.dp),
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+                contentPadding = PaddingValues(bottom = 20.dp),
                 modifier = Modifier.fillMaxSize(),
             ) {
                 itemsIndexed(playlists, key = { _, p -> p.id }) { _, pl ->
@@ -893,7 +1159,7 @@ private fun OlbyineSearchPane(
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             FocusableTile(
                 modifier = Modifier.weight(1f),
@@ -909,7 +1175,7 @@ private fun OlbyineSearchPane(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 10.dp),
+                        .padding(horizontal = 14.dp, vertical = 10.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Text(
@@ -927,13 +1193,13 @@ private fun OlbyineSearchPane(
             }
         }
 
-        Spacer(Modifier.height(12.dp))
+        Spacer(Modifier.height(10.dp))
 
         if (query.isBlank() || (songResults.isEmpty() && playlistResults.isEmpty() && !searching)) {
             LazyColumn(
                 modifier = Modifier.fillMaxSize(),
                 verticalArrangement = Arrangement.spacedBy(14.dp),
-                contentPadding = PaddingValues(bottom = 24.dp),
+                contentPadding = PaddingValues(bottom = 20.dp),
             ) {
                 if (error != null) {
                     item(key = "search_err") {
@@ -975,7 +1241,7 @@ private fun OlbyineSearchPane(
             LazyColumn(
                 modifier = Modifier.fillMaxSize(),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
-                contentPadding = PaddingValues(bottom = 24.dp),
+                contentPadding = PaddingValues(bottom = 20.dp),
             ) {
                 itemsIndexed(songResults, key = { idx, t -> "sr_${idx}_${t.id}" }) { idx, track ->
                     OlbyineTrackRow(
@@ -997,10 +1263,10 @@ private fun OlbyineSearchPane(
             }
         } else {
             LazyVerticalGrid(
-                columns = GridCells.Adaptive(minSize = if (wide) 172.dp else 144.dp),
-                horizontalArrangement = Arrangement.spacedBy(14.dp),
-                verticalArrangement = Arrangement.spacedBy(14.dp),
-                contentPadding = PaddingValues(bottom = 24.dp),
+                columns = GridCells.Adaptive(minSize = if (wide) 172.dp else 138.dp),
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+                contentPadding = PaddingValues(bottom = 20.dp),
                 modifier = Modifier.fillMaxSize(),
             ) {
                 itemsIndexed(playlistResults, key = { _, p -> p.id }) { _, pl ->
@@ -1018,13 +1284,15 @@ private fun OlbyineSearchPane(
     }
 }
 
-// ────────────────────────── 曲库 Pane（收藏 / 最近 / 本地） ──────────────────────────
+// ────────────────────────── 曲库 Pane（收藏 / 最近 / 本地 / 网易云入口） ──────────────────────────
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun OlbyineLibraryPane(
     subTab: LibrarySubTab,
     firstContentFocus: FocusRequester,
     onChangeTab: (LibrarySubTab) -> Unit,
+    onOpenNetease: () -> Unit,
     onPlay: (List<MusicTrack>, Int) -> Unit,
 ) {
     val activeTrackId = MusicPlayer.current?.id
@@ -1035,50 +1303,47 @@ private fun OlbyineLibraryPane(
     }
 
     Column(Modifier.fillMaxSize()) {
-        Row(
+        FlowRow(
             modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                LibrarySubTab.entries.forEachIndexed { idx, tab ->
-                    val count = when (tab) {
-                        LibrarySubTab.FAVORITES -> MusicLibrary.favorites.size
-                        LibrarySubTab.RECENT -> MusicLibrary.recent.size
-                        LibrarySubTab.LOCAL -> MusicLibrary.localTracks.size
-                    }
-                    OlbyinePill(
-                        label = "${tab.label} ($count)",
-                        selected = subTab == tab,
-                        focusRequester = if (idx == 0) firstContentFocus else null,
-                        onClick = { onChangeTab(tab) },
-                    )
+            LibrarySubTab.entries.forEachIndexed { idx, tab ->
+                val count = when (tab) {
+                    LibrarySubTab.FAVORITES -> MusicLibrary.favorites.size
+                    LibrarySubTab.RECENT -> MusicLibrary.recent.size
+                    LibrarySubTab.LOCAL -> MusicLibrary.localTracks.size
                 }
+                OlbyinePill(
+                    label = "${tab.label} ($count)",
+                    selected = subTab == tab,
+                    focusRequester = if (idx == 0) firstContentFocus else null,
+                    onClick = { onChangeTab(tab) },
+                )
             }
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                if (tracks.isNotEmpty()) {
-                    OlbyinePill(label = "播放全部", accent = true) { onPlay(tracks, 0) }
-                }
-                if (subTab == LibrarySubTab.RECENT && tracks.isNotEmpty()) {
-                    OlbyinePill(label = "清空记录") { MusicLibrary.clearRecent() }
-                }
+            OlbyinePill(label = "网易云歌单 ›", onClick = onOpenNetease)
+            if (tracks.isNotEmpty()) {
+                OlbyinePill(label = "播放全部", accent = true) { onPlay(tracks, 0) }
+            }
+            if (subTab == LibrarySubTab.RECENT && tracks.isNotEmpty()) {
+                OlbyinePill(label = "清空记录") { MusicLibrary.clearRecent() }
             }
         }
 
-        Spacer(Modifier.height(12.dp))
+        Spacer(Modifier.height(10.dp))
 
         if (tracks.isEmpty()) {
             val (emptyTitle, emptySub) = when (subTab) {
-                LibrarySubTab.FAVORITES -> "还没有收藏的歌曲" to "在任意歌曲上长按确认键或在全屏播放页点击红心即可收藏"
+                LibrarySubTab.FAVORITES -> "还没有收藏的歌曲" to "在任意歌曲上长按或在全屏播放页点击红心即可收藏"
                 LibrarySubTab.RECENT -> "最近播放记录为空" to "播放任意歌曲后会自动记录在这里"
-                LibrarySubTab.LOCAL -> "暂无本地音乐" to "可通过「商店 → 扫码传文件」将手机上的 MP3 / FLAC 传到电视离线播放"
+                LibrarySubTab.LOCAL -> "暂无本地音乐" to "可通过「商店 → 扫码传文件」将 MP3 / FLAC 传到设备离线播放"
             }
             OlbyineEmptyState(title = emptyTitle, subtitle = emptySub)
         } else {
             LazyColumn(
                 modifier = Modifier.fillMaxSize(),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
-                contentPadding = PaddingValues(bottom = 24.dp),
+                contentPadding = PaddingValues(bottom = 20.dp),
             ) {
                 itemsIndexed(tracks, key = { idx, t -> "lib_${subTab.name}_${idx}_${t.id}" }) { idx, track ->
                     OlbyineTrackRow(
@@ -1142,21 +1407,21 @@ private fun OlbyineCollectionDetailPane(
                 .clip(RoundedCornerShape(16.dp))
                 .background(OlbyinePalette.Card)
                 .border(1.dp, OlbyinePalette.Border, RoundedCornerShape(16.dp))
-                .padding(14.dp),
+                .padding(12.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             MusicCover(
                 url = displayCover,
-                modifier = Modifier.size(86.dp),
+                modifier = Modifier.size(80.dp),
                 corner = 12.dp,
                 fallbackText = displayTitle.ifBlank { "♪" },
             )
-            Spacer(Modifier.width(16.dp))
+            Spacer(Modifier.width(14.dp))
             Column(Modifier.weight(1f)) {
                 Text(
                     text = displayTitle,
                     color = OlbyinePalette.TextPrimary,
-                    fontSize = 20.sp,
+                    fontSize = 18.sp,
                     fontWeight = FontWeight.Bold,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
@@ -1165,11 +1430,11 @@ private fun OlbyineCollectionDetailPane(
                 Text(
                     text = displayDesc,
                     color = OlbyinePalette.TextSecondary,
-                    fontSize = 12.5.sp,
+                    fontSize = 12.sp,
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
                 )
-                Spacer(Modifier.height(10.dp))
+                Spacer(Modifier.height(8.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     OlbyinePill("‹ 返回", onClick = onBack)
                     if (songs.isNotEmpty()) {
@@ -1184,7 +1449,7 @@ private fun OlbyineCollectionDetailPane(
             }
         }
 
-        Spacer(Modifier.height(12.dp))
+        Spacer(Modifier.height(10.dp))
 
         when {
             loading -> OlbyineEmptyState(title = "正在加载曲目列表…", subtitle = displayTitle)
@@ -1193,7 +1458,7 @@ private fun OlbyineCollectionDetailPane(
                 LazyColumn(
                     modifier = Modifier.fillMaxSize(),
                     verticalArrangement = Arrangement.spacedBy(8.dp),
-                    contentPadding = PaddingValues(bottom = 24.dp),
+                    contentPadding = PaddingValues(bottom = 20.dp),
                 ) {
                     itemsIndexed(songs, key = { idx, t -> "dt_${idx}_${t.id}" }) { idx, track ->
                         OlbyineTrackRow(
@@ -1226,13 +1491,13 @@ private fun OlbyineShelfHeader(
     ) {
         Row(
             verticalAlignment = Alignment.Bottom,
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
             modifier = Modifier.weight(1f),
         ) {
             Text(
                 text = title,
                 color = OlbyinePalette.TextPrimary,
-                fontSize = 18.sp,
+                fontSize = 17.sp,
                 fontWeight = FontWeight.Bold,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
@@ -1241,7 +1506,7 @@ private fun OlbyineShelfHeader(
                 Text(
                     text = subtitle,
                     color = OlbyinePalette.TextSecondary,
-                    fontSize = 12.sp,
+                    fontSize = 11.5.sp,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.padding(bottom = 1.dp),
@@ -1290,7 +1555,7 @@ private fun OlbyineQueueOverlay(
         Column(
             modifier = Modifier
                 .fillMaxHeight()
-                .width(380.dp)
+                .width(360.dp)
                 .background(OlbyinePalette.PanelDark)
                 .border(1.dp, OlbyinePalette.Border)
                 .padding(18.dp),

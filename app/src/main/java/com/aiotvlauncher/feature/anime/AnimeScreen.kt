@@ -248,10 +248,12 @@ fun AnimeScreen(modifier: Modifier = Modifier) {
 
     val lowEnd = remember(context) { com.aiotvlauncher.data.tmdb.Images.isLowEnd(context) }
     val firstTabFocus = remember { FocusRequester() }
+    val detailFirstFocus = remember { FocusRequester() }
     val contentFirstFocus = remember { FocusRequester() }
-    DisposableEffect(Unit) {
-        NavSignals.registerContentFocus(firstTabFocus)
-        onDispose { NavSignals.unregisterContentFocus(firstTabFocus) }
+    DisposableEffect(detailSubjectId) {
+        val target = if (detailSubjectId != null) detailFirstFocus else firstTabFocus
+        NavSignals.registerContentFocus(target)
+        onDispose { NavSignals.unregisterContentFocus(target) }
     }
     val navPos = TopNavPrefs.navPos
     val navTopInset by animateDpAsState(
@@ -278,6 +280,7 @@ fun AnimeScreen(modifier: Modifier = Modifier) {
                 accentSoft = accentSoft,
                 topInset = navTopInset,
                 bottomInset = navBottomInset,
+                firstFocus = detailFirstFocus,
                 onBack = { detailSubjectId = null },
                 onOpenSubject = { nextId -> detailSubjectId = nextId },
                 onSearchTag = { tag ->
@@ -1146,12 +1149,22 @@ private fun AnimeDetailView(
     accentSoft: Color,
     topInset: androidx.compose.ui.unit.Dp = 0.dp,
     bottomInset: androidx.compose.ui.unit.Dp = 0.dp,
+    firstFocus: FocusRequester = remember { FocusRequester() },
     onBack: () -> Unit,
     onOpenSubject: (Int) -> Unit,
     onSearchTag: (String) -> Unit,
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
+    val listState = androidx.compose.foundation.lazy.rememberLazyListState()
+    val firstLineFocus = remember { FocusRequester() }
+    val firstEpisodeFocus = remember { FocusRequester() }
+    val summaryFocus = remember { FocusRequester() }
+    val firstTagFocus = remember { FocusRequester() }
+    val firstBgmEpFocus = remember { FocusRequester() }
+    val firstCharFocus = remember { FocusRequester() }
+    val firstRelationFocus = remember { FocusRequester() }
+
     var detail by remember(subjectId) { mutableStateOf<AnimeDetail?>(null) }
     var loading by remember(subjectId) { mutableStateOf(true) }
     var error by remember(subjectId) { mutableStateOf<String?>(null) }
@@ -1160,6 +1173,13 @@ private fun AnimeDetailView(
     var selectedLineIdx by remember(subjectId) { mutableIntStateOf(0) }
     var resolvingSource by remember(subjectId) { mutableStateOf(true) }
     var followed by remember(subjectId) { mutableStateOf(AnimeSettings.isFollowed(subjectId)) }
+
+    LaunchedEffect(detail?.subject?.id) {
+        if (detail != null) {
+            kotlinx.coroutines.delay(80)
+            runCatching { firstFocus.requestFocus() }
+        }
+    }
 
     LaunchedEffect(subjectId) {
         loading = true
@@ -1261,7 +1281,61 @@ private fun AnimeDetailView(
             )
         }
 
+        val activeLineForIdx = playLines.getOrNull(selectedLineIdx)
+        val hasPlayEpisodes = activeLineForIdx != null && activeLineForIdx.episodes.isNotEmpty()
+        val hasSummary = d.summary.isNotBlank()
+        val hasTags = d.tags.isNotEmpty()
+        val hasBgmEps = d.episodes.isNotEmpty()
+        val hasChars = d.characters.isNotEmpty()
+        val hasRelations = d.relations.isNotEmpty()
+
+        val sectionChain = buildList<Pair<Int, FocusRequester>> {
+            var cursor = 1
+            if (hasPlayEpisodes) add(cursor++ to firstEpisodeFocus)
+            if (hasSummary) add(cursor++ to summaryFocus)
+            if (hasTags) add(cursor++ to firstTagFocus)
+            if (hasBgmEps) add(cursor++ to firstBgmEpFocus)
+            if (hasChars) add(cursor++ to firstCharFocus)
+            if (hasRelations) add(cursor++ to firstRelationFocus)
+        }
+
+        fun jumpNextAfter(currentRequester: FocusRequester?): Boolean {
+            val next = if (currentRequester == null) {
+                sectionChain.firstOrNull()
+            } else {
+                val pos = sectionChain.indexOfFirst { it.second === currentRequester }
+                if (pos >= 0 && pos + 1 < sectionChain.size) sectionChain[pos + 1] else null
+            } ?: return false
+            scope.launch {
+                runCatching { listState.animateScrollToItem(next.first) }
+                kotlinx.coroutines.delay(55)
+                runCatching { next.second.requestFocus() }
+            }
+            return true
+        }
+
+        fun jumpPrevBefore(currentRequester: FocusRequester): Boolean {
+            val pos = sectionChain.indexOfFirst { it.second === currentRequester }
+            if (pos <= 0) {
+                scope.launch {
+                    runCatching { listState.animateScrollToItem(0) }
+                    kotlinx.coroutines.delay(55)
+                    val target = if (playLines.isNotEmpty()) firstLineFocus else firstFocus
+                    runCatching { target.requestFocus() }
+                }
+                return true
+            }
+            val prev = sectionChain[pos - 1]
+            scope.launch {
+                runCatching { listState.animateScrollToItem(prev.first) }
+                kotlinx.coroutines.delay(55)
+                runCatching { prev.second.requestFocus() }
+            }
+            return true
+        }
+
         LazyColumn(
+            state = listState,
             modifier = Modifier.fillMaxSize(),
             contentPadding = PaddingValues(
                 start = 48.dp,
@@ -1328,6 +1402,15 @@ private fun AnimeDetailView(
 
                         Spacer(Modifier.height(14.dp))
                         Row(
+                            modifier = Modifier.onKeyEvent { ev ->
+                                if (ev.type == KeyEventType.KeyDown && ev.key == Key.DirectionDown) {
+                                    if (playLines.isNotEmpty()) {
+                                        runCatching { firstLineFocus.requestFocus(); true }.getOrDefault(false)
+                                    } else {
+                                        jumpNextAfter(null)
+                                    }
+                                } else false
+                            },
                             horizontalArrangement = Arrangement.spacedBy(10.dp),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
@@ -1340,6 +1423,7 @@ private fun AnimeDetailView(
                                 },
                                 selected = true,
                                 accent = accent,
+                                focusRequester = firstFocus,
                                 onClick = { launchEpisode(0) },
                             )
                             AnimePillChip(
@@ -1375,12 +1459,24 @@ private fun AnimeDetailView(
 
                         if (playLines.isNotEmpty()) {
                             Spacer(Modifier.height(12.dp))
-                            LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            LazyRow(
+                                modifier = Modifier.onKeyEvent { ev ->
+                                    if (ev.type == KeyEventType.KeyDown) {
+                                        when (ev.key) {
+                                            Key.DirectionDown -> jumpNextAfter(null)
+                                            Key.DirectionUp -> runCatching { firstFocus.requestFocus(); true }.getOrDefault(false)
+                                            else -> false
+                                        }
+                                    } else false
+                                },
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
                                 itemsIndexed(playLines) { idx, line ->
                                     AnimePillChip(
                                         text = "${line.sourceName} · ${line.lineName} (${line.episodes.size})",
                                         selected = idx == selectedLineIdx,
                                         accent = accent,
+                                        focusRequester = if (idx == 0) firstLineFocus else null,
                                         onClick = { selectedLineIdx = idx },
                                     )
                                 }
@@ -1420,6 +1516,7 @@ private fun AnimeDetailView(
                                     text = ep.name,
                                     selected = false,
                                     accent = accent,
+                                    focusRequester = if (idx == 0) firstEpisodeFocus else null,
                                     onClick = { launchEpisode(idx) },
                                 )
                             }
@@ -1439,7 +1536,18 @@ private fun AnimeDetailView(
                         borderColor = Color(0x22FFFFFF),
                         focusedBorderColor = accent,
                         focusedScale = 1.01f,
-                        modifier = Modifier.fillMaxWidth(),
+                        focusRequester = summaryFocus,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .onKeyEvent { ev ->
+                                if (ev.type == KeyEventType.KeyDown) {
+                                    when (ev.key) {
+                                        Key.DirectionDown -> jumpNextAfter(summaryFocus)
+                                        Key.DirectionUp -> jumpPrevBefore(summaryFocus)
+                                        else -> false
+                                    }
+                                } else false
+                            },
                     ) {
                         Column(Modifier.padding(horizontal = 14.dp, vertical = 10.dp)) {
                             Row(
@@ -1477,11 +1585,12 @@ private fun AnimeDetailView(
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
                             verticalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
-                            d.tags.forEach { (tagName, count) ->
+                            d.tags.forEachIndexed { idx, (tagName, count) ->
                                 AnimePillChip(
                                     text = if (count > 0) "$tagName ($count)" else tagName,
                                     selected = false,
                                     accent = accent,
+                                    focusRequester = if (idx == 0) firstTagFocus else null,
                                     onClick = { onSearchTag(tagName) },
                                 )
                             }
@@ -1500,7 +1609,18 @@ private fun AnimeDetailView(
                             fontWeight = FontWeight.SemiBold,
                         )
                         Spacer(Modifier.height(8.dp))
-                        LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        LazyRow(
+                            modifier = Modifier.onKeyEvent { ev ->
+                                if (ev.type == KeyEventType.KeyDown) {
+                                    when (ev.key) {
+                                        Key.DirectionDown -> jumpNextAfter(firstBgmEpFocus)
+                                        Key.DirectionUp -> jumpPrevBefore(firstBgmEpFocus)
+                                        else -> false
+                                    }
+                                } else false
+                            },
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
                             itemsIndexed(d.episodes) { idx, ep ->
                                 FocusableTile(
                                     modifier = Modifier.width(190.dp),
@@ -1510,6 +1630,7 @@ private fun AnimeDetailView(
                                     focusedColor = AnimeColors.Elevated,
                                     borderColor = AnimeColors.CapsuleBorder,
                                     focusedBorderColor = accent,
+                                    focusRequester = if (idx == 0) firstBgmEpFocus else null,
                                     onClick = { launchEpisode(idx) },
                                 ) {
                                     Column(Modifier.padding(10.dp)) {
@@ -1545,49 +1666,72 @@ private fun AnimeDetailView(
                     Column {
                         Text("角色介绍", color = AnimeColors.TextPrimary, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
                         Spacer(Modifier.height(8.dp))
-                        LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                            items(d.characters, key = { it.id }) { ch ->
-                                Column(
-                                    modifier = Modifier.width(86.dp),
-                                    horizontalAlignment = Alignment.CenterHorizontally,
-                                ) {
-                                    Box(
-                                        modifier = Modifier
-                                            .size(64.dp)
-                                            .clip(CircleShape)
-                                            .background(AnimeColors.Card),
-                                        contentAlignment = Alignment.Center,
-                                    ) {
-                                        if (!ch.avatar.isNullOrBlank()) {
-                                            AsyncImage(
-                                                model = ch.avatar,
-                                                contentDescription = ch.displayName,
-                                                contentScale = ContentScale.Crop,
-                                                modifier = Modifier.fillMaxSize(),
-                                            )
-                                        } else {
-                                            Text(
-                                                ch.displayName.take(1),
-                                                color = AnimeColors.TextMuted,
-                                                fontSize = 18.sp,
-                                                fontWeight = FontWeight.Bold,
-                                            )
-                                        }
+                        LazyRow(
+                            modifier = Modifier.onKeyEvent { ev ->
+                                if (ev.type == KeyEventType.KeyDown) {
+                                    when (ev.key) {
+                                        Key.DirectionDown -> jumpNextAfter(firstCharFocus)
+                                        Key.DirectionUp -> jumpPrevBefore(firstCharFocus)
+                                        else -> false
                                     }
-                                    Spacer(Modifier.height(6.dp))
-                                    Text(
-                                        ch.displayName,
-                                        color = AnimeColors.TextPrimary,
-                                        fontSize = 12.sp,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                    )
-                                    Text(
-                                        ch.roleName,
-                                        color = AnimeColors.TextMuted,
-                                        fontSize = 10.sp,
-                                        maxLines = 1,
-                                    )
+                                } else false
+                            },
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        ) {
+                            itemsIndexed(d.characters, key = { _, ch -> ch.id }) { idx, ch ->
+                                FocusableTile(
+                                    modifier = Modifier.width(92.dp),
+                                    corner = 12.dp,
+                                    focusedScale = 1.04f,
+                                    baseColor = Color.Transparent,
+                                    focusedColor = AnimeColors.Elevated,
+                                    borderColor = Color.Transparent,
+                                    focusedBorderColor = accent,
+                                    focusRequester = if (idx == 0) firstCharFocus else null,
+                                    onClick = { onSearchTag(ch.displayName) },
+                                ) {
+                                    Column(
+                                        modifier = Modifier.fillMaxWidth().padding(vertical = 6.dp, horizontal = 4.dp),
+                                        horizontalAlignment = Alignment.CenterHorizontally,
+                                    ) {
+                                        Box(
+                                            modifier = Modifier
+                                                .size(64.dp)
+                                                .clip(CircleShape)
+                                                .background(AnimeColors.Card),
+                                            contentAlignment = Alignment.Center,
+                                        ) {
+                                            if (!ch.avatar.isNullOrBlank()) {
+                                                AsyncImage(
+                                                    model = ch.avatar,
+                                                    contentDescription = ch.displayName,
+                                                    contentScale = ContentScale.Crop,
+                                                    modifier = Modifier.fillMaxSize(),
+                                                )
+                                            } else {
+                                                Text(
+                                                    ch.displayName.take(1),
+                                                    color = AnimeColors.TextMuted,
+                                                    fontSize = 18.sp,
+                                                    fontWeight = FontWeight.Bold,
+                                                )
+                                            }
+                                        }
+                                        Spacer(Modifier.height(6.dp))
+                                        Text(
+                                            ch.displayName,
+                                            color = AnimeColors.TextPrimary,
+                                            fontSize = 12.sp,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                        Text(
+                                            ch.roleName,
+                                            color = AnimeColors.TextMuted,
+                                            fontSize = 10.sp,
+                                            maxLines = 1,
+                                        )
+                                    }
                                 }
                             }
                         }
@@ -1600,12 +1744,20 @@ private fun AnimeDetailView(
                     Column {
                         Text("关联条目", color = AnimeColors.TextPrimary, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
                         Spacer(Modifier.height(8.dp))
-                        LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                            items(d.relations, key = { "rel_${it.id}" }) { rel ->
+                        LazyRow(
+                            modifier = Modifier.onKeyEvent { ev ->
+                                if (ev.type == KeyEventType.KeyDown && ev.key == Key.DirectionUp) {
+                                    jumpPrevBefore(firstRelationFocus)
+                                } else false
+                            },
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        ) {
+                            itemsIndexed(d.relations, key = { _, rel -> "rel_${rel.id}" }) { idx, rel ->
                                 AnimePosterCard(
                                     subject = rel,
                                     accent = accent,
                                     modifier = Modifier.width(132.dp),
+                                    focusRequester = if (idx == 0) firstRelationFocus else null,
                                     onClick = { onOpenSubject(rel.id) },
                                 )
                             }

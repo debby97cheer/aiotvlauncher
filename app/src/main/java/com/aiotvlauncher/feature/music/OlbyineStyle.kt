@@ -42,9 +42,11 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
 import com.aiotvlauncher.data.music.MusicLibrary
+import com.aiotvlauncher.data.music.MusicLyric
 import com.aiotvlauncher.data.music.MusicPlayer
 import com.aiotvlauncher.data.providers.MusicTrack
 import com.aiotvlauncher.ui.components.FocusableTile
+import androidx.compose.ui.platform.LocalConfiguration
 import kotlin.math.PI
 import kotlin.math.cos
 import kotlin.math.sin
@@ -385,14 +387,133 @@ internal fun OlbyineTrackRow(
     }
 }
 
-/** Olbyine 底部悬浮胶囊 MiniPlayer 条。 */
+/** Olbyine 渐变氛围快捷卡（每日推荐 / 私人漫游 FM / 网易云 / 音源切换）。 */
+@Composable
+internal fun OlbyineHeroTile(
+    glyph: String,
+    title: String,
+    subtitle: String,
+    startColor: Color,
+    endColor: Color,
+    modifier: Modifier = Modifier,
+    focusRequester: FocusRequester? = null,
+    onClick: () -> Unit,
+) {
+    FocusableTile(
+        modifier = modifier,
+        corner = 16.dp,
+        focusedScale = 1.03f,
+        baseColor = OlbyinePalette.Card,
+        focusedColor = OlbyinePalette.CardHover,
+        borderColor = Color(0x28FFFFFF),
+        focusedBorderColor = OlbyinePalette.FocusBg,
+        focusRequester = focusRequester,
+        onClick = onClick,
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .background(Brush.linearGradient(listOf(startColor, endColor)))
+                .padding(horizontal = 14.dp, vertical = 12.dp),
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Box(
+                    modifier = Modifier
+                        .size(36.dp)
+                        .clip(CircleShape)
+                        .background(Color(0x33FFFFFF)),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(glyph, color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.Bold)
+                }
+                Spacer(Modifier.width(10.dp))
+                Column(Modifier.weight(1f)) {
+                    Text(
+                        text = title,
+                        color = Color.White,
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    Spacer(Modifier.height(2.dp))
+                    Text(
+                        text = subtitle,
+                        color = Color(0xCCFFFFFF),
+                        fontSize = 11.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
+        }
+    }
+}
+
+/** Olbyine 手机端悬浮毛玻璃底部 Dock。 */
+@Composable
+internal fun OlbyineMobileBottomBar(
+    items: List<Triple<String, String, Boolean>>,
+    onSelectIndex: (Int) -> Unit,
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(22.dp))
+            .background(Color(0xF015161E))
+            .border(1.dp, OlbyinePalette.Border, RoundedCornerShape(22.dp))
+            .padding(horizontal = 6.dp, vertical = 6.dp),
+        horizontalArrangement = Arrangement.SpaceEvenly,
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        items.forEachIndexed { idx, (glyph, label, selected) ->
+            FocusableTile(
+                modifier = Modifier.weight(1f),
+                corner = 16.dp,
+                focusedScale = 1.03f,
+                baseColor = if (selected) OlbyinePalette.PinkSoft else Color.Transparent,
+                focusedColor = OlbyinePalette.CardHover,
+                borderColor = if (selected) OlbyinePalette.Pink.copy(alpha = 0.65f) else Color.Transparent,
+                focusedBorderColor = OlbyinePalette.FocusBg,
+                onClick = { onSelectIndex(idx) },
+            ) {
+                Column(
+                    modifier = Modifier.fillMaxWidth().padding(vertical = 5.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                ) {
+                    Text(
+                        text = glyph,
+                        color = if (selected) OlbyinePalette.Pink else OlbyinePalette.TextSecondary,
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.Bold,
+                    )
+                    Spacer(Modifier.height(1.dp))
+                    Text(
+                        text = label,
+                        color = if (selected) OlbyinePalette.Pink else OlbyinePalette.TextSecondary,
+                        fontSize = 10.5.sp,
+                        fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                        maxLines = 1,
+                    )
+                }
+            }
+        }
+    }
+}
+
+/** Olbyine 底部悬浮胶囊 MiniPlayer 条（自适应手机紧凑胶囊 + 电视完整主控条）。 */
 @Composable
 internal fun OlbyineMiniPlayerBar(
     onOpenFullscreen: () -> Unit,
     onOpenQueue: () -> Unit,
 ) {
     val cur = MusicPlayer.current ?: return
+    val wide = LocalConfiguration.current.screenWidthDp >= 720
     val frac = progressOf(MusicPlayer.positionMs, MusicPlayer.durationMs)
+    val liveLyric = remember(MusicPlayer.lyric, MusicPlayer.positionMs) {
+        val idx = MusicLyric.activeIndex(MusicPlayer.lyric, MusicPlayer.positionMs)
+        idx.takeIf { it >= 0 }?.let { MusicPlayer.lyric[it].text }
+    }
     Column(
         modifier = Modifier
             .fillMaxWidth()
@@ -403,7 +524,7 @@ internal fun OlbyineMiniPlayerBar(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 12.dp, vertical = 9.dp),
+                .padding(horizontal = if (wide) 12.dp else 8.dp, vertical = if (wide) 9.dp else 7.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             FocusableTile(
@@ -416,33 +537,37 @@ internal fun OlbyineMiniPlayerBar(
                 onClick = onOpenFullscreen,
             ) {
                 Row(
-                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 4.dp),
+                    modifier = Modifier.padding(horizontal = 4.dp, vertical = 3.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     MusicCover(
                         url = MusicPlayer.coverUrl ?: cur.cover,
-                        modifier = Modifier.size(44.dp),
+                        modifier = Modifier.size(if (wide) 44.dp else 40.dp),
                         corner = 10.dp,
                         fallbackText = cur.title.ifBlank { "♪" },
                     )
-                    Spacer(Modifier.width(12.dp))
+                    Spacer(Modifier.width(10.dp))
                     Column(Modifier.weight(1f)) {
                         Text(
                             text = cur.title,
                             color = OlbyinePalette.TextPrimary,
-                            fontSize = 14.sp,
+                            fontSize = if (wide) 14.sp else 13.5.sp,
                             fontWeight = FontWeight.SemiBold,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                         )
                         Spacer(Modifier.height(2.dp))
-                        val sub = listOfNotNull(
-                            cur.artist?.takeIf { it.isNotBlank() },
-                            MusicPlayer.activeStreamLabel?.takeIf { it.isNotBlank() },
-                        ).joinToString(" · ")
+                        val sub = when {
+                            MusicPlayer.loading -> "正在解析音源…"
+                            !liveLyric.isNullOrBlank() && !wide -> liveLyric
+                            else -> listOfNotNull(
+                                cur.artist?.takeIf { it.isNotBlank() },
+                                MusicPlayer.activeStreamLabel?.takeIf { it.isNotBlank() },
+                            ).joinToString(" · ").ifBlank { "点击展开沉浸播放页" }
+                        }
                         Text(
-                            text = if (MusicPlayer.loading) "正在解析音源…" else sub.ifBlank { "正在播放" },
-                            color = if (MusicPlayer.loading) OlbyinePalette.Pink else OlbyinePalette.TextSecondary,
+                            text = sub,
+                            color = if (MusicPlayer.loading || (!liveLyric.isNullOrBlank() && !wide)) OlbyinePalette.Pink else OlbyinePalette.TextSecondary,
                             fontSize = 11.5.sp,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
@@ -450,32 +575,38 @@ internal fun OlbyineMiniPlayerBar(
                     }
                 }
             }
-            Spacer(Modifier.width(10.dp))
+            Spacer(Modifier.width(8.dp))
             Row(
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                horizontalArrangement = Arrangement.spacedBy(if (wide) 8.dp else 6.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                OlbyineMiniIconBtn("⏮", onClick = { MusicPlayer.prev() })
+                if (wide) {
+                    OlbyineMiniIconBtn("⏮", onClick = { MusicPlayer.prev() })
+                }
                 FocusableTile(
-                    corner = 22.dp,
+                    corner = 20.dp,
                     focusedScale = 1.06f,
                     baseColor = OlbyinePalette.Pink,
                     focusedColor = OlbyinePalette.FocusBg,
                     focusedBorderColor = OlbyinePalette.FocusBg,
                     onClick = { MusicPlayer.toggle() },
                 ) {
-                    Box(Modifier.size(40.dp), contentAlignment = Alignment.Center) {
+                    Box(Modifier.size(if (wide) 40.dp else 36.dp), contentAlignment = Alignment.Center) {
                         Text(
                             text = if (MusicPlayer.playing) "❚❚" else "▶",
                             color = OlbyinePalette.FocusInk,
-                            fontSize = 14.sp,
+                            fontSize = 13.sp,
                             fontWeight = FontWeight.Bold,
                         )
                     }
                 }
                 OlbyineMiniIconBtn("⏭", onClick = { MusicPlayer.next() })
-                OlbyinePill("歌词 / 全屏", selected = false, onClick = onOpenFullscreen)
-                OlbyinePill("队列 ${MusicPlayer.queue.size}", selected = false, onClick = onOpenQueue)
+                if (wide) {
+                    OlbyinePill("歌词 / 全屏", selected = false, onClick = onOpenFullscreen)
+                    OlbyinePill("队列 ${MusicPlayer.queue.size}", selected = false, onClick = onOpenQueue)
+                } else {
+                    OlbyineMiniIconBtn("≡", onClick = onOpenQueue)
+                }
             }
         }
         // 底部 2.5dp 细进度条
