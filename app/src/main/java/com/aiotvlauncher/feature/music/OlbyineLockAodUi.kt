@@ -3,12 +3,16 @@ package com.aiotvlauncher.feature.music
 import android.content.Intent
 import android.content.IntentFilter
 import android.os.BatteryManager
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -19,7 +23,6 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -27,8 +30,6 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
@@ -43,7 +44,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.Stroke
@@ -65,16 +65,30 @@ import com.aiotvlauncher.data.music.MusicPlayer
 import com.aiotvlauncher.data.music.RadMusicPrefs
 import com.aiotvlauncher.data.music.RadMusicPrefs.LockScreenStyle
 import com.aiotvlauncher.data.music.RadMusicPrefs.VisualizerStyle
-import com.aiotvlauncher.ui.components.FocusableTile
 import kotlinx.coroutines.delay
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
+/** 锁屏 / 息屏纯净遥控器操作轻提示总线（无突兀底部按钮栏，仅在按键瞬间轻柔浮现 1.8 秒）。 */
+internal object LockAodHud {
+    var message by mutableStateOf<String?>(null)
+    var seq by mutableIntStateOf(0)
+
+    fun show(text: String) {
+        message = text
+        seq++
+    }
+}
+
 /**
- * 16 种净室原创锁屏播放样式（支持双击空白处循环切换样式、上滑解锁/返回退出、遥控器焦点友好）：
- * 经典歌词 / 大封面 / 沉浸歌词 / 分屏 / 彩胶唱片 / 巨型时钟 / 音乐月刊 / 磁带 /
- * 圆环 / 余晖 / 律动频谱 / 霓虹 / 极简 / 拍立得 / 终端 / 玻璃画布。
+ * 16 种净室原创纯净锁屏播放界面（无底部突兀控制按钮栏，全遥控器/触屏零遮挡沉浸操作）：
+ * - 短按确认 / 单击屏幕：播放 / 暂停；
+ * - 长按确认 / 长按屏幕：红心收藏 / 取消收藏；
+ * - 方向键 ↑ / ↓：上一首 / 下一首；
+ * - 方向键 ← / →：后退 10 秒 / 快进 10 秒；
+ * - 菜单键 / 双击空白：切换 16 种锁屏样式；
+ * - 返回键 / 上滑：解锁亮屏退出。
  */
 @Composable
 internal fun OlbyineLockScreenContent(
@@ -89,6 +103,7 @@ internal fun OlbyineLockScreenContent(
     var nowTime by remember { mutableStateOf("") }
     var nowDate by remember { mutableStateOf("") }
     var dragAccum by remember { mutableFloatStateOf(0f) }
+    var hintDimmed by remember { mutableStateOf(false) }
 
     LaunchedEffect(Unit) {
         val tf = SimpleDateFormat("HH:mm", Locale.getDefault())
@@ -101,10 +116,23 @@ internal fun OlbyineLockScreenContent(
         }
     }
 
+    LaunchedEffect(Unit) {
+        delay(3_600)
+        hintDimmed = true
+    }
+
+    LaunchedEffect(LockAodHud.seq) {
+        if (LockAodHud.message != null) {
+            delay(1_800)
+            LockAodHud.message = null
+        }
+    }
+
     val curLyric = remember(MusicPlayer.lyric, MusicPlayer.positionMs) {
         val idx = MusicLyric.activeIndex(MusicPlayer.lyric, MusicPlayer.positionMs)
         idx.takeIf { it >= 0 }?.let { MusicPlayer.lyric[it] }
     }
+    val liked = track != null && MusicLibrary.isFavorite(track.id)
 
     val spinInf = rememberInfiniteTransition(label = "lockSpin")
     val discAngle by spinInf.animateFloat(
@@ -113,6 +141,7 @@ internal fun OlbyineLockScreenContent(
         animationSpec = infiniteRepeatable(tween(14_000, easing = LinearEasing), RepeatMode.Restart),
         label = "discAngle",
     )
+    val hintAlpha by animateFloatAsState(if (hintDimmed) 0.24f else 0.72f, tween(800), label = "hintAlpha")
 
     Box(
         modifier = Modifier
@@ -120,9 +149,21 @@ internal fun OlbyineLockScreenContent(
             .background(Color(0xFF0A0B0F))
             .pointerInput(Unit) {
                 detectTapGestures(
+                    onTap = {
+                        MusicPlayer.toggle()
+                        LockAodHud.show(if (MusicPlayer.playing) "❚❚ 已暂停" else "▶ 继续播放")
+                    },
                     onDoubleTap = {
-                        RadMusicPrefs.setLockScreenStyle(context, style.next())
-                    }
+                        val next = RadMusicPrefs.lockScreenStyle.next()
+                        RadMusicPrefs.setLockScreenStyle(context, next)
+                        LockAodHud.show("样式 · ${next.label} (${next.ordinal + 1}/16)")
+                    },
+                    onLongPress = {
+                        MusicPlayer.current?.let { t ->
+                            val nowLiked = MusicLibrary.toggleFavorite(t)
+                            LockAodHud.show(if (nowLiked) "♥ 已红心收藏「${t.title}」" else "♡ 已取消收藏")
+                        }
+                    },
                 )
             }
             .pointerInput(Unit) {
@@ -136,7 +177,6 @@ internal fun OlbyineLockScreenContent(
                 )
             },
     ) {
-        // 背景渲染按锁屏风格区分
         when (style) {
             LockScreenStyle.TERMINAL -> Box(Modifier.fillMaxSize().background(Color(0xFF050A06)))
             LockScreenStyle.MINIMAL -> Box(Modifier.fillMaxSize().background(Color(0xFF0B0C10)))
@@ -178,54 +218,53 @@ internal fun OlbyineLockScreenContent(
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(horizontal = if (isLandscape) 40.dp else 22.dp, vertical = if (isLandscape) 24.dp else 28.dp),
+                .padding(horizontal = if (isLandscape) 48.dp else 24.dp, vertical = if (isLandscape) 26.dp else 32.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
-            // 顶部小栏：当前锁屏样式提示 + 切样式 + 退出
+            // 极淡样式角标与收藏态点缀（无按钮边框，零视觉打扰）
             Row(
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier.fillMaxWidth().graphicsLayer { alpha = hintAlpha + 0.16f },
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Text(
-                    text = "锁屏 · ${style.label}（双击空白切样式）",
-                    color = Color(0xAAFFFFFF),
+                    text = "${style.label} · ${style.ordinal + 1}/16",
+                    color = Color(0xCCFFFFFF),
                     fontSize = 11.5.sp,
                 )
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OlbyinePill("切样式 (${style.ordinal + 1}/16)") {
-                        RadMusicPrefs.setLockScreenStyle(context, style.next())
-                    }
-                    OlbyinePill("解锁 / 退出", onClick = onUnlock)
-                }
+                Text(
+                    text = buildString {
+                        if (liked) append("♥ 已收藏  ")
+                        append(if (MusicPlayer.playing) "▶ 播放中" else "❚❚ 已暂停")
+                    },
+                    color = if (liked) OlbyinePalette.Pink else Color(0xBBFFFFFF),
+                    fontSize = 11.5.sp,
+                )
             }
 
-            Spacer(Modifier.height(14.dp))
-
-            // 中央主体按 16 种锁屏样式精细呈现
+            // 中央纯净艺术舞台（全部 16 种锁屏样式完整保留，空间更舒展大气）
             Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
                 when (style) {
                     LockScreenStyle.GIANT_CLOCK -> {
                         Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                            Text(nowTime, color = Color.White, fontSize = if (isLandscape) 104.sp else 84.sp, fontWeight = FontWeight.Black)
-                            Text(nowDate, color = OlbyinePalette.Pink, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
-                            Spacer(Modifier.height(18.dp))
-                            Text(track?.title ?: "未播放", color = Color.White, fontSize = 19.sp, fontWeight = FontWeight.Bold)
+                            Text(nowTime, color = Color.White, fontSize = if (isLandscape) 118.sp else 92.sp, fontWeight = FontWeight.Black)
+                            Text(nowDate, color = OlbyinePalette.Pink, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
+                            Spacer(Modifier.height(22.dp))
+                            Text(track?.title ?: "未播放", color = Color.White, fontSize = 21.sp, fontWeight = FontWeight.Bold)
                             curLyric?.let {
-                                Spacer(Modifier.height(6.dp))
-                                Text(it.text, color = OlbyinePalette.TextSecondary, fontSize = 14.sp, textAlign = TextAlign.Center)
+                                Spacer(Modifier.height(8.dp))
+                                Text(it.text, color = OlbyinePalette.TextSecondary, fontSize = 16.sp, textAlign = TextAlign.Center)
                             }
                         }
                     }
 
                     LockScreenStyle.VINYL -> {
-                        // 彩胶唱片旋转盘
                         Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                            Text(nowTime, color = Color(0xCCFFFFFF), fontSize = 26.sp, fontWeight = FontWeight.Bold)
-                            Spacer(Modifier.height(14.dp))
+                            Text(nowTime, color = Color(0xDDFFFFFF), fontSize = 32.sp, fontWeight = FontWeight.Bold)
+                            Spacer(Modifier.height(16.dp))
                             Box(
                                 modifier = Modifier
-                                    .size(216.dp)
+                                    .size(if (isLandscape) 246.dp else 224.dp)
                                     .graphicsLayer { rotationZ = if (MusicPlayer.playing) discAngle else 0f },
                                 contentAlignment = Alignment.Center,
                             ) {
@@ -241,66 +280,65 @@ internal fun OlbyineLockScreenContent(
                                 }
                                 MusicCover(
                                     url = MusicPlayer.coverUrl ?: track?.cover,
-                                    modifier = Modifier.size(112.dp),
-                                    corner = 56.dp,
+                                    modifier = Modifier.size(if (isLandscape) 126.dp else 114.dp),
+                                    corner = 64.dp,
                                     fallbackText = track?.title ?: "♪",
                                 )
-                                Box(Modifier.size(18.dp).clip(CircleShape).background(Color(0xFF0A0B0F)))
+                                Box(Modifier.size(20.dp).clip(CircleShape).background(Color(0xFF0A0B0F)))
                             }
-                            Spacer(Modifier.height(14.dp))
-                            Text(track?.title ?: "彩胶模式", color = Color.White, fontSize = 19.sp, fontWeight = FontWeight.Bold)
+                            Spacer(Modifier.height(18.dp))
+                            Text(track?.title ?: "彩胶模式", color = Color.White, fontSize = 21.sp, fontWeight = FontWeight.Bold)
                             curLyric?.let {
-                                Spacer(Modifier.height(4.dp))
-                                Text(it.text, color = OlbyinePalette.Pink, fontSize = 14.sp, textAlign = TextAlign.Center)
+                                Spacer(Modifier.height(6.dp))
+                                Text(it.text, color = OlbyinePalette.Pink, fontSize = 16.sp, textAlign = TextAlign.Center)
                             }
                         }
                     }
 
                     LockScreenStyle.CASSETTE -> {
-                        // 复古双转轴磁带
                         Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                            Text(nowTime, color = Color(0xDDFFFFFF), fontSize = 30.sp, fontWeight = FontWeight.Bold, fontFamily = FontFamily.Monospace)
-                            Spacer(Modifier.height(14.dp))
+                            Text(nowTime, color = Color(0xDDFFFFFF), fontSize = 34.sp, fontWeight = FontWeight.Bold, fontFamily = FontFamily.Monospace)
+                            Spacer(Modifier.height(18.dp))
                             Box(
                                 modifier = Modifier
-                                    .width(if (isLandscape) 340.dp else 296.dp)
-                                    .height(186.dp)
+                                    .width(if (isLandscape) 370.dp else 306.dp)
+                                    .height(206.dp)
                                     .clip(RoundedCornerShape(18.dp))
                                     .background(Color(0xFF222430))
                                     .border(2.dp, OlbyinePalette.Pink.copy(alpha = 0.7f), RoundedCornerShape(18.dp))
-                                    .padding(16.dp),
+                                    .padding(18.dp),
                             ) {
                                 Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.SpaceBetween) {
                                     Text(
-                                        text = "SIDE A · ${track?.title?.take(18) ?: "CASSETTE"}",
+                                        text = "SIDE A · ${track?.title?.take(20) ?: "CASSETTE"}",
                                         color = Color(0xFFFFD166),
-                                        fontSize = 12.sp,
+                                        fontSize = 13.sp,
                                         fontFamily = FontFamily.Monospace,
                                         fontWeight = FontWeight.Bold,
                                     )
                                     Row(
-                                        modifier = Modifier.fillMaxWidth().padding(horizontal = 24.dp),
+                                        modifier = Modifier.fillMaxWidth().padding(horizontal = 26.dp),
                                         horizontalArrangement = Arrangement.SpaceBetween,
                                         verticalAlignment = Alignment.CenterVertically,
                                     ) {
                                         repeat(2) {
                                             Box(
                                                 modifier = Modifier
-                                                    .size(56.dp)
+                                                    .size(62.dp)
                                                     .graphicsLayer { rotationZ = if (MusicPlayer.playing) discAngle else 0f }
                                                     .clip(CircleShape)
                                                     .background(Color(0xFF101118))
                                                     .border(3.dp, Color.White, CircleShape),
                                                 contentAlignment = Alignment.Center,
                                             ) {
-                                                Text("✦", color = OlbyinePalette.Pink, fontSize = 18.sp)
+                                                Text("✦", color = OlbyinePalette.Pink, fontSize = 20.sp)
                                             }
                                         }
                                     }
                                     Text(
                                         text = curLyric?.text ?: (track?.artist ?: "HI-FI STEREO TAPE"),
                                         color = Color.White,
-                                        fontSize = 12.5.sp,
+                                        fontSize = 13.5.sp,
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis,
                                     )
@@ -310,92 +348,88 @@ internal fun OlbyineLockScreenContent(
                     }
 
                     LockScreenStyle.TERMINAL -> {
-                        // 极客黑底绿字终端样式
                         Column(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .clip(RoundedCornerShape(12.dp))
                                 .background(Color(0xFF071109))
                                 .border(1.dp, Color(0xFF22C55E), RoundedCornerShape(12.dp))
-                                .padding(20.dp),
-                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                                .padding(24.dp),
+                            verticalArrangement = Arrangement.spacedBy(9.dp),
                         ) {
-                            Text("olbyine@lock:~$ status --time $nowTime", color = Color(0xFF4ADE80), fontFamily = FontFamily.Monospace, fontSize = 13.sp)
-                            Text("TRACK  : ${track?.title ?: "IDLE"}", color = Color(0xFF86EFAC), fontFamily = FontFamily.Monospace, fontSize = 15.sp, fontWeight = FontWeight.Bold)
-                            Text("ARTIST : ${track?.artist ?: "UNKNOWN"}", color = Color(0xFF4ADE80), fontFamily = FontFamily.Monospace, fontSize = 13.sp)
-                            Text("SOURCE : ${MusicPlayer.activeStreamLabel ?: "ACTIVE"}", color = Color(0xFF22C55E), fontFamily = FontFamily.Monospace, fontSize = 12.sp)
+                            Text("olbyine@lock:~$ status --time $nowTime", color = Color(0xFF4ADE80), fontFamily = FontFamily.Monospace, fontSize = 13.5.sp)
+                            Text("TRACK  : ${track?.title ?: "IDLE"}", color = Color(0xFF86EFAC), fontFamily = FontFamily.Monospace, fontSize = 16.sp, fontWeight = FontWeight.Bold)
+                            Text("ARTIST : ${track?.artist ?: "UNKNOWN"}", color = Color(0xFF4ADE80), fontFamily = FontFamily.Monospace, fontSize = 13.5.sp)
+                            Text("SOURCE : ${MusicPlayer.activeStreamLabel ?: "ACTIVE"}", color = Color(0xFF22C55E), fontFamily = FontFamily.Monospace, fontSize = 12.5.sp)
                             Spacer(Modifier.height(6.dp))
-                            Text("> ${curLyric?.text ?: "waiting for lyric stream..."}", color = Color.White, fontFamily = FontFamily.Monospace, fontSize = 16.sp)
+                            Text("> ${curLyric?.text ?: "waiting for lyric stream..."}", color = Color.White, fontFamily = FontFamily.Monospace, fontSize = 18.sp)
                             curLyric?.translation?.let {
-                                Text("  // $it", color = Color(0xFF4ADE80), fontFamily = FontFamily.Monospace, fontSize = 13.sp)
+                                Text("  // $it", color = Color(0xFF4ADE80), fontFamily = FontFamily.Monospace, fontSize = 14.sp)
                             }
                         }
                     }
 
                     LockScreenStyle.POLAROID -> {
-                        // 拍立得复古相纸
                         Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                            Text(nowTime, color = Color.White, fontSize = 34.sp, fontWeight = FontWeight.Light)
-                            Spacer(Modifier.height(12.dp))
+                            Text(nowTime, color = Color.White, fontSize = 40.sp, fontWeight = FontWeight.Light)
+                            Spacer(Modifier.height(14.dp))
                             Column(
                                 modifier = Modifier
-                                    .width(236.dp)
+                                    .width(256.dp)
                                     .clip(RoundedCornerShape(6.dp))
                                     .background(Color(0xFFF6F4EE))
-                                    .padding(start = 12.dp, end = 12.dp, top = 12.dp, bottom = 20.dp),
+                                    .padding(start = 14.dp, end = 14.dp, top = 14.dp, bottom = 22.dp),
                                 horizontalAlignment = Alignment.CenterHorizontally,
                             ) {
                                 MusicCover(
                                     url = MusicPlayer.coverUrl ?: track?.cover,
-                                    modifier = Modifier.size(212.dp),
+                                    modifier = Modifier.size(228.dp),
                                     corner = 2.dp,
                                     fallbackText = track?.title ?: "♪",
                                 )
-                                Spacer(Modifier.height(12.dp))
-                                Text(track?.title ?: "Polaroid", color = Color(0xFF1A1A1F), fontSize = 15.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                Text(curLyric?.text ?: (track?.artist ?: ""), color = Color(0xFF555562), fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                Spacer(Modifier.height(14.dp))
+                                Text(track?.title ?: "Polaroid", color = Color(0xFF1A1A1F), fontSize = 16.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                Text(curLyric?.text ?: (track?.artist ?: ""), color = Color(0xFF555562), fontSize = 12.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                             }
                         }
                     }
 
                     LockScreenStyle.MAGAZINE -> {
-                        // 音乐月刊封面版式
                         Column(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .border(1.5.dp, Color(0x66FFFFFF), RoundedCornerShape(8.dp))
-                                .padding(20.dp),
+                                .padding(24.dp),
                         ) {
                             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                                Text("MUSIC MONTHLY", color = OlbyinePalette.Pink, fontSize = 12.sp, fontWeight = FontWeight.Black, fontFamily = FontFamily.Serif)
-                                Text("$nowDate · $nowTime", color = Color(0xCCFFFFFF), fontSize = 12.sp)
+                                Text("MUSIC MONTHLY", color = OlbyinePalette.Pink, fontSize = 13.sp, fontWeight = FontWeight.Black, fontFamily = FontFamily.Serif)
+                                Text("$nowDate · $nowTime", color = Color(0xCCFFFFFF), fontSize = 12.5.sp)
                             }
-                            Spacer(Modifier.height(12.dp))
-                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+                            Spacer(Modifier.height(16.dp))
+                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(20.dp)) {
                                 MusicCover(
                                     url = MusicPlayer.coverUrl ?: track?.cover,
-                                    modifier = Modifier.size(if (isLandscape) 150.dp else 112.dp),
+                                    modifier = Modifier.size(if (isLandscape) 176.dp else 120.dp),
                                     corner = 8.dp,
                                     fallbackText = track?.title ?: "♪",
                                 )
                                 Column(Modifier.weight(1f)) {
-                                    Text(track?.title ?: "封面人物", color = Color.White, fontSize = 24.sp, fontWeight = FontWeight.Black, fontFamily = FontFamily.Serif, maxLines = 2)
-                                    Spacer(Modifier.height(4.dp))
-                                    Text(track?.artist ?: "", color = OlbyinePalette.Pink, fontSize = 13.sp, fontFamily = FontFamily.Serif)
-                                    Spacer(Modifier.height(10.dp))
-                                    Text(curLyric?.text ?: "沉浸聆听", color = Color(0xDDFFFFFF), fontSize = 15.sp, fontFamily = FontFamily.Serif, maxLines = 2)
+                                    Text(track?.title ?: "封面人物", color = Color.White, fontSize = 26.sp, fontWeight = FontWeight.Black, fontFamily = FontFamily.Serif, maxLines = 2)
+                                    Spacer(Modifier.height(6.dp))
+                                    Text(track?.artist ?: "", color = OlbyinePalette.Pink, fontSize = 14.sp, fontFamily = FontFamily.Serif)
+                                    Spacer(Modifier.height(12.dp))
+                                    Text(curLyric?.text ?: "沉浸聆听", color = Color(0xEEFFFFFF), fontSize = 17.sp, fontFamily = FontFamily.Serif, maxLines = 2)
                                 }
                             }
                         }
                     }
 
                     LockScreenStyle.RING, LockScreenStyle.SPECTRUM -> {
-                        // 圆环 / 律动频谱锁屏
                         Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                            Text(nowTime, color = Color.White, fontSize = 42.sp, fontWeight = FontWeight.Bold)
-                            Text(nowDate, color = OlbyinePalette.TextSecondary, fontSize = 12.sp)
-                            Spacer(Modifier.height(10.dp))
-                            Box(Modifier.size(210.dp), contentAlignment = Alignment.Center) {
+                            Text(nowTime, color = Color.White, fontSize = 48.sp, fontWeight = FontWeight.Bold)
+                            Text(nowDate, color = OlbyinePalette.TextSecondary, fontSize = 13.sp)
+                            Spacer(Modifier.height(12.dp))
+                            Box(Modifier.size(236.dp), contentAlignment = Alignment.Center) {
                                 OlbyineMusicVisualizer(
                                     style = if (style == LockScreenStyle.RING) VisualizerStyle.RING else VisualizerStyle.MIRROR,
                                     playing = MusicPlayer.playing,
@@ -404,15 +438,15 @@ internal fun OlbyineLockScreenContent(
                                 if (style == LockScreenStyle.RING) {
                                     MusicCover(
                                         url = MusicPlayer.coverUrl ?: track?.cover,
-                                        modifier = Modifier.size(116.dp),
-                                        corner = 58.dp,
+                                        modifier = Modifier.size(132.dp),
+                                        corner = 66.dp,
                                         fallbackText = track?.title ?: "♪",
                                     )
                                 }
                             }
-                            Spacer(Modifier.height(8.dp))
-                            Text(track?.title ?: "", color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.Bold)
-                            curLyric?.let { Text(it.text, color = OlbyinePalette.Pink, fontSize = 14.sp, textAlign = TextAlign.Center) }
+                            Spacer(Modifier.height(12.dp))
+                            Text(track?.title ?: "", color = Color.White, fontSize = 20.sp, fontWeight = FontWeight.Bold)
+                            curLyric?.let { Text(it.text, color = OlbyinePalette.Pink, fontSize = 16.sp, textAlign = TextAlign.Center) }
                         }
                     }
 
@@ -420,26 +454,26 @@ internal fun OlbyineLockScreenContent(
                         Row(
                             modifier = Modifier.fillMaxSize(),
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(20.dp),
+                            horizontalArrangement = Arrangement.spacedBy(24.dp),
                         ) {
                             Column(Modifier.weight(0.45f), horizontalAlignment = Alignment.CenterHorizontally) {
-                                Text(nowTime, color = Color.White, fontSize = 46.sp, fontWeight = FontWeight.Bold)
-                                Text(nowDate, color = OlbyinePalette.TextSecondary, fontSize = 12.sp)
-                                Spacer(Modifier.height(12.dp))
+                                Text(nowTime, color = Color.White, fontSize = 54.sp, fontWeight = FontWeight.Bold)
+                                Text(nowDate, color = OlbyinePalette.TextSecondary, fontSize = 13.sp)
+                                Spacer(Modifier.height(14.dp))
                                 MusicCover(
                                     url = MusicPlayer.coverUrl ?: track?.cover,
-                                    modifier = Modifier.size(150.dp),
-                                    corner = 18.dp,
+                                    modifier = Modifier.size(176.dp),
+                                    corner = 20.dp,
                                     fallbackText = track?.title ?: "♪",
                                 )
                             }
-                            Column(Modifier.weight(0.55f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                Text(track?.title ?: "", color = Color.White, fontSize = 22.sp, fontWeight = FontWeight.Bold)
-                                Text(track?.artist ?: "", color = OlbyinePalette.Pink, fontSize = 14.sp)
-                                Spacer(Modifier.height(8.dp))
-                                Text(curLyric?.text ?: "暂无歌词", color = Color.White, fontSize = 20.sp, fontWeight = FontWeight.SemiBold)
+                            Column(Modifier.weight(0.55f), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                Text(track?.title ?: "", color = Color.White, fontSize = 25.sp, fontWeight = FontWeight.Bold)
+                                Text(track?.artist ?: "", color = OlbyinePalette.Pink, fontSize = 15.sp)
+                                Spacer(Modifier.height(10.dp))
+                                Text(curLyric?.text ?: "暂无歌词", color = Color.White, fontSize = 22.sp, fontWeight = FontWeight.SemiBold)
                                 curLyric?.translation?.let {
-                                    Text(it, color = OlbyinePalette.TextSecondary, fontSize = 14.sp)
+                                    Text(it, color = OlbyinePalette.TextSecondary, fontSize = 15.sp)
                                 }
                             }
                         }
@@ -447,66 +481,65 @@ internal fun OlbyineLockScreenContent(
 
                     LockScreenStyle.IMMERSIVE_LYRIC -> {
                         Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                            Text("$nowTime · $nowDate", color = Color(0x99FFFFFF), fontSize = 14.sp)
-                            Spacer(Modifier.height(22.dp))
+                            Text("$nowTime · $nowDate", color = Color(0x99FFFFFF), fontSize = 15.sp)
+                            Spacer(Modifier.height(26.dp))
                             Text(
                                 text = curLyric?.text ?: (track?.title ?: "沉浸歌词"),
                                 color = Color.White,
-                                fontSize = if (isLandscape) 34.sp else 26.sp,
+                                fontSize = if (isLandscape) 38.sp else 28.sp,
                                 fontWeight = FontWeight.Black,
                                 textAlign = TextAlign.Center,
-                                lineHeight = 38.sp,
+                                lineHeight = 44.sp,
                             )
                             curLyric?.translation?.let {
-                                Spacer(Modifier.height(10.dp))
-                                Text(it, color = OlbyinePalette.Pink, fontSize = 17.sp, textAlign = TextAlign.Center)
+                                Spacer(Modifier.height(12.dp))
+                                Text(it, color = OlbyinePalette.Pink, fontSize = 19.sp, textAlign = TextAlign.Center)
                             }
-                            Spacer(Modifier.height(20.dp))
-                            Text("${track?.title ?: ""} — ${track?.artist ?: ""}", color = OlbyinePalette.TextSecondary, fontSize = 13.sp)
+                            Spacer(Modifier.height(22.dp))
+                            Text("${track?.title ?: ""} — ${track?.artist ?: ""}", color = OlbyinePalette.TextSecondary, fontSize = 14.sp)
                         }
                     }
 
                     else -> {
-                        // 经典歌词 / 大封面 / 余晖 / 霓虹 / 极简 / 玻璃画布
                         val neonGlow = style == LockScreenStyle.NEON
                         val wrapCard = style == LockScreenStyle.GLASS_CANVAS
                         val inner: @Composable () -> Unit = {
                             Column(
-                                modifier = Modifier.padding(if (wrapCard) 20.dp else 0.dp),
+                                modifier = Modifier.padding(if (wrapCard) 24.dp else 0.dp),
                                 horizontalAlignment = Alignment.CenterHorizontally,
                             ) {
                                 Text(
                                     text = nowTime,
                                     color = if (neonGlow) Color(0xFF38BDF8) else Color.White,
-                                    fontSize = if (isLandscape) 58.sp else 50.sp,
+                                    fontSize = if (isLandscape) 66.sp else 54.sp,
                                     fontWeight = FontWeight.Bold,
                                 )
-                                Text(nowDate, color = OlbyinePalette.TextSecondary, fontSize = 13.sp)
+                                Text(nowDate, color = OlbyinePalette.TextSecondary, fontSize = 13.5.sp)
                                 if (style != LockScreenStyle.MINIMAL) {
-                                    Spacer(Modifier.height(14.dp))
+                                    Spacer(Modifier.height(18.dp))
                                     MusicCover(
                                         url = MusicPlayer.coverUrl ?: track?.cover,
-                                        modifier = Modifier.size(if (style == LockScreenStyle.BIG_COVER) 200.dp else 156.dp),
-                                        corner = 20.dp,
+                                        modifier = Modifier.size(if (style == LockScreenStyle.BIG_COVER) 224.dp else 178.dp),
+                                        corner = 22.dp,
                                         fallbackText = track?.title ?: "♪",
                                     )
                                 }
-                                Spacer(Modifier.height(14.dp))
+                                Spacer(Modifier.height(18.dp))
                                 Text(
                                     text = track?.title ?: "未在播放",
                                     color = if (neonGlow) Color(0xFFF472B6) else Color.White,
-                                    fontSize = 20.sp,
+                                    fontSize = 22.sp,
                                     fontWeight = FontWeight.Bold,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis,
                                 )
-                                Text(track?.artist ?: "", color = OlbyinePalette.TextSecondary, fontSize = 13.sp)
+                                Text(track?.artist ?: "", color = OlbyinePalette.TextSecondary, fontSize = 14.sp)
                                 curLyric?.let {
-                                    Spacer(Modifier.height(10.dp))
+                                    Spacer(Modifier.height(12.dp))
                                     Text(
                                         text = it.text,
                                         color = if (neonGlow) Color(0xFF7DD3FC) else OlbyinePalette.Pink,
-                                        fontSize = 16.sp,
+                                        fontSize = 18.sp,
                                         fontWeight = FontWeight.SemiBold,
                                         textAlign = TextAlign.Center,
                                     )
@@ -514,7 +547,7 @@ internal fun OlbyineLockScreenContent(
                             }
                         }
                         if (wrapCard) {
-                            OlbyineGlassCard(corner = 26.dp, fillAlpha = 0.45f) { inner() }
+                            OlbyineGlassCard(corner = 28.dp, fillAlpha = 0.45f) { inner() }
                         } else {
                             inner()
                         }
@@ -522,42 +555,53 @@ internal fun OlbyineLockScreenContent(
                 }
             }
 
-            Spacer(Modifier.height(14.dp))
+            // 极克制底部无边框微字遥控提示（3.6s 后自然淡化，彻底告别突兀按钮条）
+            Text(
+                text = "确认 播放/暂停 · 长按确认 收藏 · 上下 切歌 · 左右 快进退 · 菜单/双击 换样式 · 返回 解锁",
+                color = Color.White.copy(alpha = hintAlpha),
+                fontSize = 11.sp,
+                textAlign = TextAlign.Center,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
 
-            // 锁屏底部播控栏
-            OlbyineGlassCard(corner = 22.dp, fillAlpha = 0.48f) {
-                Row(
-                    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp),
-                    horizontalArrangement = Arrangement.SpaceEvenly,
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    val liked = track != null && MusicLibrary.isFavorite(track.id)
-                    OlbyinePill(if (liked) "♥ 已收藏" else "♡ 收藏") { track?.let { MusicLibrary.toggleFavorite(it) } }
-                    OlbyinePill("⏮ 上一首") { MusicPlayer.prev() }
-                    OlbyinePill(if (MusicPlayer.playing) "❚❚ 暂停" else "▶ 播放", accent = true) { MusicPlayer.toggle() }
-                    OlbyinePill("⏭ 下一首") { MusicPlayer.next() }
-                }
+        // 按键瞬间浮现的轻柔胶囊 HUD（1.8s 后自动淡出）
+        AnimatedVisibility(
+            visible = LockAodHud.message != null,
+            enter = fadeIn(tween(150)),
+            exit = fadeOut(tween(300)),
+            modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 54.dp),
+        ) {
+            Box(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(20.dp))
+                    .background(Color(0xCC14151E))
+                    .border(1.dp, OlbyinePalette.Pink.copy(alpha = 0.5f), RoundedCornerShape(20.dp))
+                    .padding(horizontal = 18.dp, vertical = 9.dp),
+            ) {
+                Text(
+                    text = LockAodHud.message.orEmpty(),
+                    color = Color.White,
+                    fontSize = 13.5.sp,
+                    fontWeight = FontWeight.SemiBold,
+                )
             }
-            Spacer(Modifier.height(8.dp))
-            Text("向上滑动或按返回键离开锁屏", color = Color(0x66FFFFFF), fontSize = 11.sp)
         }
     }
 }
 
 /**
- * 纯黑 OLED 息屏显示（AOD）界面（100% 净室原创）：
+ * 纯黑 OLED 息屏显示（AOD）界面（100% 净室原创，无底部按钮栏，全遥控器按键/触屏操作）：
  * - 纯黑 `#000000` 背景，每 45 秒缓慢微移像素防烧屏；
- * - 展示极简大时钟、日期、系统电量、当前曲目、实时同步歌词与低亮播控；
- * - 点击/长按「队列」可微提亮快速切歌，双击空白处或按返回键退出。
+ * - 遥控器与锁屏完全一致：短按确认暂停/播放、长按确认收藏、上下切歌、左右快进退、返回退出。
  */
 @Composable
 internal fun OlbyineAodContent(
     onWake: () -> Unit,
-    onPanelOpenChanged: (Boolean) -> Unit,
 ) {
     val context = LocalContext.current
     val track = MusicPlayer.current
-    var queueOpen by remember { mutableStateOf(false) }
     var nowTime by remember { mutableStateOf("") }
     var nowDate by remember { mutableStateOf("") }
     var batteryPct by remember { mutableIntStateOf(-1) }
@@ -583,11 +627,13 @@ internal fun OlbyineAodContent(
         }
     }
 
-    LaunchedEffect(queueOpen) {
-        onPanelOpenChanged(queueOpen)
+    LaunchedEffect(LockAodHud.seq) {
+        if (LockAodHud.message != null) {
+            delay(1_800)
+            LockAodHud.message = null
+        }
     }
 
-    // 防烧屏缓慢偏移（±12dp 微移）
     val shiftX = ((burnInStep % 4) - 1.5f) * 6f
     val shiftY = ((burnInStep / 4) - 1f) * 8f
 
@@ -595,6 +641,7 @@ internal fun OlbyineAodContent(
         val idx = MusicLyric.activeIndex(MusicPlayer.lyric, MusicPlayer.positionMs)
         idx.takeIf { it >= 0 }?.let { MusicPlayer.lyric[it] }
     }
+    val liked = track != null && MusicLibrary.isFavorite(track.id)
 
     Box(
         modifier = Modifier
@@ -602,8 +649,17 @@ internal fun OlbyineAodContent(
             .background(Color.Black)
             .pointerInput(Unit) {
                 detectTapGestures(
+                    onTap = {
+                        MusicPlayer.toggle()
+                        LockAodHud.show(if (MusicPlayer.playing) "❚❚ 已暂停" else "▶ 继续播放")
+                    },
                     onDoubleTap = { onWake() },
-                    onLongPress = { queueOpen = !queueOpen },
+                    onLongPress = {
+                        MusicPlayer.current?.let { t ->
+                            val nowLiked = MusicLibrary.toggleFavorite(t)
+                            LockAodHud.show(if (nowLiked) "♥ 已红心收藏" else "♡ 已取消收藏")
+                        }
+                    },
                 )
             },
         contentAlignment = Alignment.Center,
@@ -617,91 +673,69 @@ internal fun OlbyineAodContent(
             Text(
                 text = nowTime,
                 color = Color(0xFFD8DAE6),
-                fontSize = 72.sp,
+                fontSize = 80.sp,
                 fontWeight = FontWeight.Thin,
             )
             val dateLine = buildString {
                 append(nowDate)
                 if (batteryPct >= 0) append("  ·  电量 $batteryPct%")
+                if (liked) append("  ·  ♥")
             }
-            Text(dateLine, color = Color(0xFF7A7D8A), fontSize = 13.sp)
+            Text(dateLine, color = Color(0xFF7A7D8A), fontSize = 13.5.sp)
 
-            Spacer(Modifier.height(34.dp))
+            Spacer(Modifier.height(38.dp))
 
             Text(
                 text = track?.title ?: "未在播放",
                 color = Color(0xFFE5E7F0),
-                fontSize = 18.sp,
+                fontSize = 20.sp,
                 fontWeight = FontWeight.Medium,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
             if (!track?.artist.isNullOrBlank()) {
-                Spacer(Modifier.height(3.dp))
-                Text(track!!.artist!!, color = Color(0xFF808394), fontSize = 12.5.sp)
+                Spacer(Modifier.height(4.dp))
+                Text(track!!.artist!!, color = Color(0xFF808394), fontSize = 13.sp)
             }
 
-            Spacer(Modifier.height(16.dp))
+            Spacer(Modifier.height(18.dp))
 
             Text(
                 text = curLyric?.text ?: "♪",
                 color = OlbyinePalette.Pink.copy(alpha = 0.85f),
-                fontSize = 16.sp,
+                fontSize = 17.sp,
                 textAlign = TextAlign.Center,
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
             )
             curLyric?.translation?.let {
                 Spacer(Modifier.height(4.dp))
-                Text(it, color = Color(0xFF707384), fontSize = 12.5.sp, textAlign = TextAlign.Center, maxLines = 1)
+                Text(it, color = Color(0xFF707384), fontSize = 13.sp, textAlign = TextAlign.Center, maxLines = 1)
             }
 
-            Spacer(Modifier.height(30.dp))
-
-            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                OlbyinePill("⏮") { MusicPlayer.prev() }
-                OlbyinePill(if (MusicPlayer.playing) "❚❚" else "▶", selected = true) { MusicPlayer.toggle() }
-                OlbyinePill("⏭") { MusicPlayer.next() }
-                OlbyinePill("队列") { queueOpen = !queueOpen }
-                OlbyinePill("唤醒", onClick = onWake)
-            }
-
-            Spacer(Modifier.height(14.dp))
-            Text("双击空白或按返回键唤醒 · 长按展开队列", color = Color(0xFF454854), fontSize = 10.5.sp)
+            Spacer(Modifier.height(34.dp))
+            Text(
+                text = "确认 播放/暂停 · 长按 收藏 · 上下 切歌 · 左右 快进退 · 返回/双击 唤醒",
+                color = Color(0xFF3A3D4A),
+                fontSize = 10.5.sp,
+                textAlign = TextAlign.Center,
+            )
         }
 
-        if (queueOpen) {
+        AnimatedVisibility(
+            visible = LockAodHud.message != null,
+            enter = fadeIn(tween(150)),
+            exit = fadeOut(tween(300)),
+            modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 44.dp),
+        ) {
             Box(
-                modifier = Modifier.fillMaxSize().background(Color(0xCC000000)),
-                contentAlignment = Alignment.CenterEnd,
+                modifier = Modifier
+                    .clip(RoundedCornerShape(18.dp))
+                    .background(Color(0xCC12131A))
+                    .border(1.dp, OlbyinePalette.Pink.copy(alpha = 0.4f), RoundedCornerShape(18.dp))
+                    .padding(horizontal = 16.dp, vertical = 8.dp),
             ) {
-                Column(
-                    modifier = Modifier
-                        .fillMaxHeight()
-                        .width(340.dp)
-                        .background(Color(0xFF0E0F14))
-                        .border(1.dp, OlbyinePalette.Border)
-                        .padding(16.dp),
-                ) {
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                        Text("息屏队列 (${MusicPlayer.queue.size})", color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.Bold)
-                        OlbyinePill("收起") { queueOpen = false }
-                    }
-                    Spacer(Modifier.height(10.dp))
-                    LazyColumn(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        itemsIndexed(MusicPlayer.queue, key = { idx, t -> "aod_${idx}_${t.id}" }) { idx, item ->
-                            OlbyineTrackRow(
-                                track = item,
-                                index = idx,
-                                active = idx == MusicPlayer.index,
-                                onClick = {
-                                    MusicPlayer.playAt(idx)
-                                    queueOpen = false
-                                },
-                            )
-                        }
-                    }
-                }
+                Text(LockAodHud.message.orEmpty(), color = Color(0xFFE2E4EE), fontSize = 13.sp)
             }
         }
     }

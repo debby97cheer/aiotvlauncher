@@ -8,19 +8,138 @@ import android.content.IntentFilter
 import android.graphics.drawable.ColorDrawable
 import android.os.Build
 import android.os.Bundle
+import android.view.KeyEvent
 import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.core.content.ContextCompat
+import com.aiotvlauncher.data.music.MusicLibrary
 import com.aiotvlauncher.data.music.MusicPlayer
 import com.aiotvlauncher.data.music.RadMusicPrefs
 
 /**
+ * 锁屏 & 息屏统一遥控器物理按键处理器：
+ * - 短按确定（DPAD_CENTER / ENTER）：暂停 / 播放；
+ * - 长按确定（按住 >= 480ms 或 repeat >= 3）：红心收藏 / 取消收藏；
+ * - 方向键 ↑ / CHANNEL_UP：上一首；
+ * - 方向键 ↓ / CHANNEL_DOWN：下一首；
+ * - 方向键 ← / MEDIA_REWIND：后退 10 秒；
+ * - 方向键 → / MEDIA_FAST_FORWARD：快进 10 秒；
+ * - 菜单键（MENU）：循环切换 16 种锁屏样式（仅锁屏）；
+ * - 返回键（BACK）：解锁亮屏退出。
+ */
+internal class RemoteLockKeyHandler(
+    private val context: Context,
+    private val allowStyleCycle: Boolean,
+    private val onExit: () -> Unit,
+) {
+    private var okDownAtMs = 0L
+    private var okLongHandled = false
+
+    fun handle(event: KeyEvent): Boolean {
+        val code = event.keyCode
+        when (code) {
+            KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER -> {
+                if (event.action == KeyEvent.ACTION_DOWN) {
+                    if (event.repeatCount == 0) {
+                        okDownAtMs = event.eventTime
+                        okLongHandled = false
+                    } else if (!okLongHandled && (event.isLongPress || event.eventTime - okDownAtMs >= 480L || event.repeatCount >= 4)) {
+                        okLongHandled = true
+                        toggleFavoriteWithHud()
+                    }
+                    return true
+                }
+                if (event.action == KeyEvent.ACTION_UP) {
+                    if (!okLongHandled) {
+                        if (okDownAtMs > 0L && event.eventTime - okDownAtMs >= 480L) {
+                            toggleFavoriteWithHud()
+                        } else {
+                            val wasPlaying = MusicPlayer.playing
+                            MusicPlayer.toggle()
+                            LockAodHud.show(if (wasPlaying) "❚❚ 已暂停" else "▶ 继续播放")
+                        }
+                    }
+                    okDownAtMs = 0L
+                    okLongHandled = false
+                    return true
+                }
+            }
+
+            KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE -> {
+                if (event.action == KeyEvent.ACTION_DOWN) {
+                    val wasPlaying = MusicPlayer.playing
+                    MusicPlayer.toggle()
+                    LockAodHud.show(if (wasPlaying) "❚❚ 已暂停" else "▶ 继续播放")
+                }
+                return true
+            }
+
+            KeyEvent.KEYCODE_DPAD_UP, KeyEvent.KEYCODE_CHANNEL_UP, KeyEvent.KEYCODE_MEDIA_PREVIOUS -> {
+                if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) {
+                    MusicPlayer.prev()
+                    LockAodHud.show("⏮ 上一首 · ${MusicPlayer.current?.title.orEmpty()}")
+                }
+                return true
+            }
+
+            KeyEvent.KEYCODE_DPAD_DOWN, KeyEvent.KEYCODE_CHANNEL_DOWN, KeyEvent.KEYCODE_MEDIA_NEXT -> {
+                if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) {
+                    MusicPlayer.next()
+                    LockAodHud.show("⏭ 下一首 · ${MusicPlayer.current?.title.orEmpty()}")
+                }
+                return true
+            }
+
+            KeyEvent.KEYCODE_DPAD_LEFT, KeyEvent.KEYCODE_MEDIA_REWIND -> {
+                if (event.action == KeyEvent.ACTION_DOWN) {
+                    MusicPlayer.seekBy(-10_000L)
+                    LockAodHud.show("⏪ 后退 10 秒 · ${formatDuration(MusicPlayer.positionMs)}")
+                }
+                return true
+            }
+
+            KeyEvent.KEYCODE_DPAD_RIGHT, KeyEvent.KEYCODE_MEDIA_FAST_FORWARD -> {
+                if (event.action == KeyEvent.ACTION_DOWN) {
+                    MusicPlayer.seekBy(10_000L)
+                    LockAodHud.show("⏩ 快进 10 秒 · ${formatDuration(MusicPlayer.positionMs)}")
+                }
+                return true
+            }
+
+            KeyEvent.KEYCODE_MENU -> {
+                if (allowStyleCycle && event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) {
+                    val next = RadMusicPrefs.lockScreenStyle.next()
+                    RadMusicPrefs.setLockScreenStyle(context, next)
+                    LockAodHud.show("锁屏样式 · ${next.label} (${next.ordinal + 1}/16)")
+                    return true
+                }
+            }
+
+            KeyEvent.KEYCODE_BACK -> {
+                if (event.action == KeyEvent.ACTION_UP) {
+                    onExit()
+                }
+                return true
+            }
+        }
+        return false
+    }
+
+    private fun toggleFavoriteWithHud() {
+        val track = MusicPlayer.current ?: return
+        val liked = MusicLibrary.toggleFavorite(track)
+        LockAodHud.show(if (liked) "♥ 已红心收藏「${track.title}」" else "♡ 已取消收藏「${track.title}」")
+    }
+}
+
+/**
  * 锁屏播放界面 Activity（100% 净室原创，兼容 Android 5.0+）：
- * - 亮屏时覆盖在系统锁屏之上呈现 16 种锁屏播放样式；
- * - 也可从播放页点击「锁屏预览 / 音乐屏保」一键直达。
+ * 无突兀底部控制条，全遥控器原生按键操控，按返回键直接解锁亮屏退出。
  */
 class MusicLockScreenActivity : ComponentActivity() {
+
+    private lateinit var keyHandler: RemoteLockKeyHandler
 
     private val unlockReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) {
@@ -33,6 +152,12 @@ class MusicLockScreenActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         RadMusicPrefs.init(this)
+        MusicLibrary.init(this)
+        keyHandler = RemoteLockKeyHandler(
+            context = this,
+            allowStyleCycle = true,
+            onExit = { requestUnlockAndFinish() },
+        )
         applyLockWindowFlags()
         ContextCompat.registerReceiver(
             this,
@@ -43,6 +168,11 @@ class MusicLockScreenActivity : ComponentActivity() {
         setContent {
             OlbyineLockScreenContent(onUnlock = { requestUnlockAndFinish() })
         }
+    }
+
+    override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+        if (keyHandler.handle(event)) return true
+        return super.dispatchKeyEvent(event)
     }
 
     private fun applyLockWindowFlags() {
@@ -90,10 +220,11 @@ class MusicLockScreenActivity : ComponentActivity() {
 
 /**
  * 纯黑 OLED 息屏显示（AOD）Activity（100% 净室原创，兼容 Android 5.0+）：
- * - 纯黑底极低亮度，每 45 秒微移像素防烧屏；
- * - 再次按电源键真正熄屏，双击或返回唤醒。
+ * 纯净无按钮栏，支持同套遥控器按键操控，返回键立即唤醒退出。
  */
 class MusicAodActivity : ComponentActivity() {
+
+    private lateinit var keyHandler: RemoteLockKeyHandler
 
     private val screenReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) {
@@ -110,7 +241,13 @@ class MusicAodActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         RadMusicPrefs.init(this)
+        MusicLibrary.init(this)
         isVisible = true
+        keyHandler = RemoteLockKeyHandler(
+            context = this,
+            allowStyleCycle = false,
+            onExit = { wakeAndFinish() },
+        )
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) {
             setShowWhenLocked(true)
             setTurnScreenOn(true)
@@ -123,7 +260,7 @@ class MusicAodActivity : ComponentActivity() {
         }
         window.setBackgroundDrawable(ColorDrawable(android.graphics.Color.BLACK))
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
-        setBrightness(0.05f)
+        window.attributes = window.attributes.apply { screenBrightness = 0.05f }
 
         ContextCompat.registerReceiver(
             this,
@@ -132,23 +269,21 @@ class MusicAodActivity : ComponentActivity() {
             ContextCompat.RECEIVER_NOT_EXPORTED,
         )
         setContent {
-            OlbyineAodContent(
-                onWake = {
-                    val km = getSystemService(Context.KEYGUARD_SERVICE) as? KeyguardManager
-                    if (RadMusicPrefs.lockScreenEnabled && km?.isKeyguardLocked == true) {
-                        MusicLockScreenActivity.launch(this)
-                    }
-                    finish()
-                },
-                onPanelOpenChanged = { open ->
-                    setBrightness(if (open) 0.22f else 0.05f)
-                },
-            )
+            OlbyineAodContent(onWake = { wakeAndFinish() })
         }
     }
 
-    private fun setBrightness(v: Float) {
-        window.attributes = window.attributes.apply { screenBrightness = v }
+    override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+        if (keyHandler.handle(event)) return true
+        return super.dispatchKeyEvent(event)
+    }
+
+    private fun wakeAndFinish() {
+        val km = getSystemService(Context.KEYGUARD_SERVICE) as? KeyguardManager
+        if (RadMusicPrefs.lockScreenEnabled && km?.isKeyguardLocked == true) {
+            MusicLockScreenActivity.launch(this)
+        }
+        finish()
     }
 
     override fun onDestroy() {

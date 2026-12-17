@@ -953,11 +953,11 @@ fun NextTvApp() {
                 if (playerOpen) put("player", false)
                 if (modalOpen) put("modal", false)
                 if (overlayOpen) put("overlay", false)
-                // 只在「全屏播放器 + 真的在播」时隐藏；列表/发现页播放时导航要一直在，
-                // 否则底部迷你播放条会把胶囊挤掉，用户没法切 Tab。
-                if (musicTab && com.aiotvlauncher.data.music.MusicPlayer.playing &&
-                    com.aiotvlauncher.data.music.MusicPlayerUi.fullscreen
-                ) put("music", true)
+                // 进入音乐全屏播放页 / 歌词页时默认隐藏全局顶栏且不随方向键误召唤，避免与播放页顶栏重叠；
+                // 列表/发现页播放时导航保持可见，便于切 Tab。
+                if (musicTab && com.aiotvlauncher.data.music.MusicPlayerUi.fullscreen) {
+                    put("music", false)
+                }
                 if (selected == HomeTab.READER && !searchOpen &&
                     com.aiotvlauncher.ui.shell.NavSignals.readerReading
                 ) put("reader", false)

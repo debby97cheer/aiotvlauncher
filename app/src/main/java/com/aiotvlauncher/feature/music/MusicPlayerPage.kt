@@ -47,6 +47,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
@@ -116,11 +117,30 @@ fun MusicPlayerPage(
     var excerptMode by remember { mutableStateOf(false) }
     var excerptSelected by remember { mutableStateOf<Set<Int>>(emptySet()) }
     val playFocus = remember { FocusRequester() }
+    val sheetFirstFocus = remember { FocusRequester() }
+    val previewCloseFocus = remember { FocusRequester() }
 
     LaunchedEffect(Unit) {
         RadMusicPrefs.init(context)
         MusicScreenGuard.ensureRegistered(context)
         runCatching { playFocus.requestFocus() }
+    }
+
+    LaunchedEffect(drawer) {
+        if (drawer != PlayerDrawer.NONE) {
+            kotlinx.coroutines.delay(70)
+            runCatching { sheetFirstFocus.requestFocus() }
+        } else {
+            kotlinx.coroutines.delay(50)
+            runCatching { playFocus.requestFocus() }
+        }
+    }
+
+    LaunchedEffect(coverPreviewOpen) {
+        if (coverPreviewOpen) {
+            kotlinx.coroutines.delay(60)
+            runCatching { previewCloseFocus.requestFocus() }
+        }
     }
 
     LaunchedEffect(track?.id) {
@@ -183,6 +203,7 @@ fun MusicPlayerPage(
         Column(
             modifier = Modifier
                 .fillMaxSize()
+                .focusProperties { canFocus = (drawer == PlayerDrawer.NONE && !coverPreviewOpen) }
                 .padding(
                     horizontal = if (isLandscape) 28.dp else 14.dp,
                     vertical = if (isLandscape) 14.dp else 10.dp,
@@ -484,7 +505,7 @@ fun MusicPlayerPage(
                     Spacer(Modifier.height(4.dp))
                     Text(track.artist ?: "", color = OlbyinePalette.TextSecondary, fontSize = 13.sp)
                     Spacer(Modifier.height(12.dp))
-                    OlbyinePill("关闭封面预览", accent = true) { coverPreviewOpen = false }
+                    OlbyinePill("关闭封面预览", accent = true, focusRequester = previewCloseFocus) { coverPreviewOpen = false }
                 }
             }
         }
@@ -495,6 +516,7 @@ fun MusicPlayerPage(
 
             PlayerDrawer.QUEUE -> OlbyinePlayerSideSheet(
                 title = if (MusicPlayer.shuffle) "真实随机队列 (${MusicPlayer.queue.size})" else "待播队列 (${MusicPlayer.queue.size})",
+                closeFocus = if (MusicPlayer.queue.isEmpty()) sheetFirstFocus else null,
                 onDismiss = { drawer = PlayerDrawer.NONE },
             ) {
                 val queue = MusicPlayer.queue
@@ -510,6 +532,7 @@ fun MusicPlayerPage(
                             track = item,
                             index = pos,
                             active = origIdx == curIdx,
+                            focusRequester = if (pos == 0) sheetFirstFocus else null,
                             onClick = {
                                 MusicPlayer.playAt(origIdx)
                                 drawer = PlayerDrawer.NONE
@@ -535,8 +558,12 @@ fun MusicPlayerPage(
                                 horizontalArrangement = Arrangement.spacedBy(6.dp),
                                 verticalArrangement = Arrangement.spacedBy(6.dp),
                             ) {
-                                MvLyricStyle.entries.forEach { st ->
-                                    OlbyinePill(st.label, selected = mvLyricStyle == st) {
+                                MvLyricStyle.entries.forEachIndexed { idx, st ->
+                                    OlbyinePill(
+                                        label = st.label,
+                                        selected = mvLyricStyle == st,
+                                        focusRequester = if (idx == 0) sheetFirstFocus else null,
+                                    ) {
                                         RadMusicPrefs.setMvLyricStyle(context, st)
                                         RadMusicPrefs.setPlayerStageTab(context, PlayerStageTab.LYRIC)
                                     }
@@ -614,7 +641,7 @@ fun MusicPlayerPage(
                                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                                 verticalArrangement = Arrangement.spacedBy(8.dp),
                             ) {
-                                OlbyinePill("立即预览锁屏 / 屏保", accent = true) {
+                                OlbyinePill("立即预览锁屏 / 屏保", accent = true, focusRequester = sheetFirstFocus) {
                                     drawer = PlayerDrawer.NONE
                                     MusicLockScreenActivity.launch(context)
                                 }
@@ -677,9 +704,9 @@ fun MusicPlayerPage(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    listOf("自动最高", "无损 FLAC", "极高 320K", "标准 128K").forEach { q ->
+                    listOf("自动最高", "无损 FLAC", "极高 320K", "标准 128K").forEachIndexed { idx, q ->
                         val sel = RadMusicPrefs.preferredQualityLabel == q
-                        OlbyinePill(q, selected = sel) {
+                        OlbyinePill(q, selected = sel, focusRequester = if (idx == 0) sheetFirstFocus else null) {
                             RadMusicPrefs.setPreferredQuality(context, q)
                             MusicPlayer.replayWithSource(MusicSourceStore.activeKey)
                             drawer = PlayerDrawer.NONE
@@ -747,7 +774,7 @@ fun MusicPlayerPage(
                             ) {
                                 val curSec = MusicPlayer.sleepRemainingSec
                                 val afterCur = MusicPlayer.sleepAfterCurrent
-                                OlbyinePill("关闭", selected = curSec == 0 && !afterCur) { MusicPlayer.setSleepTimerMinutes(0) }
+                                OlbyinePill("关闭", selected = curSec == 0 && !afterCur, focusRequester = sheetFirstFocus) { MusicPlayer.setSleepTimerMinutes(0) }
                                 listOf(15, 30, 45, 60).forEach { min ->
                                     OlbyinePill("${min} 分钟", selected = curSec in ((min - 1) * 60 + 1)..(min * 60)) {
                                         MusicPlayer.setSleepTimerMinutes(min)
@@ -1408,6 +1435,7 @@ private fun OlbyineGlassControlDeck(
 @Composable
 private fun OlbyinePlayerSideSheet(
     title: String,
+    closeFocus: FocusRequester? = null,
     onDismiss: () -> Unit,
     content: @Composable androidx.compose.foundation.layout.ColumnScope.() -> Unit,
 ) {
@@ -1429,7 +1457,7 @@ private fun OlbyinePlayerSideSheet(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Text(title, color = OlbyinePalette.TextPrimary, fontSize = 15.5.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
-                OlbyinePill("关闭", onClick = onDismiss)
+                OlbyinePill("关闭", focusRequester = closeFocus, onClick = onDismiss)
             }
             Spacer(Modifier.height(12.dp))
             content()
