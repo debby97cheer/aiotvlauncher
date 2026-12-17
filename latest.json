@@ -1,27 +1,27 @@
 {
-    "versionName":  "1.0.9",
-    "versionCode":  10,
-    "tag":  "v1.0.9",
-    "publishedAt":  "2026-12-17T10:35:37+08:00",
-    "changelog":  "- 修复音乐全屏播放/歌词页与全局顶栏重叠问题（v1.0.9）：进入全屏播放页默认彻底隐藏顶栏；\n- 修复音乐播放页右侧「锁屏/息屏」等抽屉遥控器焦点无法移入的问题；\n- 锁屏播放与息屏 AOD 视觉纯净升级：移除突兀底部控制栏，改为全遥控器原生按键操控（短按确认播放/暂停、长按确认红心收藏、上下切歌、左右快进退 10 秒、菜单换样式、返回解锁退出）",
+    "versionName":  "1.1.0",
+    "versionCode":  11,
+    "tag":  "v1.1.0",
+    "publishedAt":  "2026-12-17T11:02:56+08:00",
+    "changelog":  "- 修复音乐全屏播放页顶部遥控器焦点卡在「返回」无法右移至「玻璃封面 / 全屏封面 / MV 歌词 / 锁屏」等按钮的问题（v1.0.10）",
     "apks":  {
                  "arm64-v8a":  {
-                                   "file":  "app_v1.0.9_arm64-v8a.apk",
-                                   "url":  "https://github.com/debby97cheer/aiotvlauncher/releases/download/v1.0.9/app_v1.0.9_arm64-v8a.apk",
-                                   "size":  27777030,
-                                   "sha256":  "5f66b4d8af22f72208f39d24cb1b2d8724483ec4fa81721a21a9dd8cf0e728dc"
+                                   "file":  "app_v1.1.0_arm64-v8a.apk",
+                                   "url":  "https://github.com/debby97cheer/aiotvlauncher/releases/download/v1.1.0/app_v1.1.0_arm64-v8a.apk",
+                                   "size":  27773771,
+                                   "sha256":  "0d6ccfd6e07b527e04a384aaa45d65749941d4bcb653d0564c0da21ba0f8fe4e"
                                },
                  "armeabi-v7a":  {
-                                     "file":  "app_v1.0.9_armeabi-v7a.apk",
-                                     "url":  "https://github.com/debby97cheer/aiotvlauncher/releases/download/v1.0.9/app_v1.0.9_armeabi-v7a.apk",
-                                     "size":  27137951,
-                                     "sha256":  "0de4202ac325a149c3523a892dbab6f16ce08b7dd3053c77600f977cee8e7bda"
+                                     "file":  "app_v1.1.0_armeabi-v7a.apk",
+                                     "url":  "https://github.com/debby97cheer/aiotvlauncher/releases/download/v1.1.0/app_v1.1.0_armeabi-v7a.apk",
+                                     "size":  27134679,
+                                     "sha256":  "058f3ab184bc7b77208141ceae41111428b8daabfd357627be69dcdc90e70d59"
                                  },
                  "universal":  {
-                                   "file":  "app_v1.0.9_universal.apk",
-                                   "url":  "https://github.com/debby97cheer/aiotvlauncher/releases/download/v1.0.9/app_v1.0.9_universal.apk",
-                                   "size":  39998241,
-                                   "sha256":  "b32848e6e0a8059a9b636c75f91b7b35f29be92dd490d25defb13731cafe745c"
+                                   "file":  "app_v1.1.0_universal.apk",
+                                   "url":  "https://github.com/debby97cheer/aiotvlauncher/releases/download/v1.1.0/app_v1.1.0_universal.apk",
+                                   "size":  39994980,
+                                   "sha256":  "3d03e8d66a2038b9bbcbeaee8bd6442369d816125f09020317101257eda65d7f"
                                }
              }
 }
