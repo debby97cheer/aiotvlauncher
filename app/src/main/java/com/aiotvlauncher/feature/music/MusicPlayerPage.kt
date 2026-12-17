@@ -17,7 +17,9 @@ import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
@@ -209,67 +211,51 @@ fun MusicPlayerPage(
                     vertical = if (isLandscape) 14.dp else 10.dp,
                 ),
         ) {
-            // ── 顶部四态切换栏 + 动效/锁屏直达（MV 纯净态可点击收起）──────────
+            // ── 顶部四态切换栏 + 动效/锁屏直达（统一单行 Row + horizontalScroll，杜绝 LazyRow 跨容器焦点黑洞）──
             AnimatedVisibility(visible = !mvPureHiddenChrome || stageTab != PlayerStageTab.LYRIC) {
                 Row(
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     OlbyinePill("‹ 返回", onClick = onClose)
 
-                    LazyRow(
-                        modifier = Modifier.weight(1f),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        items(PlayerStageTab.entries, key = { it.name }) { tab ->
-                            OlbyinePill(
-                                label = tab.label,
-                                selected = stageTab == tab,
-                                onClick = {
-                                    RadMusicPrefs.setPlayerStageTab(context, tab)
-                                    mvPureHiddenChrome = false
-                                },
-                            )
-                        }
-                        item(key = "top_mv_ctrl") {
-                            OlbyinePill(
-                                label = "MV·${mvLyricStyle.label}",
-                                selected = drawer == PlayerDrawer.MV_CONTROL,
-                                onClick = { drawer = PlayerDrawer.MV_CONTROL },
-                            )
-                        }
-                        item(key = "top_bg") {
-                            OlbyinePill(
-                                label = "背景·${backdropStyle.shortLabel}",
-                                onClick = { RadMusicPrefs.setBackdropStyle(context, backdropStyle.next()) },
-                            )
-                        }
-                        item(key = "top_lock_aod") {
-                            OlbyinePill(
-                                label = "锁屏/息屏",
-                                selected = RadMusicPrefs.lockScreenEnabled || RadMusicPrefs.aodEnabled,
-                                onClick = { drawer = PlayerDrawer.LOCK_AOD },
-                            )
-                        }
-                        val sleepText = formatSleepBadge(MusicPlayer.sleepRemainingSec, MusicPlayer.sleepAfterCurrent)
-                        if (sleepText != null) {
-                            item(key = "top_sleep") {
-                                OlbyinePill("定时 $sleepText", selected = true) { drawer = PlayerDrawer.TOOLS }
-                            }
-                        }
-                        item(key = "top_src") {
-                            val badge = MusicPlayer.activeStreamLabel ?: MusicSourceStore.active.name.take(9)
-                            OlbyinePill(if (MusicPlayer.loading) "解析中…" else badge) {
-                                drawer = PlayerDrawer.SOURCE_QUALITY
-                            }
-                        }
-                        if (isLandscape && onOpenSources != null) {
-                            item(key = "top_src_mgr") {
-                                OlbyinePill("音源管理", onClick = onOpenSources)
-                            }
-                        }
+                    PlayerStageTab.entries.forEach { tab ->
+                        OlbyinePill(
+                            label = tab.label,
+                            selected = stageTab == tab,
+                            onClick = {
+                                RadMusicPrefs.setPlayerStageTab(context, tab)
+                                mvPureHiddenChrome = false
+                            },
+                        )
+                    }
+                    OlbyinePill(
+                        label = "MV·${mvLyricStyle.label}",
+                        selected = drawer == PlayerDrawer.MV_CONTROL,
+                        onClick = { drawer = PlayerDrawer.MV_CONTROL },
+                    )
+                    OlbyinePill(
+                        label = "背景·${backdropStyle.shortLabel}",
+                        onClick = { RadMusicPrefs.setBackdropStyle(context, backdropStyle.next()) },
+                    )
+                    OlbyinePill(
+                        label = "锁屏/息屏",
+                        selected = RadMusicPrefs.lockScreenEnabled || RadMusicPrefs.aodEnabled,
+                        onClick = { drawer = PlayerDrawer.LOCK_AOD },
+                    )
+                    val sleepText = formatSleepBadge(MusicPlayer.sleepRemainingSec, MusicPlayer.sleepAfterCurrent)
+                    if (sleepText != null) {
+                        OlbyinePill("定时 $sleepText", selected = true) { drawer = PlayerDrawer.TOOLS }
+                    }
+                    val badge = MusicPlayer.activeStreamLabel ?: MusicSourceStore.active.name.take(9)
+                    OlbyinePill(if (MusicPlayer.loading) "解析中…" else badge) {
+                        drawer = PlayerDrawer.SOURCE_QUALITY
+                    }
+                    if (isLandscape && onOpenSources != null) {
+                        OlbyinePill("音源管理", onClick = onOpenSources)
                     }
                 }
             }
@@ -386,27 +372,23 @@ fun MusicPlayerPage(
                                             }
                                             OlbyineRhythmMiniBars(playing = MusicPlayer.playing)
                                             Spacer(Modifier.weight(1f))
-                                            LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                                item(key = "mv_prev_next") {
-                                                    OlbyinePill("18种风格 (${mvLyricStyle.ordinal + 1}/18)", selected = true) {
-                                                        drawer = PlayerDrawer.MV_CONTROL
-                                                    }
+                                            Row(
+                                                modifier = Modifier.horizontalScroll(rememberScrollState()),
+                                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                                verticalAlignment = Alignment.CenterVertically,
+                                            ) {
+                                                OlbyinePill("18种风格 (${mvLyricStyle.ordinal + 1}/18)", selected = true) {
+                                                    drawer = PlayerDrawer.MV_CONTROL
                                                 }
-                                                item(key = "mv_next_fast") {
-                                                    OlbyinePill("换一种") {
-                                                        RadMusicPrefs.setMvLyricStyle(context, mvLyricStyle.next())
-                                                    }
+                                                OlbyinePill("换一种") {
+                                                    RadMusicPrefs.setMvLyricStyle(context, mvLyricStyle.next())
                                                 }
-                                                item(key = "mv_excerpt") {
-                                                    OlbyinePill(if (excerptMode) "退出摘录" else "摘录", selected = excerptMode) {
-                                                        excerptMode = !excerptMode
-                                                        if (!excerptMode) excerptSelected = emptySet()
-                                                    }
+                                                OlbyinePill(if (excerptMode) "退出摘录" else "摘录", selected = excerptMode) {
+                                                    excerptMode = !excerptMode
+                                                    if (!excerptMode) excerptSelected = emptySet()
                                                 }
                                                 if (isLandscape) {
-                                                    item(key = "mv_pure") {
-                                                        OlbyinePill("纯净满屏") { mvPureHiddenChrome = true }
-                                                    }
+                                                    OlbyinePill("纯净满屏") { mvPureHiddenChrome = true }
                                                 }
                                             }
                                         }
