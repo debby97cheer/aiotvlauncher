@@ -145,6 +145,23 @@
             </intent-filter>
         </activity>
 
+        <!-- 音乐锁屏播放界面（16 种样式）与纯黑 OLED 息屏显示（AOD） -->
+        <activity
+            android:name=".feature.music.MusicLockScreenActivity"
+            android:excludeFromRecents="true"
+            android:exported="false"
+            android:launchMode="singleTop"
+            android:showOnLockScreen="true"
+            android:theme="@style/Theme.NextTV" />
+
+        <activity
+            android:name=".feature.music.MusicAodActivity"
+            android:excludeFromRecents="true"
+            android:exported="false"
+            android:launchMode="singleTop"
+            android:showOnLockScreen="true"
+            android:theme="@style/Theme.NextTV" />
+
         <!--
             开机广播：不在这里起 Activity（Android 10+ 后台启动会被拦），只落标记，
             由桌面（HOME）首帧执行「开机时打开」。

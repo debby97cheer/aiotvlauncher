@@ -165,6 +165,7 @@ fun MusicScreen(modifier: Modifier = Modifier) {
         RadMusicPrefs.init(context)
         MusicLibrary.init(context)
         MusicSourceStore.init(context)
+        MusicScreenGuard.ensureRegistered(context)
         launch(Dispatchers.IO) {
             runCatching { com.aiotvlauncher.data.js.JsRuntime.lxEnsure() }
         }
@@ -209,7 +210,7 @@ fun MusicScreen(modifier: Modifier = Modifier) {
     fun playTracks(list: List<MusicTrack>, index: Int, openFullscreen: Boolean = false) {
         if (list.isEmpty()) return
         MusicPlayer.play(list, index.coerceIn(0, list.lastIndex))
-        if (openFullscreen) {
+        if (openFullscreen || RadMusicPrefs.openPlayerOnTrackClick) {
             queueOverlayOpen = false
             MusicPlayerUi.fullscreen = true
         }

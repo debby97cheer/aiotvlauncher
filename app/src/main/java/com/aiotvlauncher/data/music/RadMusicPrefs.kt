@@ -9,11 +9,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.core.content.edit
 
 /**
- * Rad Music Material Design 3（Material You）主题与播放器偏好配置。
- *
- * 颜色体系直接移植自 `zbl201054/rad-music` `web/styles.css`：
- * 6 套预设种子主题（Violet 默认紫罗兰、Ocean、Sunset、Forest、Sakura、Mono）
- * 以及全屏「壁纸沉浸模式 / 歌词分栏模式」与悬浮播放栏样式开关。
+ * 音乐模块全局视觉、MV 歌词、可视化、锁屏与息屏偏好配置（100% 净室原创）。
  */
 object RadMusicPrefs {
 
@@ -88,54 +84,55 @@ object RadMusicPrefs {
             primaryContainerHex = 0xFF1A543EL,
             secondaryContainerHex = 0xFF1B4536L,
             onSecondaryContainerHex = 0xFFC5F7E1L,
-            surfaceHex = 0xFF121916L,
-            surfaceLowHex = 0xFF18221EL,
-            surfaceCardHex = 0xFF1F2C27L,
-            surfaceHighHex = 0xFF273731L,
-            outlineVariantHex = 0xFF3E554DL,
+            surfaceHex = 0xFF121A17L,
+            surfaceLowHex = 0xFF182420L,
+            surfaceCardHex = 0xFF1F2E28L,
+            surfaceHighHex = 0xFF263831L,
+            outlineVariantHex = 0xFF3F594FL,
         ),
         SAKURA(
             id = "sakura",
             label = "樱花粉",
-            seedHex = 0xFFFF8AB5L,
-            primaryHex = 0xFFFFA4C7L,
-            onPrimaryHex = 0xFF4A182BL,
-            primaryContainerHex = 0xFF68253FL,
-            secondaryContainerHex = 0xFF522338L,
-            onSecondaryContainerHex = 0xFFFFD8E6L,
-            surfaceHex = 0xFF1B1518L,
+            seedHex = 0xFFFF7AA8L,
+            primaryHex = 0xFFFF9EBEL,
+            onPrimaryHex = 0xFF4D1529L,
+            primaryContainerHex = 0xFF6B223CL,
+            secondaryContainerHex = 0xFF542237L,
+            onSecondaryContainerHex = 0xFFFFD8E4L,
+            surfaceHex = 0xFF1B1418L,
             surfaceLowHex = 0xFF241B20L,
-            surfaceCardHex = 0xFF2C2127L,
-            surfaceHighHex = 0xFF372830L,
-            outlineVariantHex = 0xFF5C4350L,
+            surfaceCardHex = 0xFF2E2228L,
+            surfaceHighHex = 0xFF382931L,
+            outlineVariantHex = 0xFF5C4451L,
         ),
         MONO(
             id = "mono",
             label = "极简灰",
-            seedHex = 0xFFC3C9D4L,
-            primaryHex = 0xFFD3D8E0L,
-            onPrimaryHex = 0xFF1E2126L,
-            primaryContainerHex = 0xFF383C44L,
-            secondaryContainerHex = 0xFF30343CL,
-            onSecondaryContainerHex = 0xFFEEF1F6L,
-            surfaceHex = 0xFF141518L,
-            surfaceLowHex = 0xFF1B1C20L,
-            surfaceCardHex = 0xFF222429L,
-            surfaceHighHex = 0xFF2A2D33L,
-            outlineVariantHex = 0xFF474B54L,
+            seedHex = 0xFFC7C9D1L,
+            primaryHex = 0xFFE2E4ECL,
+            onPrimaryHex = 0xFF1C1D22L,
+            primaryContainerHex = 0xFF393B44L,
+            secondaryContainerHex = 0xFF2F3139L,
+            onSecondaryContainerHex = 0xFFE8EAF2L,
+            surfaceHex = 0xFF121316L,
+            surfaceLowHex = 0xFF181A1FL,
+            surfaceCardHex = 0xFF1F2128L,
+            surfaceHighHex = 0xFF282B33L,
+            outlineVariantHex = 0xFF474A56L,
         ),
         ;
 
-        val primary get() = Color(primaryHex)
-        val onPrimary get() = Color(onPrimaryHex)
-        val primaryContainer get() = Color(primaryContainerHex)
-        val secondaryContainer get() = Color(secondaryContainerHex)
-        val onSecondaryContainer get() = Color(onSecondaryContainerHex)
-        val surface get() = Color(surfaceHex)
-        val surfaceLow get() = Color(surfaceLowHex)
-        val surfaceCard get() = Color(surfaceCardHex)
-        val surfaceHigh get() = Color(surfaceHighHex)
-        val outlineVariant get() = Color(outlineVariantHex)
+        val seed: Color get() = Color(seedHex)
+        val primary: Color get() = Color(primaryHex)
+        val onPrimary: Color get() = Color(onPrimaryHex)
+        val primaryContainer: Color get() = Color(primaryContainerHex)
+        val secondaryContainer: Color get() = Color(secondaryContainerHex)
+        val onSecondaryContainer: Color get() = Color(onSecondaryContainerHex)
+        val surface: Color get() = Color(surfaceHex)
+        val surfaceLow: Color get() = Color(surfaceLowHex)
+        val surfaceCard: Color get() = Color(surfaceCardHex)
+        val surfaceHigh: Color get() = Color(surfaceHighHex)
+        val outlineVariant: Color get() = Color(outlineVariantHex)
 
         companion object {
             fun of(id: String?): RadTheme = entries.firstOrNull { it.id == id } ?: VIOLET
@@ -155,16 +152,141 @@ object RadMusicPrefs {
         }
     }
 
+    /** 6 种氛围背景模式（含动态流光、律动脉冲、莫奈、隐现、漫游、极简纯暗）。 */
+    enum class BackdropStyle(val label: String, val shortLabel: String) {
+        RHYTHM("律动脉冲", "律动"),
+        DYNAMIC("动态流光", "流光"),
+        MONET("莫奈印象", "莫奈"),
+        FADE("隐现柔雾", "隐现"),
+        WANDER("漫游星轨", "漫游"),
+        MINIMAL("极简纯暗", "纯暗"),
+        ;
+
+        fun next(): BackdropStyle = entries[(ordinal + 1) % entries.size]
+
+        companion object {
+            fun of(raw: String?): BackdropStyle =
+                entries.firstOrNull { it.name == raw } ?: RHYTHM
+        }
+    }
+
+    /** 18 种 MV 歌词动画风格（净室原创 Canvas / Compose 渲染引擎）。 */
+    enum class MvLyricStyle(val label: String, val desc: String) {
+        CLASSIC("流光", "单行大字居中，逐字旋转扫光，随呼吸轻浮"),
+        TILT("倾诉", "自动断句与电影级微倾角透视回正，低语质感"),
+        CADENZA("心象", "单字散落浮现并缓缓聚拢，脑海碎片感"),
+        PARTITA("云阶", "沿引导斜线逐块错落拾级而下"),
+        FUME("浮名", "满屏多层景深堆叠，镜头追随当前句推移"),
+        PENDOLO("回环", "沿倾斜椭圆轨道循环推进，近大远小纵深"),
+        CLADDAGH("群唱", "聊天气泡左右轮流发言，间奏飘出音符"),
+        MONET("莫奈", "艺术海报双栏：左侧诗意歌词、右侧肖像、底频谱"),
+        CAPPELLA("时计", "封面嵌入精密钟表盘，歌词沿表盘弧线擒纵推进"),
+        HANABI("花火", "日系 PV 烟花绽放粒子束，色块随段落变化"),
+        METAPHOR("隐喻", "半调网点印刷与流动融球暗墨分镜"),
+        NEBBIA("雾笺", "雨夜起雾车窗与滑落水珠，指尖划开显字"),
+        DIORAMA("镜台", "3D 透视网格点阵空间，镜头穿行推进"),
+        MACHI("町景", "微缩霓虹街景天际线，广告灯牌逐字点亮"),
+        STILL("静止", "超低占用三行居中清晰排版，零背景晃动"),
+        LUMIERE("绘光", "斜向体积光束与飘动浮尘，光影照亮铭文"),
+        TEMPERA("商籁", "诗稿画框、细边框与镂空巨字水印"),
+        SONNET("凝彩", "几何色块与网点重组，高反差撞色美学"),
+        ;
+
+        fun next(): MvLyricStyle = entries[(ordinal + 1) % entries.size]
+
+        companion object {
+            fun of(raw: String?): MvLyricStyle =
+                entries.firstOrNull { it.name == raw } ?: CLASSIC
+        }
+    }
+
+    /** 播放页四态沉浸舞台（全端 TV / 手机横竖屏自动装备）。 */
+    enum class PlayerStageTab(val label: String) {
+        COVER("玻璃封面"),
+        FULL_COVER("全屏封面"),
+        LYRIC("MV 歌词"),
+        INFO("详情"),
+        ;
+
+        companion object {
+            fun of(raw: String?): PlayerStageTab =
+                entries.firstOrNull { it.name == raw } ?: COVER
+        }
+    }
+
+    /** 5 种 Avee / Vizzy 风格音乐可视化波形 + 关闭。 */
+    enum class VisualizerStyle(val label: String) {
+        OFF("关闭"),
+        RING("环形"),
+        BARS("条形"),
+        MIRROR("镜像"),
+        WAVE("波形"),
+        DOTS("点阵"),
+        ;
+
+        fun next(): VisualizerStyle = entries[(ordinal + 1) % entries.size]
+
+        companion object {
+            fun of(raw: String?): VisualizerStyle =
+                entries.firstOrNull { it.name == raw } ?: RING
+        }
+    }
+
+    /** 16 种锁屏播放样式。 */
+    enum class LockScreenStyle(val label: String) {
+        CLASSIC_LYRIC("经典歌词"),
+        BIG_COVER("大封面"),
+        IMMERSIVE_LYRIC("沉浸歌词"),
+        SPLIT("分屏"),
+        VINYL("彩胶唱片"),
+        GIANT_CLOCK("巨型时钟"),
+        MAGAZINE("音乐月刊"),
+        CASSETTE("磁带"),
+        RING("圆环"),
+        AFTERGLOW("余晖"),
+        SPECTRUM("律动频谱"),
+        NEON("霓虹"),
+        MINIMAL("极简"),
+        POLAROID("拍立得"),
+        TERMINAL("终端"),
+        GLASS_CANVAS("玻璃画布"),
+        ;
+
+        fun next(): LockScreenStyle = entries[(ordinal + 1) % entries.size]
+
+        companion object {
+            fun of(raw: String?): LockScreenStyle =
+                entries.firstOrNull { it.name == raw } ?: CLASSIC_LYRIC
+        }
+    }
+
     var theme by mutableStateOf(RadTheme.VIOLET)
         private set
-
     var playerMode by mutableStateOf(RadPlayerMode.COVER_WALLPAPER)
         private set
-
     var compactBar by mutableStateOf(false)
         private set
-
     var preferredQualityLabel by mutableStateOf("自动最高")
+        private set
+    var backdropStyle by mutableStateOf(BackdropStyle.RHYTHM)
+        private set
+    var mvLyricStyle by mutableStateOf(MvLyricStyle.CLASSIC)
+        private set
+    var playerStageTab by mutableStateOf(PlayerStageTab.COVER)
+        private set
+    var visualizerStyle by mutableStateOf(VisualizerStyle.RING)
+        private set
+    var wordByWordLyric by mutableStateOf(true)
+        private set
+    var smartMotion by mutableStateOf(true)
+        private set
+    var openPlayerOnTrackClick by mutableStateOf(false)
+        private set
+    var lockScreenEnabled by mutableStateOf(false)
+        private set
+    var aodEnabled by mutableStateOf(false)
+        private set
+    var lockScreenStyle by mutableStateOf(LockScreenStyle.CLASSIC_LYRIC)
         private set
 
     @Volatile
@@ -182,6 +304,16 @@ object RadMusicPrefs {
             playerMode = RadPlayerMode.of(p.getString("player_mode", null))
             compactBar = p.getBoolean("compact_bar", false)
             preferredQualityLabel = p.getString("quality_label", "自动最高") ?: "自动最高"
+            backdropStyle = BackdropStyle.of(p.getString("backdrop_style", null))
+            mvLyricStyle = MvLyricStyle.of(p.getString("mv_lyric_style", null))
+            playerStageTab = PlayerStageTab.of(p.getString("player_stage_tab", null))
+            visualizerStyle = VisualizerStyle.of(p.getString("visualizer_style", null))
+            wordByWordLyric = p.getBoolean("word_by_word_lyric", true)
+            smartMotion = p.getBoolean("smart_motion", true)
+            openPlayerOnTrackClick = p.getBoolean("open_player_on_click", false)
+            lockScreenEnabled = p.getBoolean("lock_screen_enabled", false)
+            aodEnabled = p.getBoolean("aod_enabled", false)
+            lockScreenStyle = LockScreenStyle.of(p.getString("lock_screen_style", null))
             initialized = true
         }
     }
@@ -204,6 +336,56 @@ object RadMusicPrefs {
     fun setPreferredQuality(context: Context, label: String) {
         preferredQualityLabel = label
         prefs(context).edit { putString("quality_label", label) }
+    }
+
+    fun setBackdropStyle(context: Context, style: BackdropStyle) {
+        backdropStyle = style
+        prefs(context).edit { putString("backdrop_style", style.name) }
+    }
+
+    fun setMvLyricStyle(context: Context, style: MvLyricStyle) {
+        mvLyricStyle = style
+        prefs(context).edit { putString("mv_lyric_style", style.name) }
+    }
+
+    fun setPlayerStageTab(context: Context, tab: PlayerStageTab) {
+        playerStageTab = tab
+        prefs(context).edit { putString("player_stage_tab", tab.name) }
+    }
+
+    fun setVisualizerStyle(context: Context, style: VisualizerStyle) {
+        visualizerStyle = style
+        prefs(context).edit { putString("visualizer_style", style.name) }
+    }
+
+    fun setWordByWordLyric(context: Context, enabled: Boolean) {
+        wordByWordLyric = enabled
+        prefs(context).edit { putBoolean("word_by_word_lyric", enabled) }
+    }
+
+    fun setSmartMotion(context: Context, enabled: Boolean) {
+        smartMotion = enabled
+        prefs(context).edit { putBoolean("smart_motion", enabled) }
+    }
+
+    fun setOpenPlayerOnTrackClick(context: Context, enabled: Boolean) {
+        openPlayerOnTrackClick = enabled
+        prefs(context).edit { putBoolean("open_player_on_click", enabled) }
+    }
+
+    fun setLockScreenEnabled(context: Context, enabled: Boolean) {
+        lockScreenEnabled = enabled
+        prefs(context).edit { putBoolean("lock_screen_enabled", enabled) }
+    }
+
+    fun setAodEnabled(context: Context, enabled: Boolean) {
+        aodEnabled = enabled
+        prefs(context).edit { putBoolean("aod_enabled", enabled) }
+    }
+
+    fun setLockScreenStyle(context: Context, style: LockScreenStyle) {
+        lockScreenStyle = style
+        prefs(context).edit { putString("lock_screen_style", style.name) }
     }
 
     fun cycleQuality(context: Context) {

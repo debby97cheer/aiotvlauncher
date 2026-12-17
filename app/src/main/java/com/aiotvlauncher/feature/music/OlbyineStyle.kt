@@ -1,15 +1,19 @@
 package com.aiotvlauncher.feature.music
 
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -30,10 +34,13 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -44,10 +51,11 @@ import coil.compose.AsyncImage
 import com.aiotvlauncher.data.music.MusicLibrary
 import com.aiotvlauncher.data.music.MusicLyric
 import com.aiotvlauncher.data.music.MusicPlayer
+import com.aiotvlauncher.data.music.RadMusicPrefs
 import com.aiotvlauncher.data.providers.MusicTrack
 import com.aiotvlauncher.ui.components.FocusableTile
-import androidx.compose.ui.platform.LocalConfiguration
 import kotlin.math.PI
+import kotlin.math.abs
 import kotlin.math.cos
 import kotlin.math.sin
 
@@ -77,87 +85,272 @@ internal object OlbyinePalette {
 }
 
 /**
- * Olbyine 低开销旋转流光背景（针对电视端做 60fps 性能优化，零实时模糊过绘）：
- * 根据歌曲标题哈希派生双层温暖氛围光晕，低内存设备自动降级为单层静态渐变。
+ * Olbyine 三态氛围沉浸背景（100% 净室原创，针对电视 60fps 与低配设备自适应优化）：
+ * - [RadMusicPrefs.BackdropStyle.DYNAMIC]：三层暖色星云光晕慢速漫游旋转，切歌平滑变色；
+ * - [RadMusicPrefs.BackdropStyle.RHYTHM]：动态流光 + 随播放态实时搏动的双声波呼吸光环 + 底部全宽多柱音频律动波形条；
+ * - [RadMusicPrefs.BackdropStyle.MINIMAL]：极简克制单层渐变，零动画开销。
  */
 @Composable
 internal fun OlbyineFlowBackdrop(
     seedKey: String,
+    style: RadMusicPrefs.BackdropStyle = RadMusicPrefs.BackdropStyle.RHYTHM,
+    playing: Boolean = true,
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
     val lowEnd = remember(context) { com.aiotvlauncher.data.tmdb.Images.isLowEnd(context) }
-    val pair = remember(seedKey) {
-        val presets = listOf(
-            Color(0xFF6B2D5C) to Color(0xFF293866),
-            Color(0xFF7D3452) to Color(0xFF3E2D6B),
-            Color(0xFF4B336B) to Color(0xFF20485C),
-            Color(0xFF7A3F3B) to Color(0xFF2E355E),
-            Color(0xFF2D4C6E) to Color(0xFF5A2F58),
-            Color(0xFF5E315F) to Color(0xFF313C66),
-        )
-        val idx = (seedKey.hashCode().let { if (it < 0) -it else it }) % presets.size
-        presets[idx]
+    val wide = LocalConfiguration.current.screenWidthDp >= 720
+    val targetPair = remember(seedKey, style) {
+        when (style) {
+            RadMusicPrefs.BackdropStyle.MONET -> Color(0xFF4F6F9C) to Color(0xFF9C768F)
+            RadMusicPrefs.BackdropStyle.FADE -> Color(0xFF3E3B5C) to Color(0xFF1F2433)
+            RadMusicPrefs.BackdropStyle.WANDER -> Color(0xFF284D7E) to Color(0xFF5D2F73)
+            else -> {
+                val presets = listOf(
+                    Color(0xFF8A2E6A) to Color(0xFF284178),
+                    Color(0xFF963458) to Color(0xFF452E7D),
+                    Color(0xFF56327C) to Color(0xFF1E576D),
+                    Color(0xFF8C413C) to Color(0xFF2D386E),
+                    Color(0xFF2A587E) to Color(0xFF6E2F6A),
+                    Color(0xFF70326E) to Color(0xFF2F4578),
+                )
+                val idx = (seedKey.hashCode().let { if (it < 0) -it else it }) % presets.size
+                presets[idx]
+            }
+        }
     }
-    if (lowEnd) {
+    val primaryGlow by animateColorAsState(targetPair.first, tween(900), label = "glow1")
+    val secondaryGlow by animateColorAsState(targetPair.second, tween(900), label = "glow2")
+
+    if (style == RadMusicPrefs.BackdropStyle.MINIMAL || (lowEnd && style == RadMusicPrefs.BackdropStyle.DYNAMIC)) {
         Box(
             modifier
                 .fillMaxSize()
                 .background(
                     Brush.verticalGradient(
-                        listOf(pair.first.copy(alpha = 0.55f), OlbyinePalette.Bg, pair.second.copy(alpha = 0.45f)),
+                        listOf(primaryGlow.copy(alpha = 0.52f), OlbyinePalette.Bg, secondaryGlow.copy(alpha = 0.44f)),
                     )
                 )
         )
         return
     }
+
     val inf = rememberInfiniteTransition(label = "olbyineFlow")
-    val phase by inf.animateFloat(
+    val flowPhase by inf.animateFloat(
         initialValue = 0f,
         targetValue = (2.0 * PI).toFloat(),
         animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 22_000, easing = LinearEasing),
+            animation = tween(durationMillis = if (lowEnd) 26_000 else 18_000, easing = LinearEasing),
             repeatMode = RepeatMode.Restart,
         ),
         label = "olbyinePhase",
     )
-    val cx1 = 420f + cos(phase) * 220f
-    val cy1 = 220f + sin(phase) * 140f
-    val cx2 = 1320f + sin(phase * 0.8f) * 240f
-    val cy2 = 660f + cos(phase * 0.8f) * 160f
+    val beatPhase by inf.animateFloat(
+        initialValue = 0f,
+        targetValue = (2.0 * PI).toFloat(),
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 2_400, easing = LinearEasing),
+            repeatMode = RepeatMode.Restart,
+        ),
+        label = "olbyineBeat",
+    )
+    val energy by animateFloatAsState(
+        targetValue = if (playing) 1f else 0.08f,
+        animationSpec = tween(420),
+        label = "rhythmEnergy",
+    )
 
     Box(
         modifier
             .fillMaxSize()
             .background(OlbyinePalette.Bg)
     ) {
+        Canvas(Modifier.fillMaxSize()) {
+            val w = size.width
+            val h = size.height
+            val minDim = minOf(w, h).coerceAtLeast(1f)
+            val pulseBoost = if (style == RadMusicPrefs.BackdropStyle.RHYTHM) {
+                (0.5f + 0.5f * sin(beatPhase)) * energy
+            } else {
+                0f
+            }
+
+            // 星云 1
+            val c1 = Offset(
+                x = w * (0.28f + 0.16f * cos(flowPhase)),
+                y = h * (0.26f + 0.14f * sin(flowPhase)),
+            )
+            drawCircle(
+                brush = Brush.radialGradient(
+                    colors = listOf(primaryGlow.copy(alpha = 0.62f + 0.14f * pulseBoost), Color.Transparent),
+                    center = c1,
+                    radius = minDim * (0.85f + 0.12f * pulseBoost),
+                ),
+                radius = minDim * (0.85f + 0.12f * pulseBoost),
+                center = c1,
+            )
+
+            // 星云 2
+            val c2 = Offset(
+                x = w * (0.74f + 0.15f * sin(flowPhase * 0.85f)),
+                y = h * (0.68f + 0.14f * cos(flowPhase * 0.85f)),
+            )
+            drawCircle(
+                brush = Brush.radialGradient(
+                    colors = listOf(secondaryGlow.copy(alpha = 0.60f + 0.12f * pulseBoost), Color.Transparent),
+                    center = c2,
+                    radius = minDim * (0.92f + 0.10f * pulseBoost),
+                ),
+                radius = minDim * (0.92f + 0.10f * pulseBoost),
+                center = c2,
+            )
+
+            // 第三层柔粉高亮漂移光斑
+            val c3 = Offset(
+                x = w * (0.52f + 0.22f * cos(flowPhase * 1.3f + 1.1f)),
+                y = h * (0.45f + 0.18f * sin(flowPhase * 1.1f)),
+            )
+            drawCircle(
+                brush = Brush.radialGradient(
+                    colors = listOf(OlbyinePalette.Pink.copy(alpha = 0.22f + 0.12f * pulseBoost), Color.Transparent),
+                    center = c3,
+                    radius = minDim * 0.68f,
+                ),
+                radius = minDim * 0.68f,
+                center = c3,
+            )
+
+            // 律动模式：中央双声波呼吸光环 + 底部全宽律动音频柱状波形
+            if (style == RadMusicPrefs.BackdropStyle.RHYTHM) {
+                val center = Offset(w * 0.5f, h * 0.46f)
+                val ring1R = minDim * (0.30f + 0.08f * pulseBoost)
+                val ring2R = minDim * (0.44f + 0.11f * (1f - pulseBoost) * energy)
+                drawCircle(
+                    color = OlbyinePalette.Pink.copy(alpha = 0.12f * energy),
+                    radius = ring1R,
+                    center = center,
+                    style = androidx.compose.ui.graphics.drawscope.Stroke(width = 2.dp.toPx()),
+                )
+                drawCircle(
+                    color = OlbyinePalette.Purple.copy(alpha = 0.09f * energy),
+                    radius = ring2R,
+                    center = center,
+                    style = androidx.compose.ui.graphics.drawscope.Stroke(width = 1.5.dp.toPx()),
+                )
+
+                val bars = when {
+                    lowEnd -> 16
+                    wide -> 38
+                    else -> 22
+                }
+                val gap = w / (bars + 2f)
+                val barW = (gap * 0.46f).coerceIn(4f, 14f)
+                val maxBarH = h * (if (wide) 0.19f else 0.13f)
+                for (i in 0 until bars) {
+                    val norm = (i.toFloat() / (bars - 1).coerceAtLeast(1))
+                    val arch = sin(norm * PI).toFloat().coerceAtLeast(0.18f)
+                    val wave1 = abs(sin(beatPhase * 1.5f + i * 0.55f))
+                    val wave2 = abs(cos(beatPhase * 2.3f - i * 0.37f))
+                    val hFrac = (0.12f + (0.62f * wave1 + 0.38f * wave2) * arch * energy).coerceIn(0.06f, 1f)
+                    val bh = maxBarH * hFrac
+                    val bx = gap * (i + 1.25f)
+                    val by = h - bh
+                    val barColor = if (i % 2 == 0) {
+                        OlbyinePalette.Pink.copy(alpha = 0.24f * energy + 0.05f)
+                    } else {
+                        OlbyinePalette.Purple.copy(alpha = 0.22f * energy + 0.05f)
+                    }
+                    drawRoundRect(
+                        color = barColor,
+                        topLeft = Offset(bx, by),
+                        size = Size(barW, bh),
+                        cornerRadius = CornerRadius(barW / 2f, barW / 2f),
+                    )
+                }
+            }
+        }
+        // 柔和压暗蒙版保证前景色与双语歌词高可读性
         Box(
             Modifier
                 .fillMaxSize()
                 .background(
-                    Brush.radialGradient(
-                        colors = listOf(pair.first.copy(alpha = 0.62f), Color.Transparent),
-                        center = Offset(cx1, cy1),
-                        radius = 900f,
+                    Brush.verticalGradient(
+                        listOf(Color(0x400A0B10), Color(0x52090A0E), Color(0x700A0B10))
                     )
                 )
         )
-        Box(
-            Modifier
-                .fillMaxSize()
-                .background(
-                    Brush.radialGradient(
-                        colors = listOf(pair.second.copy(alpha = 0.58f), Color.Transparent),
-                        center = Offset(cx2, cy2),
-                        radius = 960f,
+    }
+}
+
+/**
+ * Olbyine 玻璃拟态容器（用于玻璃封面播放卡片与底部玻璃播控坞）：
+ * 半透明深色玻璃基底 + 对角线晶莹高光渐变边框，不依赖 Android 12+ RenderEffect，兼容 Android 5.0+ 全电视与手机。
+ */
+@Composable
+internal fun OlbyineGlassCard(
+    modifier: Modifier = Modifier,
+    corner: Dp = 24.dp,
+    fillAlpha: Float = 0.44f,
+    content: @Composable BoxScope.() -> Unit,
+) {
+    val shape = RoundedCornerShape(corner)
+    Box(
+        modifier = modifier
+            .clip(shape)
+            .background(
+                Brush.linearGradient(
+                    listOf(
+                        Color(0xFF262838).copy(alpha = fillAlpha),
+                        Color(0xFF151620).copy(alpha = (fillAlpha + 0.14f).coerceAtMost(0.86f)),
                     )
                 )
-        )
-        Box(
-            Modifier
-                .fillMaxSize()
-                .background(Color(0x52090A0E))
-        )
+            )
+            .border(
+                width = 1.dp,
+                brush = Brush.linearGradient(
+                    listOf(
+                        Color(0x66FFFFFF),
+                        Color(0x16FFFFFF),
+                        OlbyinePalette.Pink.copy(alpha = 0.34f),
+                    )
+                ),
+                shape = shape,
+            ),
+        content = content,
+    )
+}
+
+/** 小型封面内嵌 5 柱声纹律动指示条（播放态跳动，暂停静默）。 */
+@Composable
+internal fun OlbyineRhythmMiniBars(
+    playing: Boolean,
+    modifier: Modifier = Modifier,
+) {
+    val inf = rememberInfiniteTransition(label = "miniBars")
+    val phase by inf.animateFloat(
+        initialValue = 0f,
+        targetValue = (2.0 * PI).toFloat(),
+        animationSpec = infiniteRepeatable(
+            animation = tween(1_100, easing = LinearEasing),
+            repeatMode = RepeatMode.Restart,
+        ),
+        label = "miniBarsPhase",
+    )
+    val energy by animateFloatAsState(if (playing) 1f else 0.15f, tween(280), label = "miniBarsEnergy")
+    Canvas(modifier.size(width = 28.dp, height = 16.dp)) {
+        val count = 5
+        val gap = size.width / count
+        val barW = gap * 0.55f
+        for (i in 0 until count) {
+            val v = (0.22f + 0.78f * abs(sin(phase + i * 0.9f)) * energy).coerceIn(0.18f, 1f)
+            val bh = size.height * v
+            drawRoundRect(
+                color = if (i % 2 == 0) OlbyinePalette.Pink else OlbyinePalette.Purple,
+                topLeft = Offset(i * gap + (gap - barW) / 2f, size.height - bh),
+                size = Size(barW, bh),
+                cornerRadius = CornerRadius(barW / 2f, barW / 2f),
+            )
+        }
     }
 }
 

@@ -134,6 +134,8 @@ object MusicPlayer {
         private set
     var shuffle by mutableStateOf(false)
         private set
+    /** 固定随机播放顺序表：开启随机后「下一首/上一首」严格沿此顺序走，队列面板也按此真实顺序展示。 */
+    private var shuffleOrder: List<Int> = emptyList()
     var lyric by mutableStateOf<List<LyricLine>>(emptyList())
         private set
     var coverUrl by mutableStateOf<String?>(null)
@@ -310,6 +312,7 @@ object MusicPlayer {
             list.indices.all { list[it].id == queue[it].id }
         if (!sameQueue) queue = list
         val i = startIndex.coerceIn(0, queue.lastIndex)
+        if (shuffle) rebuildShuffleOrder(anchorIndex = i) else shuffleOrder = emptyList()
         load(i)
     }
 
@@ -367,7 +370,7 @@ object MusicPlayer {
             return
         }
         val nextIndex = when {
-            shuffle -> randomOther()
+            shuffle -> nextInShuffleOrder(auto)
             index < queue.lastIndex -> index + 1
             repeatMode == RepeatMode.OFF && auto -> {
                 // 顺序播放到底：停在最后一首的结尾，不回第一首
@@ -377,6 +380,7 @@ object MusicPlayer {
             }
             else -> 0
         }
+        if (nextIndex < 0) return
         load(nextIndex)
     }
 
@@ -389,20 +393,54 @@ object MusicPlayer {
             return
         }
         val prevIndex = when {
-            shuffle -> randomOther()
+            shuffle -> prevInShuffleOrder()
             index > 0 -> index - 1
             else -> queue.lastIndex
         }
         load(prevIndex)
     }
 
-    private fun randomOther(): Int {
-        if (queue.size <= 1) return index
-        var r: Int
-        do {
-            r = (0 until queue.size).random()
-        } while (r == index)
-        return r
+    private fun rebuildShuffleOrder(anchorIndex: Int) {
+        if (queue.isEmpty()) {
+            shuffleOrder = emptyList()
+            return
+        }
+        val safeAnchor = anchorIndex.coerceIn(0, queue.lastIndex)
+        val others = queue.indices.filter { it != safeAnchor }.shuffled()
+        shuffleOrder = listOf(safeAnchor) + others
+    }
+
+    private fun ensureShuffleOrder(): List<Int> {
+        if (shuffleOrder.size != queue.size || !shuffleOrder.contains(index)) {
+            rebuildShuffleOrder(index)
+        }
+        return shuffleOrder
+    }
+
+    private fun nextInShuffleOrder(auto: Boolean): Int {
+        val ord = ensureShuffleOrder()
+        if (ord.isEmpty()) return 0
+        val pos = ord.indexOf(index).coerceAtLeast(0)
+        if (pos + 1 < ord.size) return ord[pos + 1]
+        if (repeatMode == RepeatMode.OFF && auto) {
+            player?.pause()
+            message = "随机列表已播完"
+            return -1
+        }
+        return ord.first()
+    }
+
+    private fun prevInShuffleOrder(): Int {
+        val ord = ensureShuffleOrder()
+        if (ord.isEmpty()) return 0
+        val pos = ord.indexOf(index).coerceAtLeast(0)
+        return if (pos > 0) ord[pos - 1] else ord.last()
+    }
+
+    /** 返回当前真实播放先后顺序对应的队列索引列表（随机模式下按固定随机序排列）。 */
+    fun displayQueueOrder(): List<Int> {
+        if (queue.isEmpty()) return emptyList()
+        return if (shuffle) ensureShuffleOrder() else queue.indices.toList()
     }
 
     fun seekTo(ms: Long) {
@@ -424,6 +462,7 @@ object MusicPlayer {
 
     fun toggleShuffle() {
         shuffle = !shuffle
+        if (shuffle) rebuildShuffleOrder(index) else shuffleOrder = emptyList()
     }
 
     fun cycleRepeat() {
