@@ -2,6 +2,7 @@ package com.aiotvlauncher.data.webox
 
 import com.aiotvlauncher.data.diag.LogFacade as Log
 import com.aiotvlauncher.data.js.QuickJsBridge
+import okhttp3.MediaType.Companion.toMediaTypeOrNull
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
@@ -192,11 +193,15 @@ object WeboxHost {
                 val lib = lib("cheerio.js") ?: throw IllegalStateException("内置 cheerio 读取失败")
                 QuickJsBridge.evaluate(engine, lib)
             }
-            if (source.contains("ctx.crypto")) {
+            if (source.contains("ctx.crypto") || source.contains("CryptoJS")) {
                 val lib = lib("cryptojs.js") ?: throw IllegalStateException("内置 crypto-js 读取失败")
                 QuickJsBridge.evaluate(engine, lib)
-                // 该 bundle 的导出名是 __compatCryptoJS，这里统一成一个别名给垫片用
-                QuickJsBridge.evaluate(engine, "window.__wbCjs = globalThis.__compatCryptoJS || globalThis.CryptoJS; 1")
+                // 该 bundle 的导出名是 __compatCryptoJS，这里统一挂到 __wbCjs 与全局 CryptoJS，
+                // 兼容直接调用 CryptoJS.RC4 / CryptoJS.TripleDES 的 WeBox 1.5 直播脚本（如央视频原生 0.2.5）。
+                QuickJsBridge.evaluate(
+                    engine,
+                    "window.__wbCjs = globalThis.__compatCryptoJS || globalThis.CryptoJS; globalThis.CryptoJS = window.__wbCjs; window.CryptoJS = window.__wbCjs; 1",
+                )
             }
 
             // 1. 宿主垫片
@@ -206,6 +211,7 @@ object WeboxHost {
             QuickJsBridge.registerFunction(engine, global, "__wbBegin", BeginFn())
             QuickJsBridge.registerFunction(engine, global, "__wbPoll", PollFn())
             QuickJsBridge.registerFunction(engine, global, "__wbRsa", RsaFn())
+            QuickJsBridge.registerFunction(engine, global, "__wbGzip", GzipFn())
             QuickJsBridge.registerFunction(engine, global, "__wbStoreSet", StoreFn(script.id))
 
             // 2. 脚本本体
@@ -390,6 +396,38 @@ object WeboxHost {
         }
     }
 
+    /** 原生 GZIP 压缩（`ctx.crypto.gzip`），供 WeBox 1.5 二进制协议脚本（如央视频 QMF 封包）调用。 */
+    private class GzipFn : com.whl.quickjs.wrapper.JSFunction(null) {
+        override fun call(vararg args: Any?): Any? {
+            val raw = args.getOrNull(0) as? String
+                ?: return JSONObject().put("ok", false).put("e", "GZIP 参数无效").toString()
+            return runCatching {
+                val o = JSONObject(raw)
+                val data = o.optString("d")
+                val inEnc = o.optString("ie", "utf8").lowercase()
+                val outEnc = o.optString("oe", "base64").lowercase()
+                val inputBytes = when (inEnc) {
+                    "base64" -> android.util.Base64.decode(data, android.util.Base64.DEFAULT)
+                    "hex" -> ByteArray(data.length / 2) { i ->
+                        data.substring(i * 2, i * 2 + 2).toInt(16).toByte()
+                    }
+                    else -> data.toByteArray(Charsets.UTF_8)
+                }
+                val baos = java.io.ByteArrayOutputStream()
+                java.util.zip.GZIPOutputStream(baos).use { it.write(inputBytes) }
+                val compressed = baos.toByteArray()
+                val encoded = when (outEnc) {
+                    "hex" -> compressed.joinToString("") { "%02x".format(it) }
+                    else -> android.util.Base64.encodeToString(compressed, android.util.Base64.NO_WRAP)
+                }
+                JSONObject().put("ok", true).put("v", encoded).toString()
+            }.getOrElse {
+                JSONObject().put("ok", false).put("e", "GZIP 失败：${it.message ?: it.javaClass.simpleName}")
+                    .toString()
+            }
+        }
+    }
+
     /** `ctx.store.set/remove` 落盘。一次调用一个引擎，不落盘下次就读不到。 */
     private class StoreFn(private val scriptId: String) : com.whl.quickjs.wrapper.JSFunction(null) {
         override fun call(vararg args: Any?): Any? {
@@ -412,11 +450,27 @@ object WeboxHost {
             // 只能得到一堆乱码，表现为「媒体接口返回的二进制数据无效」。
             val responseType = p.optString("rt", "")
             val headers = p.optJSONObject("h")
+            val bodyB64 = if (p.has("b64")) p.optString("b64") else null
             val bodyText = if (p.has("b")) p.optString("b") else p.optJSONObject("j")?.toString()
             val builder = Request.Builder().url(url).header("User-Agent", UA)
-            headers?.keys()?.forEach { k -> headers.optString(k)?.let { builder.header(k, it) } }
+            var explicitContentType: String? = null
+            headers?.keys()?.forEach { k ->
+                headers.optString(k)?.let { v ->
+                    builder.header(k, v)
+                    if (k.equals("Content-Type", ignoreCase = true)) explicitContentType = v
+                }
+            }
             val req = when (method) {
-                "POST" -> builder.post((bodyText ?: "").toRequestBody()).build()
+                "POST" -> {
+                    val reqBody = if (bodyB64 != null) {
+                        val rawBytes = android.util.Base64.decode(bodyB64, android.util.Base64.DEFAULT)
+                        val mt = (explicitContentType ?: "application/octet-stream").toMediaTypeOrNull()
+                        rawBytes.toRequestBody(mt)
+                    } else {
+                        (bodyText ?: "").toRequestBody(explicitContentType?.toMediaTypeOrNull())
+                    }
+                    builder.post(reqBody).build()
+                }
                 else -> builder.get().build()
             }
             client().newCall(req).enqueue(object : okhttp3.Callback {
@@ -501,7 +555,8 @@ object WeboxHost {
       var address = withQuery(String(url), opt && opt.query);
       var payload = { m: method, u: address, h: (opt && opt.headers) || {}, t: (opt && opt.timeoutMs) || 18000,
         rt: (opt && opt.responseType) || '' };
-      if (typeof body === 'string') payload.b = body;
+      if (opt && typeof opt.__b64 === 'string') payload.b64 = opt.__b64;
+      else if (typeof body === 'string') payload.b = body;
       else if (body && typeof body === 'object') payload.j = body;
       var id = __wbBegin(JSON.stringify(payload));
       if (id < 0) { reject(new Error('宿主拒绝了请求')); return; }
@@ -547,7 +602,7 @@ object WeboxHost {
     var cfg = {};
     if (opt.mode && C.mode[String(opt.mode).toUpperCase()]) cfg.mode = C.mode[String(opt.mode).toUpperCase()];
     if (opt.padding && C.pad[opt.padding]) cfg.pad = C.pad[opt.padding];
-    if (opt.iv) cfg.iv = waParse(opt.iv, opt.keyEncoding || 'utf8');
+    if (opt.iv) cfg.iv = waParse(opt.iv, opt.ivEncoding || opt.keyEncoding || 'utf8');
     return cfg;
   }
   function need(lib){
@@ -591,6 +646,17 @@ object WeboxHost {
     var r;
     try { r = JSON.parse(String(raw)); } catch(e) { throw new Error('RSA 返回异常'); }
     if (!r || !r.ok) throw new Error((r && r.e) || 'RSA 失败');
+    return r.v;
+  }
+
+  function gzipCall(data, opt){
+    opt = opt || {};
+    var raw;
+    try { raw = __wbGzip(JSON.stringify({ d: String(data == null ? '' : data), ie: opt.inputEncoding || 'utf8', oe: opt.outputEncoding || 'base64' })); }
+    catch(e) { throw new Error('GZIP 调用失败：' + ((e && e.message) || e)); }
+    var r;
+    try { r = JSON.parse(String(raw)); } catch(e) { throw new Error('GZIP 返回异常'); }
+    if (!r || !r.ok) throw new Error((r && r.e) || 'GZIP 失败');
     return r.v;
   }
 
@@ -645,7 +711,7 @@ object WeboxHost {
       // 脚本不读 capabilities（实测 0 处），但 WeBox 有；某些新脚本会据此决定走哪条分支，
       // 给一份真实的能力表，避免它们退回「不支持」的降级路径。
       capabilities: {
-        html: true, crypto: true, memoryHls: false, mediaProcessor: false,
+        html: true, crypto: true, memoryHls: false, mediaProcessor: false, livePlaylist: true,
         binary: true, compute: true, dom: false, audio: true,
         episodeMetadata: true, imageDecoder: false
       },
@@ -723,7 +789,17 @@ object WeboxHost {
           if (typeof body === 'string') {
             data = body;
           } else if (body && typeof body === 'object') {
-            if (typeof body.text === 'string') {
+            if (typeof body.bytes === 'string') {
+              o = Object.assign({}, body, o);
+              o.__b64 = body.bytes;
+              data = null;
+            } else if (body.bytes instanceof Uint8Array) {
+              o = Object.assign({}, body, o);
+              var s = '';
+              for (var bi = 0; bi < body.bytes.length; bi++) s += String.fromCharCode(body.bytes[bi]);
+              o.__b64 = btoa(s);
+              data = null;
+            } else if (typeof body.text === 'string') {
               data = body.text;
               o = Object.assign({}, body, o);
             } else if (body.json !== undefined) {
@@ -750,6 +826,12 @@ object WeboxHost {
       },
       crypto: {
         md5: function(s){ need('crypto'); return waString(window.__wbCjs.MD5(String(s)), 'hex'); },
+        hash: function(alg, s, opt){
+          return this.md(alg, s, opt);
+        },
+        gzip: function(data, opt){
+          return gzipCall(data, opt);
+        },
         md: function(alg, s, opt){
           need('crypto');
           var C = window.__wbCjs;

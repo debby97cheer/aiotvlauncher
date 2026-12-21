@@ -143,9 +143,8 @@ object LiveRepository {
      * 2. **进度回调** —— 5 个源并发，每个 12 秒超时，最坏要 12 秒；期间至少让用户看到
      *    「已读取 3/5 个源」，而不是一个转不动的圆圈。
      */
-    /** 当前已启用的 WeBox 直播脚本（如明文央视频原生 / 电视直播脚本）。 */
+    /** 当前已启用的 WeBox 直播脚本（开源空壳版中用户自行导入的 .webox.enc 直播脚本直接生效）。 */
     fun liveWeboxScripts(): List<com.aiotvlauncher.data.webox.WeboxScript> {
-        if (!com.aiotvlauncher.data.gate.HiddenGate.unlocked) return emptyList()
         return com.aiotvlauncher.data.webox.WeboxStore.scripts.filter {
             com.aiotvlauncher.data.webox.WeboxStore.enabled(it) && it.isLive
         }
@@ -214,11 +213,16 @@ object LiveRepository {
                 async {
                     val parsed = runCatching {
                         val p = com.aiotvlauncher.data.webox.WeboxProvider(script)
-                        val cat = p.catalogs().firstOrNull { it.type != "search" } ?: return@runCatching emptyList()
-                        p.entries(cat, 1, null).map { e ->
+                        p.liveEntries().map { e ->
+                            val subGroup = e.group?.takeIf { it.isNotBlank() }
+                            val groupLabel = if (subGroup != null && !subGroup.contains(script.name)) {
+                                "${script.name} · $subGroup"
+                            } else {
+                                subGroup ?: script.name
+                            }
                             LiveChannel(
                                 name = e.title,
-                                group = e.group?.takeIf { it.isNotBlank() } ?: script.name,
+                                group = groupLabel,
                                 logo = e.poster,
                                 urls = emptyList(),
                                 source = "WeBox · ${script.name}",

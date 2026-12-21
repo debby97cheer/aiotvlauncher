@@ -87,6 +87,39 @@ class WeboxProvider(private val script: WeboxScript) : SourceProvider {
         }
     }
 
+    /**
+     * 专供直播 Tab 拉取 WeBox 直播脚本全量频道（支持自动传 `category=all` 并沿 `nextCursor` 翻页，
+     * 避免默认单页 30 条或只返回首个分组）。
+     */
+    suspend fun liveEntries(maxPages: Int = 8): List<ProviderEntry> = withContext(Dispatchers.IO) {
+        val all = ArrayList<ProviderEntry>()
+        val seenIds = LinkedHashSet<String>()
+        val filterCandidates = listOf(JSONObject().put("category", "all"), JSONObject())
+        for (filters in filterCandidates) {
+            var cursor: String? = null
+            var pageCount = 0
+            while (pageCount < maxPages) {
+                pageCount++
+                val req = JSONObject()
+                    .put("cursor", cursor ?: JSONObject.NULL)
+                    .put("limit", 120)
+                    .put("filters", filters)
+                    .put("refresh", false)
+                    .put("settings", JSONObject())
+                val raw = runCatching { WeboxHost.run(script, "list", req) }.getOrNull() ?: break
+                val (items, next) = parseList(raw)
+                if (items.isEmpty()) break
+                for (item in items) {
+                    if (seenIds.add(item.id)) all += item
+                }
+                if (next.isNullOrBlank() || next == cursor) break
+                cursor = next
+            }
+            if (all.isNotEmpty()) break
+        }
+        all
+    }
+
     override suspend fun entries(
         catalog: ProviderCatalog,
         page: Int,
@@ -260,10 +293,17 @@ class WeboxProvider(private val script: WeboxScript) : SourceProvider {
                 val scale = r.optDouble("scale", 10.0)
                 if (v.isNaN() || scale <= 0) null else v / scale * 10.0
             } ?: o.optDouble("rating", Double.NaN).takeIf { !it.isNaN() }
+            val subtitle = o.optString("subtitle").ifBlank { null }
+            val explicitGroup = o.optString("group").ifBlank { null }
+            val inferredGroup = explicitGroup ?: subtitle
+                ?.substringBefore('·')
+                ?.trim()
+                ?.takeIf { it.length in 1..12 && (it == "CCTV" || it == "卫视" || it == "直播" || it.endsWith("台")) }
             ProviderEntry(
                 id = stripPrefix(link),
                 title = title,
-                subtitle = o.optString("subtitle").ifBlank { null },
+                subtitle = subtitle,
+                group = inferredGroup,
                 poster = posterOf(o),
                 backdrop = firstHttp(o, "backdrop", "fanart"),
                 desc = o.optString("description").ifBlank { null },
