@@ -1,27 +1,27 @@
 {
-    "versionName":  "1.1.1",
-    "versionCode":  12,
-    "tag":  "v1.1.1",
-    "publishedAt":  "2026-12-21T11:14:44+08:00",
-    "changelog":  "1. 完整支持 WeBox 1.5 直播脚本（ctx.crypto.hash/gzip、全局 CryptoJS、二进制 bytes POST 与全量分页拉取）；2. 解除空壳版 WeBox 直播脚本导入限制，用户扫码导入 .webox.enc 直播脚本可直接生效。",
+    "versionName":  "1.1.2",
+    "versionCode":  13,
+    "tag":  "v1.1.2",
+    "publishedAt":  "2026-12-21T17:18:20+08:00",
+    "changelog":  "同步上游 hongguoTV v0.37.7 内核：1. 分集优先读取官方目录接口，修复红果短剧只显示 3 集的问题；2. 修复验证码与取址形态矩阵导致的播放提示限流问题。",
     "apks":  {
                  "arm64-v8a":  {
-                                   "file":  "app_v1.1.1_arm64-v8a.apk",
-                                   "url":  "https://github.com/debby97cheer/aiotvlauncher/releases/download/v1.1.1/app_v1.1.1_arm64-v8a.apk",
-                                   "size":  27776878,
-                                   "sha256":  "80e7caf10916e5fddeb74daf7946181fa117c10b7debd4fdac86dbe22bf46df2"
+                                   "file":  "app_v1.1.2_arm64-v8a.apk",
+                                   "url":  "https://github.com/debby97cheer/aiotvlauncher/releases/download/v1.1.2/app_v1.1.2_arm64-v8a.apk",
+                                   "size":  27795051,
+                                   "sha256":  "bc7a6c7d59a6d9fff3ac65d2cb14fe97d7a55ad30b6c83e742338128d4f69b49"
                                },
                  "armeabi-v7a":  {
-                                     "file":  "app_v1.1.1_armeabi-v7a.apk",
-                                     "url":  "https://github.com/debby97cheer/aiotvlauncher/releases/download/v1.1.1/app_v1.1.1_armeabi-v7a.apk",
-                                     "size":  27137804,
-                                     "sha256":  "6c17ab14a0bbd7b1d61d848afdd2c5795a2188e5bb20e069056c634a0d6dbce6"
+                                     "file":  "app_v1.1.2_armeabi-v7a.apk",
+                                     "url":  "https://github.com/debby97cheer/aiotvlauncher/releases/download/v1.1.2/app_v1.1.2_armeabi-v7a.apk",
+                                     "size":  27155968,
+                                     "sha256":  "9a2f9203f00a14896c54de346b389bd45cfb5b633a46ddfa7ada66933631bc1a"
                                  },
                  "universal":  {
-                                   "file":  "app_v1.1.1_universal.apk",
-                                   "url":  "https://github.com/debby97cheer/aiotvlauncher/releases/download/v1.1.1/app_v1.1.1_universal.apk",
-                                   "size":  39998091,
-                                   "sha256":  "04b9f4e0e019fb534024ed2aef2119bd4bf969f9359cd51788aeb1dad8a17e87"
+                                   "file":  "app_v1.1.2_universal.apk",
+                                   "url":  "https://github.com/debby97cheer/aiotvlauncher/releases/download/v1.1.2/app_v1.1.2_universal.apk",
+                                   "size":  40016270,
+                                   "sha256":  "37e713a774904b75f06a29fa9678c96823d8cd4bf2a49d0ff40639ba68d8fe26"
                                }
              }
 }
