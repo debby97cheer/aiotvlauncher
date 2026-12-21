@@ -16,8 +16,8 @@ android {
     defaultConfig {
         minSdk = 21
         // 带 +nexttv 后缀：既标明内嵌版本，也关闭上游本地测试包左上角的 beta 水印
-        buildConfigField("String", "VERSION_NAME", "\"0.37.2+nexttv\"")
-        buildConfigField("int", "VERSION_CODE", "372")
+        buildConfigField("String", "VERSION_NAME", "\"0.37.7+nexttv\"")
+        buildConfigField("int", "VERSION_CODE", "377")
         consumerProguardFiles("../hongguo-upstream/kotlin-tv/app/proguard-rules.pro")
     }
 
