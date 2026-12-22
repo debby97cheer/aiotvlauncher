@@ -347,7 +347,7 @@ fun SettingsScreen(modifier: Modifier = Modifier) {
                             else -> SourcesPage()
                         }
                         SettingsPage.READER_MUSIC -> when (activeSubId) {
-                            "music" -> com.aiotvlauncher.feature.music.MusicSourcePage()
+                            "music" -> com.aiotvlauncher.feature.music.MusicSourcePage(embeddedInScroll = true)
                             "lnreader" -> LnRepoPage()
                             else -> ReaderSourcePage()
                         }

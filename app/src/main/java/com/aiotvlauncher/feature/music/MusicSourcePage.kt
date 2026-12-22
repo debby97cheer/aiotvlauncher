@@ -35,6 +35,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import com.aiotvlauncher.data.music.MusicSourceDef
 import com.aiotvlauncher.data.music.MusicSourceKind
 import com.aiotvlauncher.data.music.MusicSourceStore
@@ -55,6 +57,7 @@ import kotlinx.coroutines.launch
 fun MusicSourcePage(
     firstContentFocus: FocusRequester? = null,
     onSourceSwitched: (() -> Unit)? = null,
+    embeddedInScroll: Boolean = false,
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -94,207 +97,223 @@ fun MusicSourcePage(
         }
     }
 
-    Box(Modifier.fillMaxSize()) {
-        LazyColumn(
-            modifier = Modifier.fillMaxSize(),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
-            contentPadding = PaddingValues(bottom = 28.dp),
+    @Composable
+    fun HeaderBlock() {
+        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Column {
+                Text(
+                    text = "音源与音质管理",
+                    color = OlbyinePalette.TextPrimary,
+                    fontSize = 20.sp,
+                    fontWeight = FontWeight.Bold,
+                )
+                Spacer(Modifier.height(3.dp))
+                Text(
+                    text = "当前活跃：${MusicSourceStore.active.name} · 共 ${defs.size} 个音源（切源立即生效，绝不私自跳回 B站）",
+                    color = OlbyinePalette.Pink,
+                    fontSize = 12.sp,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                OlbyinePill(
+                    label = "+ 导入 .js 音源",
+                    accent = true,
+                    focusRequester = firstContentFocus,
+                ) { addDialogOpen = true }
+                OlbyinePill(
+                    label = if (testingAll) "正在全部测速…" else "一键全测速",
+                    selected = testingAll,
+                ) { testAllSources() }
+            }
+        }
+    }
+
+    @Composable
+    fun QualityBlock() {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(14.dp))
+                .background(OlbyinePalette.Card)
+                .border(1.dp, OlbyinePalette.Border, RoundedCornerShape(14.dp))
+                .padding(14.dp),
         ) {
-            item(key = "header") {
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Column {
-                        Text(
-                            text = "音源与音质管理",
-                            color = OlbyinePalette.TextPrimary,
-                            fontSize = 20.sp,
-                            fontWeight = FontWeight.Bold,
-                        )
-                        Spacer(Modifier.height(3.dp))
-                        Text(
-                            text = "当前活跃：${MusicSourceStore.active.name} · 共 ${defs.size} 个音源（切源立即生效，绝不私自跳回 B站）",
-                            color = OlbyinePalette.Pink,
-                            fontSize = 12.sp,
-                            maxLines = 2,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                    }
-                    FlowRow(
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        OlbyinePill(
-                            label = "+ 导入 .js 音源",
-                            accent = true,
-                            focusRequester = firstContentFocus,
-                        ) { addDialogOpen = true }
-                        OlbyinePill(
-                            label = if (testingAll) "正在全部测速…" else "一键全测速",
-                            selected = testingAll,
-                        ) { testAllSources() }
+            Text(
+                text = "优先音质偏好",
+                color = OlbyinePalette.TextSecondary,
+                fontSize = 12.sp,
+                fontWeight = FontWeight.SemiBold,
+            )
+            Spacer(Modifier.height(8.dp))
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                qualityOptions.forEach { label ->
+                    val sel = RadMusicPrefs.preferredQualityLabel == label
+                    OlbyinePill(label, selected = sel) {
+                        RadMusicPrefs.setPreferredQuality(context, label)
                     }
                 }
             }
+        }
+    }
 
-            item(key = "quality_row") {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(14.dp))
-                        .background(OlbyinePalette.Card)
-                        .border(1.dp, OlbyinePalette.Border, RoundedCornerShape(14.dp))
-                        .padding(14.dp),
-                ) {
-                    Text(
-                        text = "优先音质偏好",
-                        color = OlbyinePalette.TextSecondary,
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.SemiBold,
+    @Composable
+    fun SourceRowItem(def: MusicSourceDef, testHint: String) {
+        OlbyineSourceRow(
+            def = def,
+            isActive = def.key == activeKey,
+            statusText = testStatus[def.key],
+            testing = testingKey == def.key || testingAll,
+            onSelect = {
+                MusicSourceStore.setActive(def.key)
+                onSourceSwitched?.invoke()
+            },
+            onTest = {
+                if (testingKey != null || testingAll) return@OlbyineSourceRow
+                testingKey = def.key
+                testStatus = testStatus + (def.key to testHint)
+                scope.launch {
+                    val t0 = System.currentTimeMillis()
+                    val r = MusicSourceStore.source(def).test()
+                    val dt = System.currentTimeMillis() - t0
+                    val msg = r.fold(
+                        onSuccess = { "可用 (${dt}ms)：$it" },
+                        onFailure = { "失败：${it.message ?: "超时"}" },
                     )
-                    Spacer(Modifier.height(8.dp))
-                    FlowRow(
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        qualityOptions.forEach { label ->
-                            val sel = RadMusicPrefs.preferredQualityLabel == label
-                            OlbyinePill(label, selected = sel) {
-                                RadMusicPrefs.setPreferredQuality(context, label)
-                            }
-                        }
-                    }
+                    testStatus = testStatus + (def.key to msg)
+                    testingKey = null
                 }
-            }
+            },
+            onDelete = if (!def.builtin) {
+                { MusicSourceStore.remove(def.key) }
+            } else null,
+        )
+    }
 
+    @Composable
+    fun LxEmptyGuideBlock() {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(14.dp))
+                .background(OlbyinePalette.PurpleSoft)
+                .border(1.dp, OlbyinePalette.Purple.copy(alpha = 0.55f), RoundedCornerShape(14.dp))
+                .padding(14.dp),
+        ) {
+            Text(
+                text = "尚未导入第三方洛雪 .js 音源（当前为纯净空壳版）",
+                color = OlbyinePalette.TextPrimary,
+                fontSize = 13.5.sp,
+                fontWeight = FontWeight.SemiBold,
+            )
+            Spacer(Modifier.height(4.dp))
+            Text(
+                text = "点击上方「+ 导入 .js 音源」，粘贴任意 LX-Music v2 音源脚本 URL（支持 kw / wy / tx / kg / mg 无损解析）即可立享全网曲库。",
+                color = OlbyinePalette.TextSecondary,
+                fontSize = 12.sp,
+            )
+        }
+    }
+
+    if (embeddedInScroll) {
+        Column(
+            modifier = Modifier.fillMaxWidth().padding(bottom = 16.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            HeaderBlock()
+            QualityBlock()
             if (lxSources.isNotEmpty()) {
-                item(key = "lx_hdr") {
+                Text(
+                    text = "多平台高速音源脚本（支持 网易 / QQ / 酷我 / 酷狗 / 咪咕 320K·FLAC · ${lxSources.size} 个）",
+                    color = OlbyinePalette.Pink,
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    modifier = Modifier.padding(top = 6.dp),
+                )
+                lxSources.forEach { def -> SourceRowItem(def, "正在测试取流…") }
+            } else {
+                LxEmptyGuideBlock()
+            }
+            Text(
+                text = "原生曲库与直连源（${coreSources.size} 个）",
+                color = OlbyinePalette.TextSecondary,
+                fontSize = 13.sp,
+                fontWeight = FontWeight.SemiBold,
+                modifier = Modifier.padding(top = 6.dp),
+            )
+            coreSources.forEach { def -> SourceRowItem(def, "正在检测…") }
+        }
+    } else {
+        Box(Modifier.fillMaxSize()) {
+            LazyColumn(
+                modifier = Modifier.fillMaxSize(),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+                contentPadding = PaddingValues(bottom = 28.dp),
+            ) {
+                item(key = "header") { HeaderBlock() }
+                item(key = "quality_row") { QualityBlock() }
+                if (lxSources.isNotEmpty()) {
+                    item(key = "lx_hdr") {
+                        Text(
+                            text = "多平台高速音源脚本（支持 网易 / QQ / 酷我 / 酷狗 / 咪咕 320K·FLAC · ${lxSources.size} 个）",
+                            color = OlbyinePalette.Pink,
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            modifier = Modifier.padding(top = 6.dp),
+                        )
+                    }
+                    items(lxSources, key = { it.key }) { def -> SourceRowItem(def, "正在测试取流…") }
+                } else {
+                    item(key = "lx_empty_guide") { LxEmptyGuideBlock() }
+                }
+                item(key = "core_hdr") {
                     Text(
-                        text = "多平台高速音源脚本（支持 网易 / QQ / 酷我 / 酷狗 / 咪咕 320K·FLAC · ${lxSources.size} 个）",
-                        color = OlbyinePalette.Pink,
+                        text = "原生曲库与直连源（${coreSources.size} 个）",
+                        color = OlbyinePalette.TextSecondary,
                         fontSize = 13.sp,
                         fontWeight = FontWeight.SemiBold,
                         modifier = Modifier.padding(top = 6.dp),
                     )
                 }
-                items(lxSources, key = { it.key }) { def ->
-                    OlbyineSourceRow(
-                        def = def,
-                        isActive = def.key == activeKey,
-                        statusText = testStatus[def.key],
-                        testing = testingKey == def.key || testingAll,
-                        onSelect = {
-                            MusicSourceStore.setActive(def.key)
-                            onSourceSwitched?.invoke()
-                        },
-                        onTest = {
-                            if (testingKey != null || testingAll) return@OlbyineSourceRow
-                            testingKey = def.key
-                            testStatus = testStatus + (def.key to "正在测试取流…")
-                            scope.launch {
-                                val t0 = System.currentTimeMillis()
-                                val r = MusicSourceStore.source(def).test()
-                                val dt = System.currentTimeMillis() - t0
-                                val msg = r.fold(
-                                    onSuccess = { "可用 (${dt}ms)：$it" },
-                                    onFailure = { "失败：${it.message ?: "超时"}" },
-                                )
-                                testStatus = testStatus + (def.key to msg)
-                                testingKey = null
-                            }
-                        },
-                        onDelete = if (!def.builtin) {
-                            { MusicSourceStore.remove(def.key) }
-                        } else null,
-                    )
-                }
-            } else {
-                item(key = "lx_empty_guide") {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(14.dp))
-                            .background(OlbyinePalette.PurpleSoft)
-                            .border(1.dp, OlbyinePalette.Purple.copy(alpha = 0.55f), RoundedCornerShape(14.dp))
-                            .padding(14.dp),
-                    ) {
-                        Text(
-                            text = "尚未导入第三方洛雪 .js 音源（当前为纯净空壳版）",
-                            color = OlbyinePalette.TextPrimary,
-                            fontSize = 13.5.sp,
-                            fontWeight = FontWeight.SemiBold,
-                        )
-                        Spacer(Modifier.height(4.dp))
-                        Text(
-                            text = "点击上方「+ 导入 .js 音源」，粘贴任意 LX-Music v2 音源脚本 URL（支持 kw / wy / tx / kg / mg 无损解析）即可立享全网曲库。",
-                            color = OlbyinePalette.TextSecondary,
-                            fontSize = 12.sp,
-                        )
-                    }
-                }
-            }
-
-            item(key = "core_hdr") {
-                Text(
-                    text = "原生曲库与直连源（${coreSources.size} 个）",
-                    color = OlbyinePalette.TextSecondary,
-                    fontSize = 13.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    modifier = Modifier.padding(top = 6.dp),
-                )
-            }
-            items(coreSources, key = { it.key }) { def ->
-                OlbyineSourceRow(
-                    def = def,
-                    isActive = def.key == activeKey,
-                    statusText = testStatus[def.key],
-                    testing = testingKey == def.key || testingAll,
-                    onSelect = {
-                        MusicSourceStore.setActive(def.key)
-                        onSourceSwitched?.invoke()
-                    },
-                    onTest = {
-                        if (testingKey != null || testingAll) return@OlbyineSourceRow
-                        testingKey = def.key
-                        testStatus = testStatus + (def.key to "正在检测…")
-                        scope.launch {
-                            val t0 = System.currentTimeMillis()
-                            val r = MusicSourceStore.source(def).test()
-                            val dt = System.currentTimeMillis() - t0
-                            val msg = r.fold(
-                                onSuccess = { "可用 (${dt}ms)：$it" },
-                                onFailure = { "失败：${it.message ?: "超时"}" },
-                            )
-                            testStatus = testStatus + (def.key to msg)
-                            testingKey = null
-                        }
-                    },
-                    onDelete = if (!def.builtin) {
-                        { MusicSourceStore.remove(def.key) }
-                    } else null,
-                )
+                items(coreSources, key = { it.key }) { def -> SourceRowItem(def, "正在检测…") }
             }
         }
+    }
 
-        if (addDialogOpen) {
-            TextInputPanel(
-                title = "导入洛雪 .js 音源或在线音乐 API",
-                hint = "粘贴 https://.../*.js 洛雪脚本地址，或 api.php 接口地址",
-                label = "添加并启用",
-                initial = "",
-                onDismiss = { addDialogOpen = false },
-                onSubmit = { raw ->
-                    addDialogOpen = false
-                    val clean = raw.trim()
-                    if (clean.startsWith("http", ignoreCase = true)) {
-                        val fileName = clean.substringBefore('?').substringAfterLast('/')
-                            .removeSuffix(".js").ifBlank { "自定义音源" }
-                        val newKey = MusicSourceStore.add(fileName, clean)
-                        if (newKey != null) {
-                            MusicSourceStore.setActive(newKey)
-                            onSourceSwitched?.invoke()
+    if (addDialogOpen) {
+        Dialog(
+            onDismissRequest = { addDialogOpen = false },
+            properties = DialogProperties(usePlatformDefaultWidth = false),
+        ) {
+            Box(Modifier.fillMaxSize()) {
+                TextInputPanel(
+                    title = "导入洛雪 .js 音源或在线音乐 API",
+                    hint = "粘贴 https://.../*.js 洛雪脚本地址，或 api.php 接口地址",
+                    label = "添加并启用",
+                    initial = "",
+                    onDismiss = { addDialogOpen = false },
+                    onSubmit = { raw ->
+                        addDialogOpen = false
+                        val clean = raw.trim()
+                        if (clean.startsWith("http", ignoreCase = true)) {
+                            val fileName = clean.substringBefore('?').substringAfterLast('/')
+                                .removeSuffix(".js").ifBlank { "自定义音源" }
+                            val newKey = MusicSourceStore.add(fileName, clean)
+                            if (newKey != null) {
+                                MusicSourceStore.setActive(newKey)
+                                onSourceSwitched?.invoke()
+                            }
                         }
-                    }
-                },
-            )
+                    },
+                )
+            }
         }
     }
 }
