@@ -547,6 +547,9 @@ object Wallpapers {
             backdrop = home.asImageBitmap()
             frosted = frost.asImageBitmap()
             bakedKey = key
+            if (systemWallpaperPassthrough && !moves() && !isSource()) {
+                scope.launch(Dispatchers.IO) { syncSystemWallpaper(key, home) }
+            }
         }.onFailure { Log.w(TAG, "could not read the baked backdrop", it) }
     }
 

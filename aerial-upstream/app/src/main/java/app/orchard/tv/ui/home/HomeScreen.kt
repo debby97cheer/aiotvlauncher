@@ -784,6 +784,7 @@ fun HomeScreen(
                 wallpaper = Wallpapers.selectedId,
                 glassAwaitsStop = Wallpapers.selectedId == Wallpapers.LIVE && clipGlass == null,
                 gridGlass = clipGlass,
+                passthroughSystemWallpaper = passthroughStatic,
             )
 
             // Before Android 7 there is no picture of Home under Control Center (issue #466), so the
