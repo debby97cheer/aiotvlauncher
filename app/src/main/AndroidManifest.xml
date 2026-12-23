@@ -7,6 +7,8 @@
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <uses-permission android:name="android.permission.ACCESS_WIFI_STATE" />
+    <!-- 静态壁纸模式下同步更新系统 ImageWallpaper，配合 windowShowWallpaper 消除 QuickStep 全面屏手势闪黑 -->
+    <uses-permission android:name="android.permission.SET_WALLPAPER" />
 
     <!--
         应用桌面「长按图标 → 卸载」。
@@ -115,6 +117,7 @@
         <activity
             android:name=".MainActivity"
             android:icon="@mipmap/ic_launcher_aiotv"
+            android:clearTaskOnLaunch="true"
             android:configChanges="keyboard|keyboardHidden|navigation|orientation|screenSize|screenLayout|smallestScreenSize|uiMode"
             android:exported="true"
             android:launchMode="singleTask"
@@ -123,22 +126,10 @@
             android:windowSoftInputMode="adjustResize">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
-                <category android:name="android.intent.category.LAUNCHER" />
-            </intent-filter>
-            <intent-filter>
-                <action android:name="android.intent.action.MAIN" />
-                <category android:name="android.intent.category.LEANBACK_LAUNCHER" />
-            </intent-filter>
-            <!--
-                桌面（Launcher）能力。参考 aerial-tv 的做法：声明 MAIN + HOME + DEFAULT 之后，
-                系统按主页键会弹出「使用哪个应用」，选本应用再选「始终」即成为默认桌面。
-                原生 Android TV / 大多数盒子上这样就够了；国产电视只认自家桌面时，
-                还需要下面的「桌面守护」无障碍服务（用户手动开启，默认关闭）。
-            -->
-            <intent-filter>
-                <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.HOME" />
                 <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.LAUNCHER" />
+                <category android:name="android.intent.category.LEANBACK_LAUNCHER" />
                 <!-- 国产电视固件（小米/创维/海信等）专用桌面类别 -->
                 <category android:name="android.intent.category.COMMON_HOME" />
                 <category android:name="android.intent.category.HOME.CC" />

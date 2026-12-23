@@ -426,6 +426,16 @@ fun HomeScreen(
     // (issue #60), and then it stays where the finger left it until the next key press.
     val scroll = remember { Animatable(0f) }
     var dragged by remember { mutableStateOf(false) }
+    // 刚切回应用 Tab 的 320ms 保护窗：防止顶栏切回时 Compose 默认焦点误落到第 2 行以下导致应用栏自动上拉展开全部应用
+    var entrySettled by remember { mutableStateOf(false) }
+    LaunchedEffect(Unit) {
+        dragged = false
+        scroll.snapTo(0f)
+        lastFocusedIndex = 0
+        apps.firstOrNull()?.let { focusedKey = it.key }
+        delay(320L)
+        entrySettled = true
+    }
     val movingNow by rememberUpdatedState(moving)
 
     fun focusApp(index: Int) {
@@ -745,9 +755,14 @@ fun HomeScreen(
                     vm.headerScrollPx = scrollPx
                 }
             }
+            // 静态壁纸 + 开启系统壁纸透底时，不重复绘制不透明 backdrop，直接透出底层系统 ImageWallpaper
+            val passthroughStatic = Wallpapers.systemWallpaperPassthrough &&
+                !Wallpapers.moves() &&
+                sourceInput == null &&
+                Wallpapers.selectedId != Wallpapers.AUTO
             HomeBackground(
                 // The chosen wallpaper; in "Follow App" mode, light from the focused app.
-                backdrop = Wallpapers.backdrop ?: ambientApp?.art?.backdrop,
+                backdrop = if (passthroughStatic) null else (Wallpapers.backdrop ?: ambientApp?.art?.backdrop),
                 frosted = Wallpapers.frosted.takeIf { Wallpapers.backdrop != null },
                 plate = plate,
                 scroll = { scroll.value },
@@ -878,9 +893,14 @@ fun HomeScreen(
                             moving = moving == app.key,
                             opacity = { 1f - saverFade() },
                             onFocused = {
-                                focusedKey = app.key
-                                lastFocusedIndex = index
-                                pillFocused = false
+                                if (!entrySettled && index >= columns) {
+                                    // 刚从别的 Tab 切回应用 Tab 时禁止意外聚焦下排把应用栏自动顶上去，拉回第一行
+                                    focusApp(0)
+                                } else {
+                                    focusedKey = app.key
+                                    lastFocusedIndex = index
+                                    pillFocused = false
+                                }
                             },
                             onClick = { bounds ->
                                 val mover = moving

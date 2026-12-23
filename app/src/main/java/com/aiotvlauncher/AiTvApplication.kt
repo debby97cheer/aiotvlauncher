@@ -1,13 +1,21 @@
 package com.aiotvlauncher
 
 import android.app.Application
+import android.content.BroadcastReceiver
 import android.content.ComponentCallbacks2
+import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
+import android.os.Build
 import android.os.Looper
+import android.os.UserManager
+import androidx.core.content.ContextCompat
 import com.aiotvlauncher.data.diag.LogFacade as Log
 import coil.ImageLoader
 import coil.ImageLoaderFactory
 import coil.imageLoader
 import com.aiotvlauncher.data.net.TlsCompat
+import java.util.concurrent.atomic.AtomicBoolean
 
 /**
  * 应用入口。
@@ -33,45 +41,52 @@ import com.aiotvlauncher.data.net.TlsCompat
  */
 class AiTvApplication : Application(), ImageLoaderFactory, ComponentCallbacks2 {
 
-    override fun onCreate() {
-        super.onCreate()
-        // 幂等；MainActivity 里还会再调一次（低版本上 Activity 可能先于本方法被拉起）
-        TlsCompat.init(this)
+    private val ceInitialized = AtomicBoolean(false)
+
+    private fun isUserUnlockedSafe(): Boolean {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.N) return true
+        val um = getSystemService(UserManager::class.java)
+        return um == null || um.isUserUnlocked
+    }
+
+    /**
+     * 幂等初始化所有依赖 CE（Credential Encrypted）存储的组件（普通 SharedPreferences / filesDir / Room）。
+     * 在 Android 14 Direct Boot（开机解锁前）阶段会被延迟到 ACTION_USER_UNLOCKED 广播后再执行，
+     * 彻底避免 `SharedPreferences in credential encrypted storage are not available until after user is unlocked` 崩溃。
+     */
+    fun ensureCeInitialized() {
+        if (!isUserUnlockedSafe()) return
+        if (!ceInitialized.compareAndSet(false, true)) return
         // 界面模式要在任何一帧布局之前读回来（MainActivity 里还有一次幂等兜底）
-        com.aiotvlauncher.ui.theme.UiModePrefs.init(this)
-        // 蜘蛛网络层：调试包逐条打请求，正式包只打失败/空 body（站点打不开时唯一的现场）
-        com.aiotvlauncher.data.spider.HostBridge.setDebuggable(
-            (applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE) != 0,
-        )
-        CrashGuard.install()
+        runCatching { com.aiotvlauncher.ui.theme.UiModePrefs.init(this) }
         // 诊断时间线的起点：机型与版本，跨机器对比时第一眼要看的就是这两项
         runCatching {
             com.aiotvlauncher.data.diag.DiagLog.event(
                 "app",
-                "启动 ${android.os.Build.MANUFACTURER} ${android.os.Build.MODEL} " +
-                    "Android ${android.os.Build.VERSION.RELEASE}(API ${android.os.Build.VERSION.SDK_INT}) " +
+                "启动 ${Build.MANUFACTURER} ${Build.MODEL} " +
+                    "Android ${Build.VERSION.RELEASE}(API ${Build.VERSION.SDK_INT}) " +
                     "v${packageManager.getPackageInfo(packageName, 0).versionName}",
             )
         }
         // 崩溃隔离：读上一次的「正在调用 X」标记。若还在，说明 X 把进程带崩了，
         // 直接禁用，避免用户下次再点同一个源又崩一次（见 SpiderCrashGuard）。
-        com.aiotvlauncher.data.spider.SpiderCrashGuard.init(this)
+        runCatching { com.aiotvlauncher.data.spider.SpiderCrashGuard.init(this) }
         // 站点故障记忆：哪个站上次点开是空的、为什么。读盘在后台线程，不占冷启动。
-        com.aiotvlauncher.data.spider.SiteIssues.init(this)
+        runCatching { com.aiotvlauncher.data.spider.SiteIssues.init(this) }
         // 「我的」页直接起播用的直链缓存：只读磁盘快照，不发起任何网络请求。
-        com.aiotvlauncher.data.db.PlayLinkCache.init(this)
+        runCatching { com.aiotvlauncher.data.db.PlayLinkCache.init(this) }
         // 短剧看完后的同名续季 / 随机续播：只登记 context，不在这里发请求。
-        com.aiotvlauncher.data.drama.DramaAutoNext.init(this)
+        runCatching { com.aiotvlauncher.data.drama.DramaAutoNext.init(this) }
         // TMDB 的 key / 通路要在建索引之前读回来。MainActivity 里还有一次幂等兜底，
         // 但 Application 阶段若不先读，Douban.init() 会看到空 key 而跳过 TMDB 建索引。
-        com.aiotvlauncher.data.tmdb.Tmdb.loadProxy(this)
+        runCatching { com.aiotvlauncher.data.tmdb.Tmdb.loadProxy(this) }
         // 豆瓣本地片库索引：读预置种子 + 私有目录缓存，并在后台增量建全量索引。
         // 只做元数据准备，不碰片源 / 线路 / 播放链路。
-        com.aiotvlauncher.data.tmdb.Douban.init(this)
+        runCatching { com.aiotvlauncher.data.tmdb.Douban.init(this) }
         // WeBox 脚本源：登记 context，并在后台线程首次释放内置脚本 + 扫一次目录。
         // 影视页「源设置」直接读这份列表，所以不能等用户先进设置页才初始化；
         // 读目录放后台，不挡首帧。可见性另由高级模式（HiddenGate）门控。
-        com.aiotvlauncher.data.webox.WeboxStore.init(this)
+        runCatching { com.aiotvlauncher.data.webox.WeboxStore.init(this) }
 
         // ADB 守护 + 桌面守护后台复活三件套（通知监听 + 同步框架）：
         // 启动线程里跑，别拖慢首帧；没授予 WRITE_SECURE_SETTINGS 时自动降级，不会抛异常。
@@ -80,6 +95,37 @@ class AiTvApplication : Application(), ImageLoaderFactory, ComponentCallbacks2 {
         }, "guard-init").apply {
             isDaemon = true
             start()
+        }
+    }
+
+    override fun onCreate() {
+        super.onCreate()
+        // 幂等；MainActivity 里还会再调一次（低版本上 Activity 可能先于本方法被拉起）
+        TlsCompat.init(this)
+        // 蜘蛛网络层：调试包逐条打请求，正式包只打失败/空 body（站点打不开时唯一的现场）
+        com.aiotvlauncher.data.spider.HostBridge.setDebuggable(
+            (applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE) != 0,
+        )
+        CrashGuard.install()
+
+        if (isUserUnlockedSafe()) {
+            ensureCeInitialized()
+        } else {
+            // Direct Boot 解锁前：延迟全部 CE 存储初始化，待系统发出 ACTION_USER_UNLOCKED 后立即补齐
+            val receiver = object : BroadcastReceiver() {
+                override fun onReceive(context: Context, intent: Intent) {
+                    runCatching { unregisterReceiver(this) }
+                    ensureCeInitialized()
+                }
+            }
+            runCatching {
+                ContextCompat.registerReceiver(
+                    this,
+                    receiver,
+                    IntentFilter(Intent.ACTION_USER_UNLOCKED),
+                    ContextCompat.RECEIVER_NOT_EXPORTED,
+                )
+            }
         }
     }
 

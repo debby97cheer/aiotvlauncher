@@ -49,7 +49,11 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        // 真·系统壁纸透底窗口兜底：配合 themes.xml 的 windowShowWallpaper=true 彻底消除手势返回闪黑
+        window.addFlags(WindowManager.LayoutParams.FLAG_SHOW_WALLPAPER)
+        window.setBackgroundDrawable(android.graphics.drawable.ColorDrawable(android.graphics.Color.TRANSPARENT))
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        runCatching { (application as? AiTvApplication)?.ensureCeInitialized() }
         // 系统栏策略与顶栏位置/桌面偏好必须在窗口第一帧（setContent）之前读回来，
         // 否则平板/电视冷启动首帧会先画在默认位置，随后再跳到用户保存的位置。
         com.aiotvlauncher.data.prefs.SystemBarPrefs.init(this)
@@ -112,7 +116,8 @@ class MainActivity : ComponentActivity() {
         }
         setContent {
             NextTvTheme {
-                Surface(Modifier.fillMaxSize(), color = Color(0xFF04070A)) {
+                // 根 Surface 透明：应用 Tab 静态壁纸模式可直接透出系统 ImageWallpaper，非应用 Tab 自带不透明背景层
+                Surface(Modifier.fillMaxSize(), color = Color.Transparent) {
                     NextTvApp()
                 }
                 // 首次安装启动：先读声明才能进 App。

@@ -1,5 +1,6 @@
 package app.orchard.tv.wallpaper
 
+import android.app.WallpaperManager
 import android.content.Context
 import android.os.Build
 import android.graphics.Bitmap
@@ -170,6 +171,39 @@ object Wallpapers {
 
     /** No screensaver chosen: it follows the wallpaper. */
     val screensaverFollows: Boolean get() = chosenScreensaver == null
+
+    /** 是否启用系统壁纸透底（由宿主的 SystemBarPrefs 同步写入；静态壁纸下同步至系统 ImageWallpaper 消除手势闪黑）。 */
+    var systemWallpaperPassthrough by mutableStateOf(true)
+
+    private const val PREF_SYNCED_WP_KEY = "synced_system_wp_key"
+
+    /** 将当前静态壁纸同步到系统 ImageWallpaper（仅在开启透底且壁纸变化时执行）。 */
+    fun syncCurrentToSystem() {
+        if (!started || !systemWallpaperPassthrough) return
+        if (moves() || isSource() || selectedId == AUTO) return
+        val bmp = backdrop?.asAndroidBitmap() ?: return
+        val key = bakedKey ?: selectedId
+        scope.launch(Dispatchers.IO) {
+            syncSystemWallpaper(key, bmp, force = true)
+        }
+    }
+
+    private fun syncSystemWallpaper(key: String, bmp: Bitmap, force: Boolean = false) {
+        if (!systemWallpaperPassthrough) return
+        if (!force && prefs.getString(PREF_SYNCED_WP_KEY, null) == key) return
+        runCatching {
+            val wm = WallpaperManager.getInstance(app)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+                wm.setBitmap(bmp, null, true, WallpaperManager.FLAG_SYSTEM)
+            } else {
+                @Suppress("DEPRECATION")
+                wm.setBitmap(bmp)
+            }
+            prefs.edit { putString(PREF_SYNCED_WP_KEY, key) }
+        }.onFailure {
+            Log.w(TAG, "syncSystemWallpaper failed: ${it.message}")
+        }
+    }
 
     /** The home backdrop for the selection, shading baked in; null while loading or in Auto. */
     var backdrop by mutableStateOf<ImageBitmap?>(null); private set
@@ -466,6 +500,12 @@ object Wallpapers {
             backdrop = bmp?.asImageBitmap()
             frosted = frost?.asImageBitmap()
             if (key != null && bmp != null && frost != null) saveBaked(key, bmp, frost)
+            // 静态壁纸模式：同步到系统 ImageWallpaper，配合 windowShowWallpaper 透底消除手势返回闪黑
+            val isStatic = wp != null && wp.kind != WallpaperKind.Live &&
+                wp.kind != WallpaperKind.Video && wp.kind != WallpaperKind.Source
+            if (isStatic && bmp != null && key != null && systemWallpaperPassthrough) {
+                withContext(Dispatchers.IO) { syncSystemWallpaper(key, bmp) }
+            }
         }
     }
 

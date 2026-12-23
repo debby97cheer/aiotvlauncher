@@ -47,9 +47,18 @@ object SystemBarPrefs {
 
     private const val PREF = "nexttv_system_bars"
     private const val KEY = "mode"
+    private const val KEY_WALLPAPER_PASSTHROUGH = "system_wallpaper_passthrough"
 
     /** 当前档位。用 Compose state 承载，设置页点一下立即驱动窗口重设。 */
     var mode by mutableStateOf(Mode.SHOW)
+        private set
+
+    /**
+     * 真·系统壁纸透底开关（默认开启）：
+     * 静态壁纸模式下应用层透明，直接透出系统 ImageWallpaper，彻底消除 Android 14 QuickStep
+     * 手势返回桌面时的闪黑与双壁纸缩放跳帧，并为 2GB 内存省下静态壁纸位图显存。
+     */
+    var wallpaperPassthrough by mutableStateOf(true)
         private set
 
     private var loaded = false
@@ -57,7 +66,10 @@ object SystemBarPrefs {
     /** 必须在主 Activity 的窗口初始化之前读回来，否则重启后又显示系统栏。 */
     fun init(context: Context) {
         if (loaded) return
-        mode = Mode.of(context.getSharedPreferences(PREF, Context.MODE_PRIVATE).getString(KEY, null))
+        val sp = context.getSharedPreferences(PREF, Context.MODE_PRIVATE)
+        mode = Mode.of(sp.getString(KEY, null))
+        wallpaperPassthrough = sp.getBoolean(KEY_WALLPAPER_PASSTHROUGH, true)
+        app.orchard.tv.wallpaper.Wallpapers.systemWallpaperPassthrough = wallpaperPassthrough
         loaded = true
     }
 
@@ -67,5 +79,17 @@ object SystemBarPrefs {
             .edit()
             .putString(KEY, value.name)
             .apply()
+    }
+
+    fun setWallpaperPassthrough(context: Context, enabled: Boolean) {
+        wallpaperPassthrough = enabled
+        app.orchard.tv.wallpaper.Wallpapers.systemWallpaperPassthrough = enabled
+        context.getSharedPreferences(PREF, Context.MODE_PRIVATE)
+            .edit()
+            .putBoolean(KEY_WALLPAPER_PASSTHROUGH, enabled)
+            .apply()
+        if (enabled) {
+            app.orchard.tv.wallpaper.Wallpapers.syncCurrentToSystem()
+        }
     }
 }

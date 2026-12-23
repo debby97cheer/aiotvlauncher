@@ -46,11 +46,18 @@ internal fun InterfaceModePage() {
     Column(Modifier.fillMaxWidth()) {
         // 手机 / 平板上系统状态栏会一直挂在顶部，画面被挤在中间。
         // 这一项按「本应用窗口」控制，随时能切回显示，不需要重启、不改动系统设置。
-        SectionLabel("系统状态栏")
+        SectionLabel("系统状态栏与壁纸透底")
         SettingRow(
             label = "系统状态栏 / 全屏显示",
             value = SystemBarPrefs.mode.label,
             onClick = { SystemBarPrefs.set(context, SystemBarPrefs.mode.next()) },
+        )
+        SettingRow(
+            label = "使用系统壁纸透底（消除手势闪屏）",
+            value = if (SystemBarPrefs.wallpaperPassthrough) "已开启（推荐）" else "已关闭",
+            onClick = {
+                SystemBarPrefs.setWallpaperPassthrough(context, !SystemBarPrefs.wallpaperPassthrough)
+            },
         )
         Spacer(Modifier.height(16.dp))
 
