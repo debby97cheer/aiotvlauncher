@@ -1,27 +1,27 @@
 {
-    "versionName":  "1.1.5",
-    "versionCode":  16,
-    "tag":  "v1.1.5",
-    "publishedAt":  "2026-12-23T11:34:49+08:00",
-    "changelog":  "1. 修复静态壁纸透底模式下应用层误绘纯黑底色的问题，真·透出系统 ImageWallpaper 并在冷启动首次自动同步当前静态壁纸；2. 完整包含 Android 14 QuickStep 壁纸透底、Edge-to-Edge 全屏透明导航栏、Direct Boot CE 存储守卫、Home 清单属性及切回应用 Tab 首行锁定修复。",
+    "versionName":  "1.1.6",
+    "versionCode":  17,
+    "tag":  "v1.1.6",
+    "publishedAt":  "2026-12-23T14:23:42+08:00",
+    "changelog":  "1. 同步上游 aerial-tv 至 v2.34（含小米儿童桌面返回修复、安卓 6 航拍壁纸断点续播、TCL/海尔/雷鸟机型适配、外置 ARC 音响音量与背光控制）；2. 修复带电池设备（平板/带屏音响）插 USB 或充电器时隐藏电量的问题，按真实电池电压/温度/电芯特征识别并在状态胶囊显示电量百分比与充电图标。",
     "apks":  {
                  "arm64-v8a":  {
-                                   "file":  "app_v1.1.5_arm64-v8a.apk",
-                                   "url":  "https://github.com/debby97cheer/aiotvlauncher/releases/download/v1.1.5/app_v1.1.5_arm64-v8a.apk",
-                                   "size":  27795848,
-                                   "sha256":  "c1fbd881700350c2f239ee6cb388383b058eac4e1fa91aa5aa78556381d95dc2"
+                                   "file":  "app_v1.1.6_arm64-v8a.apk",
+                                   "url":  "https://github.com/debby97cheer/aiotvlauncher/releases/download/v1.1.6/app_v1.1.6_arm64-v8a.apk",
+                                   "size":  27813264,
+                                   "sha256":  "216272acda5fcda3ad46107f6046ec2e9012e77e8434f4416ebe77128ed2f403"
                                },
                  "armeabi-v7a":  {
-                                     "file":  "app_v1.1.5_armeabi-v7a.apk",
-                                     "url":  "https://github.com/debby97cheer/aiotvlauncher/releases/download/v1.1.5/app_v1.1.5_armeabi-v7a.apk",
-                                     "size":  27156767,
-                                     "sha256":  "bddd54594385afc21ab30e832921635f1d4e00ca61291617c03524fc67fe3737"
+                                     "file":  "app_v1.1.6_armeabi-v7a.apk",
+                                     "url":  "https://github.com/debby97cheer/aiotvlauncher/releases/download/v1.1.6/app_v1.1.6_armeabi-v7a.apk",
+                                     "size":  27174184,
+                                     "sha256":  "58a4302e5dcac1136cae873e3f194d453aa14e1dd5cc56a71cac0068f8841192"
                                  },
                  "universal":  {
-                                   "file":  "app_v1.1.5_universal.apk",
-                                   "url":  "https://github.com/debby97cheer/aiotvlauncher/releases/download/v1.1.5/app_v1.1.5_universal.apk",
-                                   "size":  40017057,
-                                   "sha256":  "2fe698fccec3b3c61851364b1bf48e233ccce1cfad5dc5d74098ea4f55c7ce28"
+                                   "file":  "app_v1.1.6_universal.apk",
+                                   "url":  "https://github.com/debby97cheer/aiotvlauncher/releases/download/v1.1.6/app_v1.1.6_universal.apk",
+                                   "size":  40034485,
+                                   "sha256":  "931b2fc8cb204eaba465281b4f166194ab7193bd7afa0a7e70e59d557654d543"
                                }
              }
 }
