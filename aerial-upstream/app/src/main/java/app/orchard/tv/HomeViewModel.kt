@@ -4,8 +4,8 @@ import android.app.Application
 import android.os.Build
 import android.os.SystemClock
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
@@ -139,6 +139,9 @@ class HomeViewModel(app: Application) : AndroidViewModel(app) {
      */
     private val brightnessSteps = Channel<Int>(Channel.CONFLATED)
 
+    /** Pending non-XGIMI brightness step directions (+1 / -1), executed off the main thread. */
+    private val panelBrightnessSteps = Channel<Int>(Channel.UNLIMITED)
+
     /** XGIMI's light engine steps its own levels; every other TV steps the panel in percent. */
     private val xgimiBrightness by lazy { SystemProbe.hasXgimiBrightness }
 
@@ -177,8 +180,7 @@ class HomeViewModel(app: Application) : AndroidViewModel(app) {
     /** Aerial's screensaver is up (see MainActivity's idle timer). */
     var screensaverVisible by mutableStateOf(false)
     val screensaverSkips = ScreensaverSkips()
-
-    /** 首页头部（时钟与同层桌面小组件）随应用列表上滑收起的同步透明度（1→0）与滚动像素。 */
+    /** 桌面时钟区域随应用网格上滚同步隐藏的透明度与位移（供同层桌面小组件联动）。 */
     var headerAlpha by mutableFloatStateOf(1f)
     var headerScrollPx by mutableFloatStateOf(0f)
 
@@ -211,6 +213,14 @@ class HomeViewModel(app: Application) : AndroidViewModel(app) {
         // and doing the HAL call on the key's own thread left the row lagging behind the picture.
         viewModelScope.launch(Dispatchers.Default) {
             for (level in brightnessSteps) SystemProbe.setXgimiBrightnessLevel(level)
+        }
+        viewModelScope.launch(Dispatchers.Default) {
+            for (dir in panelBrightnessSteps) {
+                val updated = Brightness.adjust(context, dir)
+                withContext(Dispatchers.Main) {
+                    if (updated != null) brightness = updated
+                }
+            }
         }
         // A tile picture set or removed from the phone page.
         CustomIcons.onChange(customIconsChanged)
@@ -271,23 +281,10 @@ class HomeViewModel(app: Application) : AndroidViewModel(app) {
      * send no broadcast Aerial hears: it listens only while started. Catch up when Home comes back
      * (issue #55). Before Android 8 there is no change counter; the reload is cheap, tiles are cached.
      */
-    private var pkgCheckJob: Job? = null
-
     fun reloadIfPackagesChanged() {
         if (!loaded) return
-        if (Build.VERSION.SDK_INT < 26) {
-            reload()
-            return
-        }
-        // PackageManager.getChangedPackages 是同步 Binder IPC，绝不在主线程 ON_RESUME 里直接调用，
-        // 避免电视长时间息屏唤醒瞬间 PackageManagerService 繁忙引发 ANR。
-        pkgCheckJob?.cancel()
-        pkgCheckJob = viewModelScope.launch {
-            val changed = withContext(Dispatchers.Default) {
-                runCatching { context.packageManager.getChangedPackages(packagesSeen) != null }.getOrDefault(false)
-            }
-            if (changed) reload()
-        }
+        if (Build.VERSION.SDK_INT >= 26 && context.packageManager.getChangedPackages(packagesSeen) == null) return
+        reload()
     }
 
     fun reload() {
@@ -310,24 +307,15 @@ class HomeViewModel(app: Application) : AndroidViewModel(app) {
             val now = SystemClock.uptimeMillis()
             DiagLog.i("${all.size} apps in ${now - started} ms (wait ${from - started}, queries ${queried - from}, " +
                 "tiles ${done - queried}, main ${now - done})")
-            // 先把已就绪的应用宫格立即排布上屏，不再被耗时的 OEM 输入源/USB 探测阻塞首屏显示；
-            // 输入源探测完成后异步合入再轻量重排。
+            sources = probing.await()
             arrange()
             prepareFaces()
             val wasLoaded = loaded
             if (!wasLoaded) {
-                DiagLog.i("Home loaded: ${apps.size} tiles, ${SystemClock.uptimeMillis() - started} ms")
+                DiagLog.i("Home loaded: ${apps.size} tiles, ${sources.size} inputs, ${SystemClock.uptimeMillis() - started} ms")
                 catchUpAfterBoot()
             }
             loaded = true
-            viewModelScope.launch {
-                val probed = runCatching { probing.await() }.getOrDefault(emptyList())
-                if (probed != sources) {
-                    sources = probed
-                    arrange()
-                    DiagLog.i("Inputs ready: ${sources.size} inputs in ${SystemClock.uptimeMillis() - started} ms")
-                }
-            }
             // Counted from this load's own list: a second Home (the guard starting MainActivity
             // again just after a cold start, Xiaomi MiTV-MFTR0) loads at the same time, and a count
             // kept in AppCatalog was cleared by the other one's second pass, leaving this Home's
@@ -586,29 +574,34 @@ class HomeViewModel(app: Application) : AndroidViewModel(app) {
     fun refreshSystem() {
         viewModelScope.launch {
             val ctx = context
-            val (n, v, s) = withContext(Dispatchers.Default) {
-                Triple(SystemProbe.network(ctx), SystemProbe.volume(ctx), SystemProbe.sources(ctx))
-            }
-            // 先把网络、音量、信号源和桌面状态立刻落 UI，再带超时读亮度：
-            // 小米电视长待机后 TvService Binder 可能暂时无响应，不能让它阻塞其余状态刷新。
-            network = n; volume = v
+            // Brightness off the main thread too: on MiTV without picture_backlight its first read
+            // probes the panel over binder (MitvPanel.usable).
+            val s = withContext(Dispatchers.Default) { SystemProbe.sources(ctx) }
+            // Home status before the brightness, apart from it: a brightness read that waits on a
+            // vendor binder must not keep the panel saying "not the default home" (issue #892).
+            homeStatus = withContext(Dispatchers.Default) { SystemProbe.homeStatus(ctx) }
+            val level = withContext(Dispatchers.Default) { Brightness.level(ctx) }
+            // The network and the volume read now, not before the reads above: a change they
+            // announce while those reads ran set the newer state (refreshNetwork, refreshVolume),
+            // and the older one read before them came in after it.
+            // Sony BRAVIA VH21 (Android 12) unmutes music some time after waking, with no volume
+            // change, and Control Center said muted for as long as Aerial stayed in front while
+            // dumpsys said "Muted: false" (issue #1530, the reporter's 20 s log).
+            // Xiaomi MiTV4-ANSM0 (Android 6) on a cable from power-on: its network callback came
+            // two seconds after Home resumed, while the apps were still loading, and the status
+            // pill showed offline until another app had been opened (issue #1889, the reporter's
+            // log). With no picture_backlight there, the brightness read probes the panel over
+            // binder, and the inputs go through Xiaomi's player: both can take that long at boot.
+            network = SystemProbe.network(ctx)
+            volume = SystemProbe.volume(ctx)
+            // TvSource holds an Intent, which has no value equality; compare what a tile shows.
+            // The route too: a corrected Xiaomi source id changes nothing a tile shows.
             fun shown(list: List<TvSource>) = list.map { listOf(it.id, it.label, it.deviceName, it.intent.toUri(0)) }
             if (shown(s) != shown(sources)) { sources = s; arrange() } else sources = s
-            homeStatus = withContext(Dispatchers.Default) { SystemProbe.homeStatus(ctx) }
-            val level = kotlinx.coroutines.withTimeoutOrNull(2_000L) {
-                withContext(Dispatchers.Default) { Brightness.level(ctx) }
-            }
-            if (level != null) brightness = level
+            brightness = level
         }
     }
 
-    /**
-     * What Control Center shows that changes while it is open with nothing to tell us: whether Home
-     * Guard is bound (it binds a few seconds after Aerial starts, and the panel kept showing "not the
-     * default home screen" until it was opened again) and the brightness, if something else sets it.
-     * The volume and the network have broadcasts of their own (refreshSystem, refreshNetwork), and the
-     * input list is not rebuilt here. Assigning equal values redraws nothing.
-     */
     /**
      * Inputs again, for the inputs page while it lists none. Skyworth skyT963 (1AA46_V58FP,
      * Android 9) fills its source list some 30 s after boot, after Aerial has loaded and while it
@@ -627,7 +620,19 @@ class HomeViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    /**
+     * What Control Center shows that changes while it is open with nothing to tell us: whether Home
+     * Guard is bound (it binds a few seconds after Aerial starts, and the panel kept showing "not the
+     * default home screen" until it was opened again) and the brightness, if something else sets it.
+     * The network has a callback of its own, and the input list is not rebuilt here. Assigning equal
+     * values redraws nothing.
+     *
+     * The volume too, though it has broadcasts: one missed or overtaken left the row wrong until a
+     * volume key, and opening Control Center again did not mend it (issue #1530: muted shown on a
+     * Sony whose music had been unmuted for minutes). Three binder reads, so on the main thread.
+     */
     fun refreshPanel() {
+        volume = SystemProbe.volume(context)
         viewModelScope.launch {
             val ctx = context
             homeStatus = withContext(Dispatchers.Default) { SystemProbe.homeStatus(ctx) }
@@ -654,18 +659,7 @@ class HomeViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    private var networkJob: Job? = null
-
-    /** 异步刷新网络状态：避免电视息屏唤醒时 ConnectivityService / WifiService 同步 Binder 阻塞主线程。 */
-    fun refreshNetwork() {
-        networkJob?.cancel()
-        networkJob = viewModelScope.launch {
-            val n = withContext(Dispatchers.Default) {
-                runCatching { SystemProbe.network(context) }.getOrElse { network }
-            }
-            network = n
-        }
-    }
+    fun refreshNetwork() { network = SystemProbe.network(context) }
 
     /**
      * For the volume broadcast, one per step. It used to run refreshSystem, which read the level,
@@ -693,7 +687,8 @@ class HomeViewModel(app: Application) : AndroidViewModel(app) {
             brightnessSteps.trySend(Math.round(next * SystemProbe.xgimiBrightnessMax))
             return
         }
-        brightness = Brightness.adjust(context, direction)
+        brightnessActedAt = SystemClock.elapsedRealtime()
+        panelBrightnessSteps.trySend(direction)
     }
 
     fun toggleMute() {

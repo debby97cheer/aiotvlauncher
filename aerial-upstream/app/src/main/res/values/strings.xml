@@ -336,6 +336,7 @@
     <string name="ss_sleep">Standby</string>
     <string name="ss_sleep_hint">No screensaver: when the time comes, the TV goes to standby, as with its power button. Many TVs then wake only with the power button.</string>
     <string name="cc_update_to">Update to %1$s</string>
+    <string name="cc_volume_external_arc">External · ARC</string>
     <!-- 时钟位置与自由微调（本项目定制） -->
     <string name="st_clock_pos">Clock Position</string>
     <string name="st_clock_pos_hint">Moves the time, date and weather together, and keeps the choice. The app grid stays as it is.</string>

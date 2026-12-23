@@ -82,40 +82,11 @@ fun Modifier.liquidGlass(corner: Dp, bottomCorners: Boolean = true, seeThroughFi
     // in the app (Wallpapers.filmFrost), over the picture's, which may be another shot.
     val latest = (if (Wallpapers.moves() && Wallpapers.filmGlassless) Wallpapers.filmFrost ?: Wallpapers.frosted else Wallpapers.frosted)
         .takeIf { Wallpapers.backdrop != null }
-    val shape = remember(corner, bottomCorners) {
-        if (bottomCorners) RoundedCornerShape(corner) else RoundedCornerShape(topStart = corner, topEnd = corner)
-    }
-    if (AerialSettings.lite) {
-        val fill = when {
-            solid -> if (seeThroughFilm) FilmGlass else FilmPanel
-            latest == null -> Palette.Glass
-            else -> liteGlass(latest)
-        }
-        return@composed this
-            .clip(shape)
-            .drawWithCache {
-                val radius = corner.toPx()
-                val rimColor = Color.White.copy(alpha = 0.18f)
-                val rimPx = 1.dp.toPx()
-                val rimStroke = androidx.compose.ui.graphics.drawscope.Stroke(width = rimPx)
-                onDrawBehind {
-                    drawRect(fill)
-                    if (bottomCorners) {
-                        drawRoundRect(
-                            color = rimColor,
-                            cornerRadius = androidx.compose.ui.geometry.CornerRadius(radius, radius),
-                            style = rimStroke,
-                        )
-                    } else {
-                        drawLine(rimColor, Offset(radius, 0.5f), Offset(size.width - radius, 0.5f), strokeWidth = rimPx)
-                    }
-                }
-            }
-    }
     val held = remember(Wallpapers.selectedId, latest == null) { latest }
     val (frost, under, swap) = rememberFrostSwap(held)
     var at by remember { mutableStateOf(Offset.Zero) }
     var root by remember { mutableStateOf(IntSize.Zero) }
+    val shape = if (bottomCorners) RoundedCornerShape(corner) else RoundedCornerShape(topStart = corner, topEnd = corner)
     this
         .onGloballyPositioned { c ->
             at = c.positionInRoot()
@@ -172,9 +143,9 @@ fun Modifier.liquidGlass(corner: Dp, bottomCorners: Boolean = true, seeThroughFi
                         // and before Android 9 hardware drawing cannot compose two bitmaps.
                         glass.record(this, layoutDirection, IntSize(w, h)) {
                             drawImage(flat, dstSize = IntSize(w, h))
-                            if (underShader != null && under != null && t < 1f) {
+                            if (underShader != null && t < 1f) {
                                 // A new frosted picture fades in over the old within the outline.
-                                place(underShader, under)
+                                place(underShader, under!!)
                                 drawRect(ShaderBrush(underShader), colorFilter = PanelTint, blendMode = BlendMode.SrcIn)
                                 drawRect(brush, alpha = t, colorFilter = PanelTint, blendMode = BlendMode.SrcAtop)
                             } else {
@@ -270,9 +241,13 @@ private fun liteGlass(frost: ImageBitmap): Color = synchronized(liteColors) {
     liteColors.getOrPut(frost) {
         val small = android.graphics.Bitmap.createScaledBitmap(frost.asAndroidBitmap(), 16, 9, true)
         var r = 0f; var g = 0f; var b = 0f
-        for (y in 0 until 9) for (x in 0 until 16) {
-            val c = small.getPixel(x, y)
-            r += android.graphics.Color.red(c); g += android.graphics.Color.green(c); b += android.graphics.Color.blue(c)
+        try {
+            for (y in 0 until 9) for (x in 0 until 16) {
+                val c = small.getPixel(x, y)
+                r += android.graphics.Color.red(c); g += android.graphics.Color.green(c); b += android.graphics.Color.blue(c)
+            }
+        } finally {
+            if (small !== frost.asAndroidBitmap()) small.recycle()
         }
         fun dim(sum: Float) = ((sum / 144f) * 0.48f + 14f).coerceIn(0f, 255f) / 255f
         Color(dim(r), dim(g), dim(b))

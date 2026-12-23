@@ -25,8 +25,8 @@ android {
         // 注意：控制中心右下角显示的 "Aerial x.yz" 就是这里（Updates.current 取 - 之前的部分），
         // 跟 aerial-upstream 里那份 build.gradle.kts 的 versionName 是两回事 ——
         // 那个文件不参与 :aerial-home 的构建，只在阅读时作为「跟随的上游版本」记号。
-        buildConfigField("String", "VERSION_NAME", "\"2.22-aerial\"")
-        buildConfigField("int", "VERSION_CODE", "174")
+        buildConfigField("String", "VERSION_NAME", "\"2.34-aerial\"")
+        buildConfigField("int", "VERSION_CODE", "234")
         buildConfigField("String", "FLAVOR", "\"standard\"")
         buildConfigField("boolean", "DIAG", "false")
         consumerProguardFiles("../aerial-upstream/app/proguard-rules.pro")

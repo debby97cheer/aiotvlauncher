@@ -19,7 +19,6 @@ import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
-import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
@@ -57,6 +56,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.ShaderBrush
+import app.orchard.tv.ui.components.frozenDisplay
 import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.graphics.asAndroidPath
 import androidx.compose.ui.graphics.asImageBitmap
@@ -203,13 +203,13 @@ fun AppTile(
     )
     val liftState = animateFloatAsState(
         targetValue = if (focused || moving) 1f else 0f,
-        animationSpec = if (reduced) snap() else spring(dampingRatio = 1f, stiffness = 380f),
+        animationSpec = spring(dampingRatio = 1f, stiffness = 380f),
         label = "tile-lift",
     )
     val lift by liftState
     val ringState = animateFloatAsState(
         targetValue = if (AerialSettings.focusStyle == FocusStyle.HighContrast) 1f else 0f,
-        animationSpec = if (reduced) snap() else tween(200, easing = Motion.EaseOut),
+        animationSpec = tween(200, easing = Motion.EaseOut),
         label = "tile-ring",
     )
     val ring by ringState
@@ -217,7 +217,7 @@ fun AppTile(
     // never shows two frames at once. It grows out from the tile's edge to its place.
     val ringInState = animateFloatAsState(
         targetValue = if (focused || moving) 1f else 0f,
-        animationSpec = if (reduced) snap() else if (focused || moving) spring(dampingRatio = 1f, stiffness = 700f) else spring(dampingRatio = 1f, stiffness = 2400f),
+        animationSpec = if (focused || moving) spring(dampingRatio = 1f, stiffness = 700f) else spring(dampingRatio = 1f, stiffness = 2400f),
         label = "tile-ring-in",
     )
     val ringIn by ringInState
@@ -278,7 +278,6 @@ fun AppTile(
                 translate(-shadow.ext, -shadow.ext) { drawImage(shadow.image) }
             }
         }
-        val tileClipShape = remember { RoundedCornerShape(Corner) }
         Box(
             Modifier
                 .size(width, height)
@@ -290,19 +289,17 @@ fun AppTile(
                     // screensaver entries: 49 janky frames with the buffers, 27 without). The logo
                     // over the plate lets a little of it through meanwhile, unseen in a fade that short.
                     compositingStrategy = CompositingStrategy.ModulateAlpha
-                    if (!reduced || moving) {
-                        zoom(scale)
-                        rotationY = leanY.value
-                        rotationX = leanX.value
-                        rotationZ = wobble?.value ?: 0f
-                        translationX = push.value.x
-                        translationY = push.value.y
-                        cameraDistance = 14f * density
-                        // The plain rounded rect holds the continuous outline the tile draws itself,
-                        // and the hardware clips to it for free.
-                        shape = tileClipShape
-                        clip = true
-                    }
+                    zoom(scale)
+                    rotationY = leanY.value
+                    rotationX = leanX.value
+                    rotationZ = wobble?.value ?: 0f
+                    translationX = push.value.x
+                    translationY = push.value.y
+                    cameraDistance = 14f * density
+                    // The plain rounded rect holds the continuous outline the tile draws itself,
+                    // and the hardware clips to it for free.
+                    shape = RoundedCornerShape(Corner)
+                    clip = true
                 }
                 .focusRequester(focusRequester)
                 .onFocusChanged {
@@ -438,10 +435,12 @@ fun AppTile(
                 fun face(fw: Int, fh: Int): ImageBitmap? = TileFaces.ready(art.back, fw, fh)
                     ?: if (TileFaces.background) null
                     else TileFaces.face(art.back, fw, fh, Corner.toPx() * fw / w, 0.5.dp.toPx() * fw / w)
-                val isLite = AerialSettings.lite
-                val shape = if (isLite) null else BitmapShader(smoothMask(w, h, Corner.toPx()), Shader.TileMode.CLAMP, Shader.TileMode.CLAMP)
+                val shape = BitmapShader(smoothMask(w, h, Corner.toPx()), Shader.TileMode.CLAMP, Shader.TileMode.CLAMP)
                     .apply { setLocalMatrix(Matrix().apply { setScale(size.width / w, size.height / h) }) }
                 val rim = tileRim(w, h, Corner.toPx(), 0.5.dp.toPx())
+                var lastGlintLift = -1f
+                var lastGlintLean = Float.NaN
+                var cachedGlint: ShaderBrush? = null
                 onDrawBehind {
                     // Plate and logo are placed in the face's pixels; at focus the zoom undoes the scale.
                     val lifted = scale > (1f + FOCUSED_SCALE) / 2f
@@ -476,14 +475,22 @@ fun AppTile(
                             )
                         }
                     }
-                    if (lift > 0.01f && !lite && shape != null) {
+                    if (lift > 0.01f && !lite) {
                         // Light from above: a soft sheen across the top, brighter where the tile leans toward it.
-                        val glintX = size.width * (0.3f + leanY.value / 7f * 0.25f)
-                        val glint = RadialGradient(
-                            glintX, -size.height * 0.25f, size.width * 0.75f,
-                            Color.White.copy(alpha = 0.28f * lift).toArgb(), Color.Transparent.toArgb(), Shader.TileMode.CLAMP,
-                        )
-                        drawRect(ShaderBrush(ComposeShader(glint, shape, PorterDuff.Mode.DST_IN)), blendMode = BlendMode.Screen)
+                        val lean = leanY.value
+                        val brush = cachedGlint.takeIf { lift == lastGlintLift && lean == lastGlintLean } ?: run {
+                            val glintX = size.width * (0.3f + lean / 7f * 0.25f)
+                            val glint = RadialGradient(
+                                glintX, -size.height * 0.25f, size.width * 0.75f,
+                                Color.White.copy(alpha = 0.28f * lift).toArgb(), Color.Transparent.toArgb(), Shader.TileMode.CLAMP,
+                            )
+                            ShaderBrush(ComposeShader(glint, shape, PorterDuff.Mode.DST_IN)).also {
+                                lastGlintLift = lift
+                                lastGlintLean = lean
+                                cachedGlint = it
+                            }
+                        }
+                        drawRect(brush, blendMode = BlendMode.Screen)
                     }
                     // A focused tile's rim catches a little more light.
                     if (lift > 0.01f) drawImage(rim, dstSize = full, alpha = 0.08f * lift)
@@ -523,35 +530,30 @@ fun AppTile(
             }
         }
 
-        val showNameNow = showName && DiagLayers.shows("names") &&
-            (AerialSettings.showAllNames || focused || moving || (!reduced && liftState.value > 0.01f))
-        if (showNameNow) {
-            val nameShadow = remember { Shadow(Color.Black.copy(alpha = 0.6f), blurRadius = 8f) }
-            BasicText(
-                text = app.label,
-                style = Type.Headline.copy(
-                    textAlign = TextAlign.Center,
-                    // Names sit on the wallpaper; a soft shadow keeps them readable over bright photos.
-                    shadow = if (reduced) null else nameShadow,
-                ),
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier
-                    .align(Alignment.TopCenter)
-                    .offset(y = height + 10.dp)
-                    .requiredSize(width + 36.dp, 24.dp)
-                    .graphicsLayer {
-                        // Only the focused app shows its name. With every name shown, the others stay a
-                        // little dimmer than the focused one.
-                        alpha = (if (AerialSettings.showAllNames) 0.7f + 0.3f * lift else lift) * opacity()
-                        // Keep the shadow outside the text bounds when the name is dimmed or fading.
-                        compositingStrategy = CompositingStrategy.ModulateAlpha
-                        // Sits just under the lifted tile, and rises into place as it appears.
-                        translationY = height.toPx() * (scale - 1f) / 2f - (1f - lift) * 6.dp.toPx() +
-                            if (nameOnPlate) 0f else ring * ringIn * (RingGap + RingWidth).toPx() * scale
-                    },
-            )
-        }
+        if (showName && DiagLayers.shows("names")) BasicText(
+            text = app.label,
+            style = Type.Headline.copy(
+                textAlign = TextAlign.Center,
+                // Names sit on the wallpaper; a soft shadow keeps them readable over bright photos.
+                shadow = Shadow(Color.Black.copy(alpha = 0.6f), blurRadius = 8f),
+            ),
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier
+                .align(Alignment.TopCenter)
+                .offset(y = height + 10.dp)
+                .requiredSize(width + 36.dp, 24.dp)
+                .graphicsLayer {
+                    // Only the focused app shows its name. With every name shown, the others stay a
+                    // little dimmer than the focused one.
+                    alpha = (if (AerialSettings.showAllNames) 0.7f + 0.3f * lift else lift) * opacity()
+                    // Keep the shadow outside the text bounds when the name is dimmed or fading.
+                    compositingStrategy = CompositingStrategy.ModulateAlpha
+                    // Sits just under the lifted tile, and rises into place as it appears.
+                    translationY = height.toPx() * (scale - 1f) / 2f - (1f - lift) * 6.dp.toPx() +
+                        if (nameOnPlate) 0f else ring * ringIn * (RingGap + RingWidth).toPx() * scale
+                },
+        )
     }
 }
 
@@ -668,7 +670,7 @@ private fun tileFace(back: ImageBitmap, w: Int, h: Int, radius: Float, rimWidth:
         drawPath(smoothRectPath(Rect(0f, 0f, w.toFloat(), h.toFloat()), radius).asAndroidPath(), fill)
         drawBitmap(tileRim(w, h, radius, rimWidth, RIM_AT_REST).asAndroidBitmap(), 0f, 0f, null)
     }
-    return bitmap.frozen().asImageBitmap()
+    return bitmap.frozenDisplay().asImageBitmap()
 }
 
 /** The tile's rim: a hairline just inside its continuous outline, white at [alpha] on clear. */
@@ -699,7 +701,7 @@ private fun tileShadow(w: Int, h: Int, corner: Float, blur: Float): TileShadow =
             },
         )
     }
-    TileShadow(bitmap.frozen().asImageBitmap(), ext)
+    TileShadow(bitmap.frozenDisplay().asImageBitmap(), ext)
 }
 
 /** The high-contrast frame at its full gap; [ext] px of the picture lie outside the tile on each side. */
@@ -733,5 +735,5 @@ private fun ringFrame(w: Int, h: Int, corner: Float, gap: Float, width: Float, d
         })
         // A thin inner line of light, the glass's thickness.
         canvas.drawPath(around(out - width / 2 - 0.75f * dp), line(dp, Color.White.copy(alpha = 0.35f)))
-        RingFrame(bitmap.frozen().asImageBitmap(), ext)
+        RingFrame(bitmap.frozenDisplay().asImageBitmap(), ext)
     }

@@ -71,36 +71,12 @@ object AerialFormats {
     }
 
     /**
-     * 平板/手机及 OPPO/一加/真我 ColorOS (Android 14+) 的 SurfaceFlinger 取色与 BLAST 合成层
-     * 在 4K HEVC 动态壁纸下极易出现 21/22 缓冲槽占满超时与同步 draw fence 等待，导致界面假死卡顿。
-     * Auto 模式下这类设备默认选用 1080p H.264 航拍壁纸（画质清晰且显存带宽降低 75%）；
-     * 若用户手动在壁纸设置里指定 4K 仍尊重手动选择。
-     */
-    internal fun preferHdWallpaper(
-        isTv: Boolean,
-        manufacturer: String = Build.MANUFACTURER.orEmpty(),
-        brand: String = Build.BRAND.orEmpty(),
-        sdkInt: Int = Build.VERSION.SDK_INT,
-    ): Boolean {
-        if (!isTv) return true
-        val vendor = "$manufacturer $brand".lowercase(Locale.ROOT)
-        val isOplus = "oppo" in vendor || "oneplus" in vendor || "realme" in vendor
-        return isOplus && sdkInt >= 34
-    }
-
-    /**
      * What the aerial wallpaper plays: as chosen, but never Dolby Vision. A TV in Dolby Vision mode
      * shows the tiles over the film with Dolby's picture settings. A screensaver that carries the
      * wallpaper's film on plays this too (Screensaver), so the two are one, with no switch.
      */
-    fun forWallpaper(context: Context): AerialQuality {
-        val chosen = AerialSettings.aerialQuality
-        if (chosen == AerialQuality.Auto) {
-            val isTv = context.packageManager.hasSystemFeature(android.content.pm.PackageManager.FEATURE_LEANBACK)
-            if (preferHdWallpaper(isTv)) return AerialQuality.Hd
-        }
-        return resolve(context, chosen).let { if (it == AerialQuality.DolbyVision) AerialQuality.Uhd else it }
-    }
+    fun forWallpaper(context: Context): AerialQuality =
+        resolve(context, AerialSettings.aerialQuality).let { if (it == AerialQuality.DolbyVision) AerialQuality.Uhd else it }
 
     /**
      * Whether a screensaver of aerials over the aerial wallpaper carries the wallpaper's film on, in
