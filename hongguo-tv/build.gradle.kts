@@ -62,7 +62,7 @@ dependencies {
     implementation("androidx.recyclerview:recyclerview:1.3.2")
     implementation("com.google.zxing:core:3.5.3")
     implementation("com.squareup.okhttp3:okhttp:5.0.0")
-    implementation(project(":hongguo-core")) {
+    api(project(":hongguo-core")) {
         exclude(group = "org.json")
     }
     implementation("androidx.media3:media3-exoplayer:1.8.1")

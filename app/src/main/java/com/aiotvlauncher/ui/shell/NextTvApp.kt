@@ -818,6 +818,32 @@ fun NextTvApp() {
                                 // 短剧收藏存的是 drama:<series_id>，采集站里根本没有这些剧，
                                 // 让它走影视页的「按标题搜片源」只会空转卡在加载层。
                                 // 这里直接解析分集 + 取流，播放器自带连播队列。
+                                item.id.startsWith("hongguo:") -> {
+                                    val sid = item.id.removePrefix("hongguo:")
+                                    directPlayScope.launch {
+                                        val hist = runCatching {
+                                            com.aiotvlauncher.data.db.LibraryStore.progress(item.id)
+                                        }.getOrNull()
+                                        val epIdx = (hist?.episodeIndex ?: 0).coerceAtLeast(0)
+                                        val r = com.aiotvlauncher.feature.hongguo.HongguoEngine.playFromLibrary(
+                                            context = appContext,
+                                            seriesId = sid,
+                                            title = item.name,
+                                            cover = item.pic,
+                                            episodeIndex = epIdx,
+                                            resumeMs = hist?.positionMs ?: 0L,
+                                        )
+                                        r.exceptionOrNull()?.let { e ->
+                                            kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) {
+                                                android.widget.Toast.makeText(
+                                                    appContext,
+                                                    "直接播放失败：${e.message ?: "未知原因"}",
+                                                    android.widget.Toast.LENGTH_LONG,
+                                                ).show()
+                                            }
+                                        }
+                                    }
+                                }
                                 item.id.startsWith("drama:") -> {
                                     val sid = item.id.removePrefix("drama:")
                                     directPlayScope.launch {
