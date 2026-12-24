@@ -1,27 +1,27 @@
 {
-    "versionName":  "1.1.9",
-    "versionCode":  20,
-    "tag":  "v1.1.9",
-    "publishedAt":  "2026-12-24T16:20:44+08:00",
-    "changelog":  "1. 修复红果 Tab 空列表下 scrollToItem 协程挂起导致无法加载的问题并优化遥控器下移焦点；2. 播放器起播页新增实时诊断日志（节点域名/实时网速/耗时/换源提示）；3. 阅读 Tab 小说与漫画阅读器全面适配触屏点击翻页、双击缩放与单击唤出菜单；4. 修复 Aniyomi 扩展 Hoster.getVideoList 缺失导致的扩展报错。",
+    "versionName":  "1.1.10",
+    "versionCode":  21,
+    "tag":  "v1.1.10",
+    "publishedAt":  "2026-12-24T16:48:29+08:00",
+    "changelog":  "修复 Aniyomi 新版扩展 Hoster 两段式取流（NoSuchMethodError / UnsupportedOperationException）",
     "apks":  {
                  "arm64-v8a":  {
-                                   "file":  "app_v1.1.9_arm64-v8a.apk",
-                                   "url":  "https://github.com/debby97cheer/aiotvlauncher/releases/download/v1.1.9/app_v1.1.9_arm64-v8a.apk",
-                                   "size":  27176299,
-                                   "sha256":  "54dccba4790fbfd0e9ab7e40db791e5c2221af548cca13e253d6a458c0266e48"
+                                   "file":  "app_v1.1.10_arm64-v8a.apk",
+                                   "url":  "https://github.com/debby97cheer/aiotvlauncher/releases/download/v1.1.10/app_v1.1.10_arm64-v8a.apk",
+                                   "size":  27177221,
+                                   "sha256":  "0c59b038af7708096f14c216c2a1db6c7bfa77242385c09cedc0c52e23ff82e0"
                                },
                  "armeabi-v7a":  {
-                                     "file":  "app_v1.1.9_armeabi-v7a.apk",
-                                     "url":  "https://github.com/debby97cheer/aiotvlauncher/releases/download/v1.1.9/app_v1.1.9_armeabi-v7a.apk",
-                                     "size":  26537214,
-                                     "sha256":  "de5c7bf267d1a222a68d3d54bcb32f0e70fc37d615b53b406279c581f3cd32a9"
+                                     "file":  "app_v1.1.10_armeabi-v7a.apk",
+                                     "url":  "https://github.com/debby97cheer/aiotvlauncher/releases/download/v1.1.10/app_v1.1.10_armeabi-v7a.apk",
+                                     "size":  26538136,
+                                     "sha256":  "55051fb6673482a3ba575c1b5bf4924ec9309dbb02488d8a16535b0e85479259"
                                  },
                  "universal":  {
-                                   "file":  "app_v1.1.9_universal.apk",
-                                   "url":  "https://github.com/debby97cheer/aiotvlauncher/releases/download/v1.1.9/app_v1.1.9_universal.apk",
-                                   "size":  39397564,
-                                   "sha256":  "db8702004e4475f14216c05a0b016245ebf227a3d2a3c4ee128ab6ffee841505"
+                                   "file":  "app_v1.1.10_universal.apk",
+                                   "url":  "https://github.com/debby97cheer/aiotvlauncher/releases/download/v1.1.10/app_v1.1.10_universal.apk",
+                                   "size":  39398472,
+                                   "sha256":  "164b8cbb9bf6bc2c38fa526ea6f80e68a9ef23b7c52ef190a0071d0c07d0594f"
                                }
              }
 }
