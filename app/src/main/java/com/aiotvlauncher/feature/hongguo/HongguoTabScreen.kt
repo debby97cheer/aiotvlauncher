@@ -172,7 +172,7 @@ fun HongguoTabScreen(
     var page by remember { mutableIntStateOf(1) }
     var discoveryCursor by remember { mutableStateOf<DiscoveryCursor?>(null) }
     var hasMore by remember { mutableStateOf(true) }
-    var loading by remember { mutableStateOf(false) }
+    var loading by remember { mutableStateOf(true) }
     var loadingMore by remember { mutableStateOf(false) }
     var errorMsg by remember { mutableStateOf<String?>(null) }
     var refreshNonce by remember { mutableIntStateOf(0) }
@@ -306,6 +306,8 @@ fun HongguoTabScreen(
             discoveryCursor = nextCursor
             errorMsg = null
         } catch (e: Throwable) {
+            if (e is kotlinx.coroutines.CancellationException) throw e
+            com.aiotvlauncher.data.diag.LogFacade.w("HongguoUI", "拉取红果片单失败：${e.message}", e)
             if (reset) {
                 errorMsg = e.message?.takeIf { it.isNotBlank() } ?: "加载红果片单失败，请稍后重试"
             }
@@ -315,9 +317,12 @@ fun HongguoTabScreen(
         }
     }
 
-    // 切换榜单 / 搜索词 / 筛选条件时重置并拉第 1 页
+    // 切换榜单 / 搜索词 / 筛选条件时重置并拉第 1 页：
+    // 仅在已有列表（LazyVerticalGrid 已挂载）时才 scrollToItem(0)，避免空列表下永久挂起阻塞 fetchPage。
     LaunchedEffect(channel, searchMode, searchQuery, filterActive, appliedSelection, refreshNonce) {
-        gridState.scrollToItem(0)
+        if (items.isNotEmpty()) {
+            runCatching { gridState.scrollToItem(0) }
+        }
         fetchPage(targetPage = 1, reset = true)
     }
 
