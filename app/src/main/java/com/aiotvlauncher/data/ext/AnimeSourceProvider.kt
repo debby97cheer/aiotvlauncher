@@ -257,10 +257,44 @@ class AnimeSourceProvider(private val handle: ExtensionLoader.Handle) : SourcePr
         if (ep.name.isBlank()) ep.name = entry.title
 
         val videoCall = runCatching { call("getVideoList", ep) }
-        val videoFailure = videoCall.exceptionOrNull()
-        val list = videoCall.getOrNull()
+        var videoFailure = videoCall.exceptionOrNull()
+        var list = videoCall.getOrNull()
             ?.let { (it as? List<*>)?.toList().orEmpty() }
             .orEmpty()
+        // 新版 Aniyomi Hoster ABI（MissAV / JavGG 等不再重写 getVideoList(SEpisode)，改为 getHosterList -> videoList/getVideoList(Hoster)）
+        if (list.isEmpty()) {
+            val hosterCall = runCatching { call("getHosterList", ep) }
+            val hosters = hosterCall.getOrNull()
+                ?.let { (it as? List<*>)?.toList().orEmpty() }
+                .orEmpty()
+            if (hosters.isNotEmpty()) {
+                val collected = ArrayList<Any>()
+                for (h in hosters) {
+                    if (h == null) continue
+                    val directVideos = (h as? eu.kanade.tachiyomi.animesource.model.Hoster)?.videoList
+                        ?: (field(h, "videoList") as? List<*>)
+                    if (!directVideos.isNullOrEmpty()) {
+                        directVideos.filterNotNull().forEach { collected += it }
+                    } else {
+                        val hvCall = runCatching { call("getVideoList", h) }
+                        val hv = hvCall.getOrNull()?.let { (it as? List<*>)?.filterNotNull().orEmpty() }.orEmpty()
+                        if (hv.isNotEmpty()) {
+                            collected.addAll(hv)
+                        } else {
+                            hvCall.exceptionOrNull()?.let { err ->
+                                Log.w("Aniyomi", "$label getVideoList(Hoster) 失败：${err.message}")
+                            }
+                        }
+                    }
+                }
+                if (collected.isNotEmpty()) {
+                    list = collected
+                    videoFailure = null
+                }
+            } else if (hosterCall.exceptionOrNull() != null && videoFailure == null) {
+                videoFailure = hosterCall.exceptionOrNull()
+            }
+        }
         videoFailure?.let { Log.w("Aniyomi", "${label} getVideoList 失败：${it.message}", it) }
         Log.i(
             "Aniyomi",

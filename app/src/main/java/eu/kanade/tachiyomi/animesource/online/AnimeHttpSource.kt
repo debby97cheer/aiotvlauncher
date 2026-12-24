@@ -301,7 +301,7 @@ abstract class AnimeHttpSource : AnimeCatalogueSource {
                 out += Video(url, "线路 ${i + 1}", url)
                 continue
             }
-            val h = Hoster(hosterName = "线路 ${i + 1}", hosterUrl = url, videoUrl = url)
+            val h = Hoster(hosterUrl = url, hosterName = "线路 ${i + 1}").apply { videoUrl = url }
             val videos = runCatching { getVideoList(h) }.getOrDefault(emptyList())
             if (videos.isNotEmpty()) out += videos else out += Video(url, "线路 ${i + 1}", url)
         }
@@ -312,7 +312,7 @@ abstract class AnimeHttpSource : AnimeCatalogueSource {
         Regex("""(?i)(?:href|src|data-url)\s*=\s*["']([^"']*\?r=[^"']+)["']""")
             .findAll(page).forEach { found += absoluteUrl(it.groupValues[1]) }
         for (url in found) {
-            val h = Hoster(hosterName = "线路", hosterUrl = url, videoUrl = url)
+            val h = Hoster(hosterUrl = url, hosterName = "线路").apply { videoUrl = url }
             val videos = runCatching { getVideoList(h) }.getOrDefault(emptyList())
             if (videos.isNotEmpty()) return videos
         }
