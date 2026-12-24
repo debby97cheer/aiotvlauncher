@@ -329,16 +329,40 @@ open class AnimeFilterList : ArrayList<AnimeFilter<*>> {
  * 生成的是 `Hoster$Companion.toHosterList(List)`（成员扩展函数，不是 @JvmStatic）。
  */
 open class Hoster(
-    var hosterName: String? = null,
-    var hosterUrl: String? = null,
+    var hosterUrl: String = "",
+    var hosterName: String = "",
+    var videoList: List<Video>? = null,
+    var lazy: Boolean = false,
     var videoUrl: String? = null,
     var quality: String? = null,
     var referer: String? = null,
 ) {
+    constructor(hosterUrl: String, hosterName: String, videoList: List<Video>?) :
+        this(
+            hosterUrl = hosterUrl,
+            hosterName = hosterName,
+            videoList = videoList,
+            lazy = false,
+            videoUrl = videoList?.firstOrNull()?.videoUrl,
+            quality = videoList?.firstOrNull()?.quality,
+        )
+
+    constructor(hosterUrl: String, hosterName: String, videoList: List<Video>?, lazy: Boolean) :
+        this(
+            hosterUrl = hosterUrl,
+            hosterName = hosterName,
+            videoList = videoList,
+            lazy = lazy,
+            videoUrl = videoList?.firstOrNull()?.videoUrl,
+            quality = videoList?.firstOrNull()?.quality,
+        )
+
     companion object {
         fun List<Video>.toHosterList(): List<Hoster> = map { v ->
             Hoster(
+                hosterUrl = v.url,
                 hosterName = v.quality,
+                videoList = listOf(v),
                 videoUrl = v.url,
                 quality = v.quality,
             )

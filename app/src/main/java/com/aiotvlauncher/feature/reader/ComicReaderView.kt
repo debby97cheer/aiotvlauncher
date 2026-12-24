@@ -4,6 +4,8 @@ import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.gestures.animateScrollBy
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -94,6 +96,7 @@ fun ComicReaderView(
     /** 菜单键唤出的工具条是否显示。隐藏时方向键全归翻页/平移。 */
     controlsVisible: Boolean = false,
     onControlsDismiss: () -> Unit = {},
+    onToggleControls: () -> Unit = {},
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -143,6 +146,7 @@ fun ComicReaderView(
                 onActiveChapter = onActiveChapter,
                 onPageChanged = onPageChanged,
                 onNext = onNext,
+                onToggleControls = onToggleControls,
                 loadPages = loadPages,
             )
             else -> androidx.compose.runtime.key(openToken, pages.chapterId) {
@@ -157,6 +161,7 @@ fun ComicReaderView(
                     onPrev = onPrev,
                     onNext = onNext,
                     onPageChanged = onPageChanged,
+                    onToggleControls = onToggleControls,
                 )
             }
         }
@@ -254,6 +259,7 @@ private fun ComicContinuous(
     onActiveChapter: (ReaderChapter) -> Unit,
     onPageChanged: (Int) -> Unit,
     onNext: () -> Unit,
+    onToggleControls: () -> Unit,
     loadPages: suspend (ReaderChapter) -> ComicPages?,
 ) {
     val context = LocalContext.current
@@ -332,6 +338,9 @@ private fun ComicContinuous(
             .fillMaxSize()
             .focusRequester(bodyFocus)
             .focusable()
+            .pointerInput(Unit) {
+                detectTapGestures(onTap = { onToggleControls() })
+            }
             .onPreviewKeyEvent { ev ->
                 if (ev.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
                 when (ev.key) {
@@ -389,6 +398,7 @@ private fun ComicPaged(
     onPrev: () -> Unit,
     onNext: () -> Unit,
     onPageChanged: (Int) -> Unit,
+    onToggleControls: () -> Unit,
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -411,6 +421,29 @@ private fun ComicPaged(
             .fillMaxSize()
             .focusRequester(bodyFocus)
             .focusable()
+            .pointerInput(pages.images.size, hasPrev, hasNext) {
+                detectTapGestures(
+                    onDoubleTap = {
+                        ReaderSettings.applyComicZoom((ReaderSettings.comicZoom + 1) % 3)
+                    },
+                    onTap = { pos ->
+                        val w = size.width.toFloat().coerceAtLeast(1f)
+                        when {
+                            pos.x < w * 0.28f -> {
+                                val p = pager.currentPage
+                                if (p > 0) scope.launch { pager.animateScrollToPage(p - 1) }
+                                else if (hasPrev) onPrev()
+                            }
+                            pos.x > w * 0.72f -> {
+                                val p = pager.currentPage
+                                if (p < pages.images.lastIndex) scope.launch { pager.animateScrollToPage(p + 1) }
+                                else if (hasNext) onNext()
+                            }
+                            else -> onToggleControls()
+                        }
+                    },
+                )
+            }
             .onPreviewKeyEvent { ev ->
                 if (ev.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
                 val page = pager.currentPage

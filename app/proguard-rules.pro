@@ -36,6 +36,8 @@
 -keep class com.aiotvlauncher.data.spider.** { *; }
 -keep class com.aiotvlauncher.data.tvbox.runtime.** { *; }
 -keep class com.nexttv.tv.data.spider.** { *; }
+-keep class eu.kanade.tachiyomi.** { *; }
+-keep interface eu.kanade.tachiyomi.** { *; }
 
 # ── 2. WebView / JS 桥：JS 侧按方法名调用，改名即失效 ─────────────────────
 -keepclassmembers class * {
@@ -74,6 +76,8 @@
 # QuickJS 的 Java 侧与 .so 通过 JNI 互相找，名字必须保留
 -keep class com.whl.quickjs.** { *; }
 -keep class app.cash.quickjs.** { *; }
+-keep interface com.aiotvlauncher.data.drama.quange.QuangeNativeBridge { *; }
+-keep class * implements com.aiotvlauncher.data.drama.quange.QuangeNativeBridge { *; }
 -keepclasseswithmembernames class * { native <methods>; }
 
 # ── Legado 书源的 JS 桥（必须保留成 interface）──────────────────────────

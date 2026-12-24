@@ -2243,12 +2243,16 @@ fun PlayerScreen(request: PlaybackHub.Request, onClose: () -> Unit) {
         // 开启后像外挂字幕一样跟随播放，手指上下拖动还能调位置。
         LiveCaptionLayer()
 
-        // 起播前：全屏剧照 + 片名 + 正在准备播放
+        // 起播前：全屏剧照 + 片名 + 实时起播诊断日志（节点 / 网速 / 耗时 / 换源建议）
         if (!started && errorText == null) {
             PreparingScreen(
                 title = displayTitle,
                 backdrop = displayBackdrop,
                 kind = parseLabel ?: kind,
+                lineName = lines.getOrNull(lineIndex)?.name.orEmpty(),
+                targetUrl = currentUrl,
+                netSpeedText = netText,
+                retried = retried,
             )
         }
 
@@ -2792,14 +2796,50 @@ fun PlayerScreen(request: PlaybackHub.Request, onClose: () -> Unit) {
     }
 }
 
-/** 起播等待页：整屏剧照压暗，中间是片名与状态。 */
+/** 起播等待页：整屏剧照压暗，中间展示片名与实时起播诊断（节点 / 网速 / 耗时 / 换源建议）。 */
 @Composable
-private fun PreparingScreen(title: String, backdrop: String?, kind: String) {
+private fun PreparingScreen(
+    title: String,
+    backdrop: String?,
+    kind: String,
+    lineName: String = "",
+    targetUrl: String = "",
+    netSpeedText: String = "",
+    retried: Int = 0,
+) {
+    var elapsedSec by remember(targetUrl, lineName) { mutableIntStateOf(0) }
+    LaunchedEffect(targetUrl, lineName) {
+        elapsedSec = 0
+        while (true) {
+            kotlinx.coroutines.delay(1_000L)
+            elapsedSec++
+        }
+    }
+    val host = remember(targetUrl) {
+        runCatching { java.net.URI(targetUrl).host.orEmpty() }.getOrDefault("")
+            .ifBlank { if (targetUrl.startsWith("http://127.0.0.1")) "本机代理" else "" }
+    }
+    val stageLine = when {
+        kind.contains("解析") || kind.contains("取流") || kind.contains("解密") ->
+            "正在 $kind…（已耗时 ${elapsedSec}s）"
+        targetUrl.isBlank() ->
+            "正在获取播放线路地址…（已耗时 ${elapsedSec}s）"
+        elapsedSec <= 2 ->
+            "正在连接资源节点${if (host.isNotBlank()) "（$host）" else ""}…"
+        else ->
+            "正在缓冲首帧${if (netSpeedText.isNotBlank()) " · 实时网速 $netSpeedText" else ""} · 已等待 ${elapsedSec}s"
+    }
+    val diagHint = when {
+        elapsedSec >= 8 ->
+            "等待较久（${elapsedSec}s），该资源站可能响应超时或节点拥堵，建议按 ↓ 键切换其他线路或返回换源"
+        elapsedSec >= 4 && (netSpeedText.isBlank() || netSpeedText.startsWith("0") || (netSpeedText.endsWith("B/s") && !netSpeedText.contains("MB") && !netSpeedText.contains("KB"))) ->
+            "当前几乎无下行流量，可能是资源站连接缓慢或网络受限，可按 ↓ 键尝试其他线路"
+        elapsedSec >= 4 ->
+            "正在持续拉取首包数据，若片源码率较高请稍候，也可按 ↓ 键切线路"
+        else -> null
+    }
     Box(Modifier.fillMaxSize().background(Color.Black)) {
         if (backdrop != null) {
-            // 起播等待页的剧照会被 3dp 模糊 + 一层 0xAA 黑遮罩压住，
-            // 按 1080p 全尺寸解码（8.3MB）再加一张模糊中间位图纯属浪费。
-            // 与影视首页 hero 同口径：限制解码边长，视觉上看不出差别。
             AsyncImage(
                 model = coil.request.ImageRequest.Builder(LocalContext.current)
                     .data(backdrop)
@@ -2812,7 +2852,7 @@ private fun PreparingScreen(title: String, backdrop: String?, kind: String) {
         }
         Box(Modifier.fillMaxSize().background(Color(0xAA000000)))
         Column(
-            Modifier.align(Alignment.Center),
+            Modifier.align(Alignment.Center).padding(horizontal = 24.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
             Text(
@@ -2826,9 +2866,24 @@ private fun PreparingScreen(title: String, backdrop: String?, kind: String) {
                 modifier = Modifier.widthIn(max = 720.dp).fillMaxWidth().padding(horizontal = 20.dp),
             )
             Spacer(Modifier.height(14.dp))
-            Text("播放 · $kind", color = Palette.TextSecondary, fontSize = 13.sp)
-            Spacer(Modifier.height(20.dp))
-            Text("正在准备播放…", color = Palette.TextMuted, fontSize = 12.sp)
+            val meta = buildList {
+                add("播放 · $kind")
+                if (lineName.isNotBlank()) add("线路：$lineName")
+                if (retried > 0) add("已自动重试 $retried 次")
+            }.joinToString(" · ")
+            Text(meta, color = Palette.TextSecondary, fontSize = 13.sp)
+            Spacer(Modifier.height(18.dp))
+            Text(stageLine, color = Palette.TextPrimary.copy(alpha = 0.88f), fontSize = 13.sp)
+            if (diagHint != null) {
+                Spacer(Modifier.height(10.dp))
+                Text(
+                    diagHint,
+                    color = Palette.Warm,
+                    fontSize = 12.sp,
+                    textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                    modifier = Modifier.widthIn(max = 600.dp),
+                )
+            }
         }
     }
 }

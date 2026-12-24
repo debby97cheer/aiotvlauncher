@@ -4,18 +4,21 @@ import android.content.Context
 import com.aiotvlauncher.data.db.LibraryStore
 import com.aiotvlauncher.data.db.MediaKind
 import com.aiotvlauncher.data.drama.DramaStreamProxy
+import com.aiotvlauncher.data.net.TlsCompat
 import com.aiotvlauncher.data.tvbox.CmsApi
 import com.aiotvlauncher.feature.player.EpisodeQueue
 import com.aiotvlauncher.feature.player.MemoQueue
 import com.aiotvlauncher.feature.player.PlaybackHub
 import com.hongguotv.core.ContentRepository
 import com.hongguotv.core.Detail
+import com.hongguotv.core.MemoryCookies
 import com.hongguotv.core.PlaybackShape
 import com.hongguotv.core.PlaybackShapeMemory
 import com.hongguotv.core.Series
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 
 /**
@@ -25,7 +28,15 @@ import java.util.concurrent.atomic.AtomicBoolean
 object HongguoEngine {
 
     private val initialized = AtomicBoolean(false)
-    val repo: ContentRepository by lazy { ContentRepository() }
+    val repo: ContentRepository by lazy {
+        val client = TlsCompat.builder()
+            .connectTimeout(12, TimeUnit.SECONDS)
+            .readTimeout(25, TimeUnit.SECONDS)
+            .callTimeout(35, TimeUnit.SECONDS)
+            .cookieJar(MemoryCookies())
+            .build()
+        ContentRepository(http = client)
+    }
 
     /** 搜索历史（最多保留 12 条）。 */
     private const val PREF_SEARCH = "nexttv_hongguo_ui"

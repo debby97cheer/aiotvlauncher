@@ -44,6 +44,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
@@ -524,6 +525,7 @@ fun ReaderScreen(
                         onPageChanged = { p -> if (visiblePage != p) visiblePage = p },
                         controlsVisible = readerControls,
                         onControlsDismiss = { readerControls = false },
+                        onToggleControls = { readerControls = !readerControls },
                         loadPages = { target ->
                             val d = detail ?: return@ComicReaderView null
                             val src = ReaderHub.source(d.sourceKey ?: ReaderHub.activeKey)
@@ -580,6 +582,7 @@ fun ReaderScreen(
                     },
                     controlsVisible = readerControls,
                     onControlsDismiss = { readerControls = false },
+                    onToggleControls = { readerControls = !readerControls },
                 )
             }
 
@@ -1160,6 +1163,7 @@ private fun ReaderView(
     /** 菜单键唤出的控制条是否显示。隐藏时方向键全部归翻页。 */
     controlsVisible: Boolean = false,
     onControlsDismiss: () -> Unit = {},
+    onToggleControls: () -> Unit = {},
 ) {
     val bg = when (ReaderSettings.theme) {
         1 -> Color(0xFFF2EBDD)   // 米色纸感
@@ -1375,9 +1379,17 @@ private fun ReaderView(
                             state = listState,
                             modifier = Modifier
                                 .fillMaxSize()
-                                // 顶部只留浮动工具条的高度，不再额外空 40dp；
-                                // 章节标题的 46dp 上间距也去掉了（见 ReaderChapterHead）
-                                .padding(horizontal = 200.dp)
+                                .pointerInput(hasPrev, hasNext) {
+                                    detectTapGestures(onTap = { pos ->
+                                        val w = size.width.toFloat().coerceAtLeast(1f)
+                                        when {
+                                            pos.x < w * 0.22f -> scope.launch { listState.animateScrollBy(-pageStep()) }
+                                            pos.x > w * 0.78f -> scope.launch { listState.animateScrollBy(pageStep()) }
+                                            else -> onToggleControls()
+                                        }
+                                    })
+                                }
+                                .padding(horizontal = if (com.aiotvlauncher.ui.theme.Metrics.compact()) 20.dp else 120.dp)
                                 .padding(top = 56.dp, bottom = 56.dp),
                         ) {
                             items(lines, key = { it.key }) { line ->
@@ -1434,6 +1446,7 @@ private fun ReaderView(
                         startAtLastPage = startAtLastPage,
                         onConsumedStartAtLast = onConsumedStartAtLast,
                         onPageChanged = onPageChanged,
+                        onToggleControls = onToggleControls,
                     )
                 }
             }
@@ -1477,7 +1490,17 @@ private fun ReaderView(
                             state = listState,
                             modifier = Modifier
                                 .fillMaxSize()
-                                .padding(horizontal = 200.dp)
+                                .pointerInput(hasPrev, hasNext) {
+                                    detectTapGestures(onTap = { pos ->
+                                        val w = size.width.toFloat().coerceAtLeast(1f)
+                                        when {
+                                            pos.x < w * 0.22f -> scope.launch { listState.animateScrollBy(-pageStep()) }
+                                            pos.x > w * 0.78f -> scope.launch { listState.animateScrollBy(pageStep()) }
+                                            else -> onToggleControls()
+                                        }
+                                    })
+                                }
+                                .padding(horizontal = if (com.aiotvlauncher.ui.theme.Metrics.compact()) 20.dp else 120.dp)
                                 .padding(top = 56.dp, bottom = 56.dp),
                         ) {
                             item { ReaderChapterHead(chapter.title, fg) }
@@ -1617,6 +1640,8 @@ private fun TwoColumnReader(
     /** 从「上一章的上一页」翻回来：直接落在本章最后一页。 */
     startAtLastPage: Boolean = false,
     onConsumedStartAtLast: () -> Unit = {},
+    /** 触屏单击中间区域唤出/收起工具条。 */
+    onToggleControls: () -> Unit = {},
     /** 页码变化回传，父层用来存进度（不然退出再进永远回到第 1 页）。 */
     onPageChanged: (page: Int, total: Int) -> Unit = { _, _ -> },
 ) {
@@ -1727,6 +1752,17 @@ private fun TwoColumnReader(
                             e.changes.forEach { it.consume() }
                         }
                     }
+                }
+                // 触屏单击：左 28% 上一页、右 28% 下一页、中间 44% 唤出/收起工具条
+                .pointerInput(chapterKey, openToken, pages.size) {
+                    detectTapGestures(onTap = { pos ->
+                        val w = size.width.toFloat().coerceAtLeast(1f)
+                        when {
+                            pos.x < w * 0.28f -> turnBackwardNow.value()
+                            pos.x > w * 0.72f -> turnForwardNow.value()
+                            else -> onToggleControls()
+                        }
+                    })
                 }
                 // 手指拖动：拖动过程中内容跟手位移，松手超过 60px 就翻页
                 .pointerInput(chapterKey, openToken, pages.size) {

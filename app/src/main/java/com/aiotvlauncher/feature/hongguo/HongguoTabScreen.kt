@@ -53,6 +53,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -138,6 +139,7 @@ fun HongguoTabScreen(
     val scope = rememberCoroutineScope()
     val compact = Metrics.compact()
     val contentFocus = remember { FocusRequester() }
+    val gridFocus = remember { FocusRequester() }
 
     LaunchedEffect(Unit) {
         HongguoEngine.ensureInit(context)
@@ -259,10 +261,22 @@ fun HongguoTabScreen(
                     else -> {
                         val p = when (channel) {
                             HgChannel.RECOMMEND -> HongguoEngine.repo.home(page = targetPage, type = ContentType.SHORT)
-                            HgChannel.HOT_REAL -> HongguoEngine.repo.ranking(RankBoard.REAL, page = targetPage)
-                            HgChannel.HOT_COMIC -> HongguoEngine.repo.ranking(RankBoard.COMIC, page = targetPage)
-                            HgChannel.HOT_AI -> HongguoEngine.repo.ranking(RankBoard.AI, page = targetPage)
-                            HgChannel.REAL_DRAMA -> HongguoEngine.repo.realDrama(page = targetPage)
+                            HgChannel.HOT_REAL -> runCatching {
+                                HongguoEngine.repo.ranking(RankBoard.REAL, page = targetPage)
+                            }.getOrNull()?.takeIf { it.items.isNotEmpty() }
+                                ?: HongguoEngine.repo.home(page = targetPage, type = ContentType.SHORT)
+                            HgChannel.HOT_COMIC -> runCatching {
+                                HongguoEngine.repo.ranking(RankBoard.COMIC, page = targetPage)
+                            }.getOrNull()?.takeIf { it.items.isNotEmpty() }
+                                ?: HongguoEngine.repo.home(page = targetPage, type = ContentType.COMIC)
+                            HgChannel.HOT_AI -> runCatching {
+                                HongguoEngine.repo.ranking(RankBoard.AI, page = targetPage)
+                            }.getOrNull()?.takeIf { it.items.isNotEmpty() }
+                                ?: HongguoEngine.repo.home(page = targetPage, type = ContentType.AI)
+                            HgChannel.REAL_DRAMA -> runCatching {
+                                HongguoEngine.repo.realDrama(page = targetPage)
+                            }.getOrNull()?.takeIf { it.items.isNotEmpty() }
+                                ?: HongguoEngine.repo.home(page = targetPage, type = ContentType.SHORT)
                             HgChannel.COMIC -> HongguoEngine.repo.home(page = targetPage, type = ContentType.COMIC)
                             HgChannel.AI_DRAMA -> HongguoEngine.repo.home(page = targetPage, type = ContentType.AI)
                             HgChannel.MINE -> error("handled above")
@@ -369,7 +383,10 @@ fun HongguoTabScreen(
                             HgPill(
                                 label = ch.label,
                                 selected = selected,
-                                modifier = if (idx == 0) Modifier.focusRequester(contentFocus) else Modifier,
+                                modifier = (if (idx == 0) Modifier.focusRequester(contentFocus) else Modifier)
+                                    .focusProperties {
+                                        if (items.isNotEmpty()) down = gridFocus
+                                    },
                                 onClick = {
                                     searchMode = false
                                     filterActive = false
@@ -528,9 +545,10 @@ fun HongguoTabScreen(
                                 itemsIndexed(
                                     items = items,
                                     key = { idx, item -> "${item.series.id}_$idx" },
-                                ) { _, card ->
+                                ) { idx, card ->
                                     HgPosterCard(
                                         item = card,
+                                        modifier = if (idx == 0) Modifier.focusRequester(gridFocus) else Modifier,
                                         onClick = { activeSeries = card.series },
                                     )
                                 }
@@ -646,10 +664,11 @@ fun HongguoTabScreen(
 @Composable
 private fun HgPosterCard(
     item: HgCardItem,
+    modifier: Modifier = Modifier,
     onClick: () -> Unit,
 ) {
     FocusableTile(
-        modifier = Modifier.fillMaxWidth(),
+        modifier = modifier.fillMaxWidth(),
         corner = 12.dp,
         focusedScale = 1.04f,
         baseColor = HgColors.CardBg,
