@@ -101,8 +101,8 @@ internal object MobilePlayback {
         val v = identity.values
         return linkedMapOf(
             "aid" to "8662", "app_name" to "novelread",
-            "version_code" to "74532", "version_name" to "7.4.5.32",
-            "update_version_code" to "74532", "manifest_version_code" to "74532",
+            "version_code" to "74732", "version_name" to "7.4.7.32",
+            "update_version_code" to "74732", "manifest_version_code" to "74732",
             "os" to "android", "ssmix" to "a", "channel" to "update_64",
             "device_platform" to "android", "device_type" to "25053RT47C",
             "device_brand" to "Redmi", "os_version" to "16", "os_api" to "36",
@@ -118,7 +118,7 @@ internal object MobilePlayback {
         val v = identity.values
         return linkedMapOf(
             "aid" to "8662", "app_name" to "novelread",
-            "version_code" to "74532", "version_name" to "7.4.5.32",
+            "version_code" to "74732", "version_name" to "7.4.7.32",
             "channel" to "vivo_8662_64", "device_platform" to "android",
             "device_type" to "PGT-AN10", "os_version" to "12", "update_version_code" to "74532",
             "iid" to v.getValue("iid"), "cdid" to v.getValue("cdid"),
@@ -220,7 +220,7 @@ internal object MobilePlayback {
         now: Long,
     ): JSONObject? {
         if (!id.matches(Regex("[0-9]{1,30}"))) return null
-        val payload = """{"video_id":"$id","biz_param":{"detail_page_version":0,"device_level":2,"disable_digg_stat":false,"disable_video_relate_book":false,"need_all_video_definition":true,"need_mp4_align":false,"use_os_player":false,"use_server_dns":false,"video_platform":1024}}"""
+        val payload = """{"video_id":"$id","video_id_type":0,"device_level":4,"need_all_video_definition":true,"need_mp4_align":false,"use_os_player":false,"video_platform":1024,"source":4,"from_video_id":""}"""
         val body = gzip(payload.toByteArray(Charsets.UTF_8))
         val signed = signer.signPlaybackV5(APP_HOST + CURRENT_MODEL_PATH, appQuery(identity), body)
         val request = Request.Builder().url(signed.url)
@@ -427,7 +427,7 @@ internal object MobilePlayback {
         // vivo 渠道，只有 iid/cdid/device_id 用注册身份（不能带注册画像里的 Xiaomi 字段）。
         val values = linkedMapOf(
             "aid" to "8662", "app_name" to "novelread",
-            "version_code" to "74532", "version_name" to "7.4.5.32",
+            "version_code" to "74732", "version_name" to "7.4.7.32",
             "channel" to "vivo_8662_64", "device_platform" to "android",
             "device_type" to "PGT-AN10", "os_version" to "12",
             "update_version_code" to "74532",

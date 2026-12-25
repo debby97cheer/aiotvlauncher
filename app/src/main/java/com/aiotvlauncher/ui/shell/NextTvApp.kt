@@ -1045,11 +1045,7 @@ fun NextTvApp() {
                 tabs = TopNavPrefs.visible,
                 selected = selected,
                 onHide = {
-                    val moved = if (selected == HomeTab.HONGGUO) {
-                        com.hongguotv.nativeapp.HongguoEmbeddedBridge.activeHost?.requestInitialFocus() == true
-                    } else {
-                        runCatching { focusManager.moveFocus(contentFocusDir) }.getOrDefault(false)
-                    }
+                    val moved = runCatching { focusManager.moveFocus(contentFocusDir) }.getOrDefault(false)
                     if (!moved) {
                         com.aiotvlauncher.ui.shell.NavSignals.requestContentFocus()
                     }

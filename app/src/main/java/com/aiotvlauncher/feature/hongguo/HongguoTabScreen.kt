@@ -145,13 +145,19 @@ fun HongguoTabScreen(
         HongguoEngine.ensureInit(context)
     }
 
-    DisposableEffect(contentFocus) {
-        NavSignals.registerContentFocus(contentFocus)
-        onDispose { NavSignals.unregisterContentFocus(contentFocus) }
-    }
-
     // 视图状态：null 表示在瀑布流列表页，非 null 表示打开了某部剧的详情页
     var activeSeries by remember { mutableStateOf<Series?>(null) }
+
+    DisposableEffect(activeSeries, contentFocus) {
+        if (activeSeries == null) {
+            NavSignals.registerContentFocus(contentFocus)
+        }
+        onDispose {
+            if (activeSeries == null) {
+                NavSignals.unregisterContentFocus(contentFocus)
+            }
+        }
+    }
 
     // 顶部频道 / 筛选 / 搜索状态
     var channel by remember { mutableStateOf(HgChannel.HOT_REAL) }
@@ -883,7 +889,13 @@ private fun HongguoDetailView(
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
+    val playFocus = remember { FocusRequester() }
     var detail by remember { mutableStateOf<Detail?>(null) }
+
+    DisposableEffect(playFocus) {
+        NavSignals.registerContentFocus(playFocus)
+        onDispose { NavSignals.unregisterContentFocus(playFocus) }
+    }
     var loading by remember { mutableStateOf(true) }
     var errorMsg by remember { mutableStateOf<String?>(null) }
     var launchingEpisode by remember { mutableStateOf<Int?>(null) }
@@ -912,6 +924,8 @@ private fun HongguoDetailView(
             resumePosMs = 0L
         }
         groupPage = (resumeEpIdx / 20).coerceAtLeast(0)
+        kotlinx.coroutines.delay(60)
+        runCatching { playFocus.requestFocus() }
         runCatching { HongguoEngine.loadDetail(series) }
             .onSuccess { d ->
                 detail = d
@@ -1053,6 +1067,7 @@ private fun HongguoDetailView(
                     modifier = Modifier.horizontalScroll(rememberScrollState()),
                 ) {
                     FocusableTile(
+                        modifier = Modifier.focusRequester(playFocus),
                         corner = 10.dp,
                         focusedScale = 1.03f,
                         baseColor = HgColors.PillActiveBg,
@@ -1164,11 +1179,11 @@ private fun HongguoDetailView(
                 val epCols = if (compact) 5 else 10
                 val groupIndices = (rangeStart until rangeEnd).toList()
                 val chunkedRows = groupIndices.chunked(epCols)
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     chunkedRows.forEach { rowIndices ->
                         Row(
                             modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
                             rowIndices.forEach { epIdx ->
                                 val isCurrent = epIdx == resumeEpIdx
