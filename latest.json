@@ -1,27 +1,27 @@
 {
-    "versionName":  "1.1.10",
-    "versionCode":  21,
-    "tag":  "v1.1.10",
-    "publishedAt":  "2026-12-24T16:48:29+08:00",
-    "changelog":  "修复 Aniyomi 新版扩展 Hoster 两段式取流（NoSuchMethodError / UnsupportedOperationException）",
+    "versionName":  "1.1.11",
+    "versionCode":  22,
+    "tag":  "v1.1.11",
+    "publishedAt":  "2026-12-25T08:54:29+08:00",
+    "changelog":  "修复 Aniyomi 新版扩展（如 JavGG）取流报 NoSuchMethodError (Hoster.getInternalData)；补齐 Hoster/Video Ext lib 16 字段",
     "apks":  {
                  "arm64-v8a":  {
-                                   "file":  "app_v1.1.10_arm64-v8a.apk",
-                                   "url":  "https://github.com/debby97cheer/aiotvlauncher/releases/download/v1.1.10/app_v1.1.10_arm64-v8a.apk",
-                                   "size":  27177221,
-                                   "sha256":  "0c59b038af7708096f14c216c2a1db6c7bfa77242385c09cedc0c52e23ff82e0"
+                                   "file":  "app_v1.1.11_arm64-v8a.apk",
+                                   "url":  "https://github.com/debby97cheer/aiotvlauncher/releases/download/v1.1.11/app_v1.1.11_arm64-v8a.apk",
+                                   "size":  27178181,
+                                   "sha256":  "fa36074d10995f126bc169908c7015564d5df31c7490c9db1044ed32cbd7819c"
                                },
                  "armeabi-v7a":  {
-                                     "file":  "app_v1.1.10_armeabi-v7a.apk",
-                                     "url":  "https://github.com/debby97cheer/aiotvlauncher/releases/download/v1.1.10/app_v1.1.10_armeabi-v7a.apk",
-                                     "size":  26538136,
-                                     "sha256":  "55051fb6673482a3ba575c1b5bf4924ec9309dbb02488d8a16535b0e85479259"
+                                     "file":  "app_v1.1.11_armeabi-v7a.apk",
+                                     "url":  "https://github.com/debby97cheer/aiotvlauncher/releases/download/v1.1.11/app_v1.1.11_armeabi-v7a.apk",
+                                     "size":  26539089,
+                                     "sha256":  "157a84841806d82b5b3274fed462cd49fec4c61b3b72b367898e7437094f7ee9"
                                  },
                  "universal":  {
-                                   "file":  "app_v1.1.10_universal.apk",
-                                   "url":  "https://github.com/debby97cheer/aiotvlauncher/releases/download/v1.1.10/app_v1.1.10_universal.apk",
-                                   "size":  39398472,
-                                   "sha256":  "164b8cbb9bf6bc2c38fa526ea6f80e68a9ef23b7c52ef190a0071d0c07d0594f"
+                                   "file":  "app_v1.1.11_universal.apk",
+                                   "url":  "https://github.com/debby97cheer/aiotvlauncher/releases/download/v1.1.11/app_v1.1.11_universal.apk",
+                                   "size":  39399445,
+                                   "sha256":  "3e04003748f7b3e2a68e97b496dc42cc3d17c2b54895cb2c3dcfccaf345d8309"
                                }
              }
 }
