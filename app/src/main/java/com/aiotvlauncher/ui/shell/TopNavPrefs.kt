@@ -73,6 +73,8 @@ object TopNavPrefs {
     private const val K_NAV_POS = "nav_pos"
     private const val K_NAV_OFF_X = "nav_off_x"
     private const val K_NAV_OFF_Y = "nav_off_y"
+    private const val K_NAV_PORT_OFF_X = "nav_port_off_x"
+    private const val K_NAV_PORT_OFF_Y = "nav_port_off_y"
     private const val K_NAV_STEP = "nav_step"
 
     /** 微调步长可选项（dp）与默认值。**本项目定制**。 */
@@ -149,11 +151,18 @@ object TopNavPrefs {
     var navPos by mutableStateOf(NavPos.TOP_RIGHT)
         private set
 
-    /** 相对基准位置的平移量（dp，正数向右/向下）。 */
+    /** 相对基准位置的平移量（dp，正数向右/向下）：横屏与竖屏/手机模式各自独立保存，互不串扰。 */
     var navOffsetX by mutableStateOf(0f)
         private set
     var navOffsetY by mutableStateOf(0f)
         private set
+    var navPortraitOffsetX by mutableStateOf(0f)
+        private set
+    var navPortraitOffsetY by mutableStateOf(0f)
+        private set
+
+    fun offsetX(portrait: Boolean): Float = if (portrait) navPortraitOffsetX else navOffsetX
+    fun offsetY(portrait: Boolean): Float = if (portrait) navPortraitOffsetY else navOffsetY
 
     /** 每次按方向按钮移动的距离（dp）。 */
     var navStep by mutableStateOf(NAV_STEP_DEFAULT)
@@ -180,21 +189,33 @@ object TopNavPrefs {
         navPos = pos
         navOffsetX = 0f
         navOffsetY = 0f
+        navPortraitOffsetX = 0f
+        navPortraitOffsetY = 0f
         persist()
     }
 
     /** 按当前 [navStep] 把导航栏往一个方向挪一格（dx/dy 取 -1/0/1）。 */
-    fun nudgeNav(dx: Int, dy: Int) {
+    fun nudgeNav(dx: Int, dy: Int, portrait: Boolean = false) {
         if (dx == 0 && dy == 0) return
-        navOffsetX = (navOffsetX + dx * navStep).coerceIn(-NAV_OFFSET_MAX_X, NAV_OFFSET_MAX_X)
-        navOffsetY = (navOffsetY + dy * navStep).coerceIn(-NAV_OFFSET_MAX_Y, NAV_OFFSET_MAX_Y)
+        if (portrait) {
+            navPortraitOffsetX = (navPortraitOffsetX + dx * navStep).coerceIn(-NAV_OFFSET_MAX_X, NAV_OFFSET_MAX_X)
+            navPortraitOffsetY = (navPortraitOffsetY + dy * navStep).coerceIn(-NAV_OFFSET_MAX_Y, NAV_OFFSET_MAX_Y)
+        } else {
+            navOffsetX = (navOffsetX + dx * navStep).coerceIn(-NAV_OFFSET_MAX_X, NAV_OFFSET_MAX_X)
+            navOffsetY = (navOffsetY + dy * navStep).coerceIn(-NAV_OFFSET_MAX_Y, NAV_OFFSET_MAX_Y)
+        }
         persist()
     }
 
     /** 微调归零，保留基准位置与步长。 */
-    fun resetNavOffset() {
-        navOffsetX = 0f
-        navOffsetY = 0f
+    fun resetNavOffset(portrait: Boolean = false) {
+        if (portrait) {
+            navPortraitOffsetX = 0f
+            navPortraitOffsetY = 0f
+        } else {
+            navOffsetX = 0f
+            navOffsetY = 0f
+        }
         persist()
     }
 
@@ -247,6 +268,8 @@ object TopNavPrefs {
             navPos = NavPos.of(p.getString(K_NAV_POS, null))
             navOffsetX = p.getFloat(K_NAV_OFF_X, 0f).coerceIn(-NAV_OFFSET_MAX_X, NAV_OFFSET_MAX_X)
             navOffsetY = p.getFloat(K_NAV_OFF_Y, 0f).coerceIn(-NAV_OFFSET_MAX_Y, NAV_OFFSET_MAX_Y)
+            navPortraitOffsetX = p.getFloat(K_NAV_PORT_OFF_X, 0f).coerceIn(-NAV_OFFSET_MAX_X, NAV_OFFSET_MAX_X)
+            navPortraitOffsetY = p.getFloat(K_NAV_PORT_OFF_Y, 0f).coerceIn(-NAV_OFFSET_MAX_Y, NAV_OFFSET_MAX_Y)
             navStep = p.getInt(K_NAV_STEP, NAV_STEP_DEFAULT).takeIf { it in NAV_STEPS } ?: NAV_STEP_DEFAULT
             initialized = true
         }
@@ -296,6 +319,8 @@ object TopNavPrefs {
         navPos = NavPos.TOP_RIGHT
         navOffsetX = 0f
         navOffsetY = 0f
+        navPortraitOffsetX = 0f
+        navPortraitOffsetY = 0f
         navStep = NAV_STEP_DEFAULT
         persist()
     }
@@ -317,6 +342,8 @@ object TopNavPrefs {
                 .putString(K_NAV_POS, navPos.key)
                 .putFloat(K_NAV_OFF_X, navOffsetX)
                 .putFloat(K_NAV_OFF_Y, navOffsetY)
+                .putFloat(K_NAV_PORT_OFF_X, navPortraitOffsetX)
+                .putFloat(K_NAV_PORT_OFF_Y, navPortraitOffsetY)
                 .putInt(K_NAV_STEP, navStep)
                 .apply()
         }.onFailure { Log.w(TAG, "保存顶栏配置失败：${it.message}") }

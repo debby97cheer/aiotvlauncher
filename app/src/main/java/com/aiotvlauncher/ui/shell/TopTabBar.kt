@@ -224,19 +224,8 @@ fun TopTabBar(
         // 横屏电视/平板保持原折叠行为。
         val primary = if (scrollableBar) tabs else tabs.take(visibleCount)
         val overflow = if (scrollableBar) emptyList() else tabs.drop(visibleCount)
-        // 计算横屏模式下导航栏可安全平移的剩余空白宽度，保证无论微调值设多大都不会有一颗 Tab 掉出屏幕外
-        val usedTabWidth = remember(primary, overflow, density) {
-            val w = primary.fold(0.dp) { acc, t -> acc + pillWidth(t.label) + pillGap }
-            if (overflow.isNotEmpty()) w + pillWidth("更多 ▾") + pillGap else w
-        }
-        val freeHorizDp = (avail - usedTabWidth).value.coerceAtLeast(0f)
-        val safeOffsetX = if (scrollableBar) {
-            0f
-        } else if (alignEnd) {
-            offsetX.coerceIn(-freeHorizDp, 0f)
-        } else {
-            offsetX.coerceIn(0f, freeHorizDp)
-        }
+        // 横竖屏各自独立保存偏移并已在外层按屏幕尺寸保底裁剪，此处直接生效，不再锁死左右微调
+        val safeOffsetX = offsetX
 
         val renderMoreDropdown: @Composable () -> Unit = {
             // 下拉面板：紧贴标签行下方（贴底时反向在标签行上方展开），对齐胶囊起始/末尾侧。

@@ -397,15 +397,18 @@ fun NextTvApp() {
     val navCfg = androidx.compose.ui.platform.LocalConfiguration.current
     val navCompact = com.aiotvlauncher.ui.theme.Metrics.compact()
     val navPortrait = navCfg.screenHeightDp > navCfg.screenWidthDp
-    val navBarH = if (navCompact || navPortrait) 58f else 112f
-    val maxVertShift = (navCfg.screenHeightDp - navBarH - 24f).coerceAtLeast(0f)
-    // 横向微调交给 TopTabBar 内部按剩余空白宽度精确裁剪，外层不再施加 .offset(x=...)，
-    // 彻底杜绝任何尺寸/旋转/微调值把 Tab 推出屏幕左右边界。
-    val navOffsetX = if (navCompact || navPortrait) 0f else TopNavPrefs.navOffsetX
+    val navUsePortrait = navCompact || navPortrait
+    val maxVertShift = (navCfg.screenHeightDp - 48f).coerceAtLeast(0f)
+    val maxHorizShift = (navCfg.screenWidthDp * 0.55f).coerceAtLeast(0f)
+    // 横屏与竖屏/手机模式各自独立保存偏移，允许四向自由微调，同时保留底线安全边界防彻底失踪
+    val rawOffsetX = TopNavPrefs.offsetX(navUsePortrait)
+    val rawOffsetY = TopNavPrefs.offsetY(navUsePortrait)
+    val navOffsetX = rawOffsetX.coerceIn(-maxHorizShift, maxHorizShift)
+    val edgePadAllowance = if (navUsePortrait) 8f else 24f
     val navOffsetY = if (navPos.atBottom) {
-        TopNavPrefs.navOffsetY.coerceIn(-maxVertShift, 0f)
+        rawOffsetY.coerceIn(-maxVertShift, edgePadAllowance)
     } else {
-        TopNavPrefs.navOffsetY.coerceIn(0f, maxVertShift)
+        rawOffsetY.coerceIn(-edgePadAllowance, maxVertShift)
     }
     var navFocusArmed by remember(navMode) { mutableStateOf(navMode == TopNavPrefs.NavMode.ALWAYS) }
     var navBarFocused by remember { mutableStateOf(false) }

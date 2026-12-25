@@ -210,6 +210,8 @@ internal fun TopNavPage() {
     }
     Spacer(Modifier.height(10.dp))
 
+    val cfgNow = androidx.compose.ui.platform.LocalConfiguration.current
+    val navUsePortrait = com.aiotvlauncher.ui.theme.Metrics.compact() || (cfgNow.screenHeightDp > cfgNow.screenWidthDp)
     Row(
         Modifier.fillMaxWidth(),
         horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -225,7 +227,7 @@ internal fun TopNavPage() {
             },
             focusRequester = nudgeLeftFocus,
             onFocused = { if (it) lastNudgeFocus = nudgeLeftFocus },
-        ) { TopNavPrefs.nudgeNav(-1, 0) }
+        ) { TopNavPrefs.nudgeNav(-1, 0, portrait = navUsePortrait) }
         ArrowButton(
             label = "→",
             enabled = true,
@@ -237,7 +239,7 @@ internal fun TopNavPage() {
             },
             focusRequester = nudgeRightFocus,
             onFocused = { if (it) lastNudgeFocus = nudgeRightFocus },
-        ) { TopNavPrefs.nudgeNav(1, 0) }
+        ) { TopNavPrefs.nudgeNav(1, 0, portrait = navUsePortrait) }
         ArrowButton(
             label = "↑",
             enabled = true,
@@ -249,7 +251,7 @@ internal fun TopNavPage() {
             },
             focusRequester = nudgeUpFocus,
             onFocused = { if (it) lastNudgeFocus = nudgeUpFocus },
-        ) { TopNavPrefs.nudgeNav(0, -1) }
+        ) { TopNavPrefs.nudgeNav(0, -1, portrait = navUsePortrait) }
         ArrowButton(
             label = "↓",
             enabled = true,
@@ -261,7 +263,7 @@ internal fun TopNavPage() {
             },
             focusRequester = nudgeDownFocus,
             onFocused = { if (it) lastNudgeFocus = nudgeDownFocus },
-        ) { TopNavPrefs.nudgeNav(0, 1) }
+        ) { TopNavPrefs.nudgeNav(0, 1, portrait = navUsePortrait) }
         Spacer(Modifier.weight(1f))
         SmallButton(
             label = "复位",
@@ -273,12 +275,13 @@ internal fun TopNavPage() {
                     down = musicVisibleFocus
                 },
         ) {
-            TopNavPrefs.resetNavOffset()
-            hint = "导航栏微调已复位"
+            TopNavPrefs.resetNavOffset(portrait = navUsePortrait)
+            hint = if (navUsePortrait) "竖屏/手机导航栏微调已复位" else "横屏导航栏微调已复位"
         }
     }
     Caption(
-        "当前微调：X ${TopNavPrefs.navOffsetX.toInt()} · Y ${TopNavPrefs.navOffsetY.toInt()} 像素"
+        (if (navUsePortrait) "当前竖屏/手机微调：" else "当前横屏微调：") +
+            "X ${TopNavPrefs.offsetX(navUsePortrait).toInt()} · Y ${TopNavPrefs.offsetY(navUsePortrait).toInt()} 像素（横竖屏各自独立保存）"
     )
 
     Spacer(Modifier.height(18.dp))
