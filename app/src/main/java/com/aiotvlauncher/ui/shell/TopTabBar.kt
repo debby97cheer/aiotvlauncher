@@ -292,8 +292,8 @@ fun TopTabBar(
             modifier = Modifier
                 .fillMaxWidth()
                 // 固定高度只作用在「标签行」上：下拉面板是它的兄弟节点，
-                // 高度单独计入测量，不会再被这 112dp 裁掉。
-                .height(barHeight)
+                // 手机/紧凑模式下用 heightIn(min) 防止大字体或旋转瞬间被固定高度裁切。
+                .let { if (compact) it.heightIn(min = 52.dp) else it.height(barHeight) }
                 // 手机竖屏：52dp 的左侧留白（原本是给 Aerial 时钟让位）会把 Tab 挤出去，
                 // 上下留白也按比例收一点，避免整条栏占掉 1/6 屏高。
                 .padding(

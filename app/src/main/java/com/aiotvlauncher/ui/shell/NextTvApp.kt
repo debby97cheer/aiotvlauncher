@@ -30,6 +30,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -392,8 +394,19 @@ fun NextTvApp() {
     // **本项目定制**：导航栏位置 / 微调。读 Compose 状态，设置里一改这里立刻重绘。
     val navPos = TopNavPrefs.navPos
     val contentFocusDir = if (navPos.atBottom) FocusDirection.Up else FocusDirection.Down
-    val navOffsetX = TopNavPrefs.navOffsetX
-    val navOffsetY = TopNavPrefs.navOffsetY
+    val navCfg = androidx.compose.ui.platform.LocalConfiguration.current
+    val navCompact = com.aiotvlauncher.ui.theme.Metrics.compact()
+    val navBarH = if (navCompact) 58f else 112f
+    val maxVertShift = (navCfg.screenHeightDp - navBarH - 24f).coerceAtLeast(0f)
+    val maxHorizShift = if (navCompact) 0f else (navCfg.screenWidthDp * 0.35f).coerceAtLeast(0f)
+    // 按当前屏幕真实尺寸动态裁剪偏移量：防止横竖屏旋转或切换手机界面时，
+    // 此前保存的横屏偏移值把整条导航栏推出可视屏幕外导致看不到也点不了。
+    val navOffsetX = TopNavPrefs.navOffsetX.coerceIn(-maxHorizShift, maxHorizShift)
+    val navOffsetY = if (navPos.atBottom) {
+        TopNavPrefs.navOffsetY.coerceIn(-maxVertShift, 0f)
+    } else {
+        TopNavPrefs.navOffsetY.coerceIn(0f, maxVertShift)
+    }
     var navFocusArmed by remember(navMode) { mutableStateOf(navMode == TopNavPrefs.NavMode.ALWAYS) }
     var navBarFocused by remember { mutableStateOf(false) }
 
@@ -1011,6 +1024,13 @@ fun NextTvApp() {
             if (selected != HomeTab.READER) com.aiotvlauncher.ui.shell.NavSignals.reset()
         }
 
+        // 平板横竖屏旋转或切换手机/电视界面模式时，非沉浸态强制确保导航栏可见
+        LaunchedEffect(navCfg.orientation, navCompact) {
+            if (!playerOpen && !modalOpen && !overlayOpen && !autoHideActive) {
+                ShellChrome.show()
+            }
+        }
+
         // 顶栏用 AnimatedVisibility：隐藏时整条移出 Composition。
         //
         // 上一版是"常驻合成 + alpha=0"，隐藏后胶囊仍在布局里，
@@ -1032,6 +1052,11 @@ fun NextTvApp() {
             // **本项目定制**：四角预设决定贴哪一边，方向微调在其上叠加平移。
             modifier = Modifier
                 .align(if (navPos.atBottom) Alignment.BottomCenter else Alignment.TopCenter)
+                .let {
+                    if (navCompact) {
+                        if (navPos.atBottom) it.navigationBarsPadding() else it.statusBarsPadding()
+                    } else it
+                }
                 .offset(x = navOffsetX.dp, y = navOffsetY.dp),
         ) {
             TopTabBar(
