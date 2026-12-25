@@ -394,10 +394,7 @@ fun HongguoTabScreen(
                             HgPill(
                                 label = ch.label,
                                 selected = selected,
-                                modifier = (if (idx == 0) Modifier.focusRequester(contentFocus) else Modifier)
-                                    .focusProperties {
-                                        if (items.isNotEmpty()) down = gridFocus
-                                    },
+                                modifier = if (idx == 0) Modifier.focusRequester(contentFocus) else Modifier,
                                 onClick = {
                                     searchMode = false
                                     filterActive = false

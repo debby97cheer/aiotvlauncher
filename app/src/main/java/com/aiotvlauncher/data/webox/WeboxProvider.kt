@@ -165,12 +165,18 @@ class WeboxProvider(private val script: WeboxScript) : SourceProvider {
             val req = episodeRef(entry)
                 ?: run {
                     // 没有剧集引用（电影、或 expand 只拿到一集）：先 detail 拿三件套
-                    val eps = runCatching { episodesOf(entry.id) }.getOrDefault(emptyList())
-                    eps.firstOrNull()?.let { episodeRef(it) }
+                    if ("detail" in script.handlers) {
+                        val eps = episodesOf(entry.id)
+                        if (eps.isEmpty()) {
+                            throw IllegalStateException("该内容暂未提供可播视频线路（可能为图文/预览或已下架）")
+                        }
+                        episodeRef(eps.first())
+                    } else {
+                        null
+                    }
                 }
                 ?: JSONObject()
-                    // 兜底：detail 没实现/没返回剧集，按老写法试着直接播。
-                    // 真实脚本大多会拒绝，但简易脚本与 docs/samples 的示例要能用。
+                    // 兜底：脚本未声明 detail，按老写法试着直接播。
                     .put("contentId", entry.id)
                     .put("id", entry.id)
                     .put("link", entry.id)
@@ -199,7 +205,16 @@ class WeboxProvider(private val script: WeboxScript) : SourceProvider {
         }
         val id = stripPrefix(contentId)
         // 真实脚本读 req.id；本工程的示例脚本（docs/samples）读 req.link。两个都给。
-        val raw = WeboxHost.run(script, "detail", JSONObject().put("id", id).put("link", id))
+        val raw = WeboxHost.run(
+            script,
+            "detail",
+            JSONObject()
+                .put("id", id)
+                .put("link", id)
+                .put("refresh", false)
+                .put("filters", JSONObject())
+                .put("settings", JSONObject()),
+        )
         val detail = runCatching { JSONObject(raw) }.getOrElse {
             throw IllegalStateException("detail 返回的不是对象：${raw.take(120)}")
         }

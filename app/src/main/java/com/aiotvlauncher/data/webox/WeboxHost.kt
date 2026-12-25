@@ -79,13 +79,43 @@ object WeboxHost {
         }
 
         override fun loadForRequest(url: okhttp3.HttpUrl): List<okhttp3.Cookie> {
-            val key = activeScript ?: return emptyList()
-            val list = cookiesByScript[key] ?: return emptyList()
+            val key = activeScript
             val now = System.currentTimeMillis()
-            synchronized(list) {
-                list.removeAll { it.expiresAt < now }
-                return list.filter { it.matches(url) }
+            val out = ArrayList<okhttp3.Cookie>()
+            val seen = HashSet<String>()
+            if (key != null) {
+                val list = cookiesByScript[key]
+                if (list != null) {
+                    synchronized(list) {
+                        list.removeAll { it.expiresAt < now }
+                        list.filter { it.matches(url) }.forEach { c ->
+                            out += c
+                            seen += c.name
+                        }
+                    }
+                }
             }
+            // 自动合并系统 WebView 已通过验证的 Cookie（如 Cloudflare cf_clearance），供脚本免重复过检
+            runCatching {
+                val raw = android.webkit.CookieManager.getInstance().getCookie(url.toString()).orEmpty()
+                if (raw.isNotBlank()) {
+                    for (pair in raw.split(';')) {
+                        val eq = pair.indexOf('=')
+                        if (eq <= 0) continue
+                        val name = pair.substring(0, eq).trim()
+                        val value = pair.substring(eq + 1).trim()
+                        if (name.isEmpty() || !seen.add(name)) continue
+                        okhttp3.Cookie.Builder()
+                            .name(name)
+                            .value(value)
+                            .domain(url.host)
+                            .path("/")
+                            .build()
+                            .let { out += it }
+                    }
+                }
+            }
+            return out
         }
     }
 
