@@ -125,6 +125,8 @@ fun TopTabBar(
     alignEnd: Boolean = true,
     /** **本项目定制**：导航栏贴底时，下拉「更多」反向展开、上下留白反过来。 */
     atBottom: Boolean = false,
+    /** **本项目定制**：横向微调（dp），在组件内部按剩余可视空间严格裁剪，绝不把胶囊推出屏幕外。 */
+    offsetX: Float = 0f,
 ) {
     // 顶栏只在可见时才在组合里（外壳用 AnimatedVisibility），
     // 所以这里用 Unit 作为 key：每次唤出恰好请求一次焦点，之后不再抢
@@ -169,6 +171,11 @@ fun TopTabBar(
     // 结果 9 个 Tab 全画出来直接溢出屏幕（B站被切一半、「更多」根本看不见）。
     val screenWidth = androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp.dp
     val screenHeight = androidx.compose.ui.platform.LocalConfiguration.current.screenHeightDp.dp
+    // 竖屏平板（如 1000×1600）虽然宽≥600dp 走电视双栏设置页，但顶栏仍应使用全宽可横滑布局，
+    // 不扣 132dp 电视状态胶囊留白，也不套用横屏横向偏移，防止导航栏被挤出屏幕。
+    val scrollableBar = compact || (screenHeight > screenWidth)
+    val effectiveEndPad = if (scrollableBar) 12.dp else endPad
+    val effectiveStartPad = if (scrollableBar) 16.dp else com.aiotvlauncher.ui.theme.Metrics.pagePad()
 
     Box(
         modifier = modifier
@@ -185,15 +192,11 @@ fun TopTabBar(
                 } else false
             }
     ) {
-        val barHeight = if (compact) 58.dp else 112.dp
+        val barHeight = if (scrollableBar) 58.dp else 112.dp
         // 面板最高到屏幕底部：超过就自己滚动
         val panelMaxHeight = (screenHeight - barHeight - 8.dp).coerceAtLeast(160.dp)
-        // 一行里除 Tab 之外还要占的宽度：左侧留白 + 右侧留白 + 放大镜 42dp + 放大镜后的间距。
-        // 右侧**必须用调用方传进来的 endPad**（外壳在电视端固定传 132dp，给 Aerial 右上角
-        // 状态胶囊让位），不能当成等于 pagePad —— 之前写成 pagePad*2 把可用宽度多算了
-        // 116dp，于是"还放得下"判断偏松，最后一个 Tab 连同「更多」一起被挤出屏幕。
-        val chrome = com.aiotvlauncher.ui.theme.Metrics.pagePad() + endPad + 42.dp +
-            if (compact) 8.dp else 36.dp
+        val chrome = effectiveStartPad + effectiveEndPad + 42.dp +
+            if (scrollableBar) 8.dp else 36.dp
         val avail = (screenWidth - chrome).coerceAtLeast(120.dp)
         val visibleCount = remember(tabs, avail, primaryCount, density) {
             val allWidth = tabs.fold(0.dp) { acc, t -> acc + pillWidth(t.label) + pillGap }
@@ -217,10 +220,23 @@ fun TopTabBar(
                 n.coerceAtLeast(1)
             }.coerceAtMost(primaryCount)
         }
-        // 竖屏手机（compact）：不再强制折叠成「1~2 个 Tab + 更多」，而是用全宽可左右滑动的 LazyRow
-        // 完整展示全部 Tab，既能一眼看到 5~6 个，又能单手横滑切换全部页面；电视/横屏保持原折叠行为。
-        val primary = if (compact) tabs else tabs.take(visibleCount)
-        val overflow = if (compact) emptyList() else tabs.drop(visibleCount)
+        // 竖屏手机/竖屏平板：使用全宽可左右滑动的 LazyRow 完整展示全部 Tab，绝不截断出界；
+        // 横屏电视/平板保持原折叠行为。
+        val primary = if (scrollableBar) tabs else tabs.take(visibleCount)
+        val overflow = if (scrollableBar) emptyList() else tabs.drop(visibleCount)
+        // 计算横屏模式下导航栏可安全平移的剩余空白宽度，保证无论微调值设多大都不会有一颗 Tab 掉出屏幕外
+        val usedTabWidth = remember(primary, overflow, density) {
+            val w = primary.fold(0.dp) { acc, t -> acc + pillWidth(t.label) + pillGap }
+            if (overflow.isNotEmpty()) w + pillWidth("更多 ▾") + pillGap else w
+        }
+        val freeHorizDp = (avail - usedTabWidth).value.coerceAtLeast(0f)
+        val safeOffsetX = if (scrollableBar) {
+            0f
+        } else if (alignEnd) {
+            offsetX.coerceIn(-freeHorizDp, 0f)
+        } else {
+            offsetX.coerceIn(0f, freeHorizDp)
+        }
 
         val renderMoreDropdown: @Composable () -> Unit = {
             // 下拉面板：紧贴标签行下方（贴底时反向在标签行上方展开），对齐胶囊起始/末尾侧。
@@ -292,37 +308,30 @@ fun TopTabBar(
             modifier = Modifier
                 .fillMaxWidth()
                 // 固定高度只作用在「标签行」上：下拉面板是它的兄弟节点，
-                // 手机/紧凑模式下用 heightIn(min) 防止大字体或旋转瞬间被固定高度裁切。
-                .let { if (compact) it.heightIn(min = 52.dp) else it.height(barHeight) }
-                // 手机竖屏：52dp 的左侧留白（原本是给 Aerial 时钟让位）会把 Tab 挤出去，
-                // 上下留白也按比例收一点，避免整条栏占掉 1/6 屏高。
+                // 手机/竖屏模式下用 heightIn(min) 防止大字体或旋转瞬间被固定高度裁切。
+                .let { if (scrollableBar) it.heightIn(min = 52.dp) else it.height(barHeight) }
+                .offset(x = safeOffsetX.dp)
                 .padding(
-                    start = com.aiotvlauncher.ui.theme.Metrics.pagePad(),
-                    end = endPad,
-                    top = if (com.aiotvlauncher.ui.theme.Metrics.compact()) 8.dp
+                    start = effectiveStartPad,
+                    end = effectiveEndPad,
+                    top = if (scrollableBar) 8.dp
                     else if (atBottom) 12.dp else 24.dp,
-                    bottom = if (com.aiotvlauncher.ui.theme.Metrics.compact()) 6.dp
+                    bottom = if (scrollableBar) 6.dp
                     else if (atBottom) 24.dp else 12.dp,
                 ),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            // 电视：左侧占位把「搜索 + Tab」整组推到右侧，与 Aerial 时钟并排。
-            // 手机：不要这段占位（会再把标签挤出屏幕），搜索后紧跟标签、左对齐。
-            if (!compact && alignEnd) Spacer(Modifier.weight(1f))
+            // 电视横屏：左侧占位把「搜索 + Tab」整组推到右侧，与 Aerial 时钟并排。
+            // 手机/竖屏：不要这段占位（会再把标签挤出屏幕），搜索后紧跟标签、左对齐。
+            if (!scrollableBar && alignEnd) Spacer(Modifier.weight(1f))
 
-            // 放大镜跟着 Tab 走，成为"搜索 + 导航"一组，右对齐到状态胶囊左侧。
-            // 间距 10→36dp：整组宽度不变（Tab 是右对齐的），放大镜因此向左让出 26dp，
-            // 落在时钟与 Tab 之间的空白带上，不再紧贴着「应用」胶囊。
             Box(Modifier.focusProperties { canFocus = focusable }) {
                 SearchGlyph(active = searchActive, onClick = onSearch)
             }
-            Spacer(Modifier.width(if (compact) 8.dp else 36.dp))
+            Spacer(Modifier.width(if (scrollableBar) 8.dp else 36.dp))
 
-            // 胶囊内边距 15→12dp、间距 5→4dp：9 个 Tab 再省约 60dp，
-            // 让整组在 960dp 宽（1080p@320dpi）下也能给左侧时钟留足空间。
-            // 竖屏窄屏：用 LazyRow 占满剩余宽度并支持流畅横滑，当前选中 Tab 自动滚入视野，绝不截断。
-            val pillHorizontalPad = if (compact) 11.dp else pillPad / 2
-            if (compact) {
+            val pillHorizontalPad = if (scrollableBar) 11.dp else pillPad / 2
+            if (scrollableBar) {
                 val compactListState = rememberLazyListState()
                 LaunchedEffect(selected, tabs) {
                     val idx = tabs.indexOf(selected)
@@ -388,7 +397,7 @@ fun TopTabBar(
                 }
             }
             // **本项目定制**：整组靠左时，剩余空间留在右边。
-            if (!compact && !alignEnd) Spacer(Modifier.weight(1f))
+            if (!scrollableBar && !alignEnd) Spacer(Modifier.weight(1f))
         }
 
         if (moreOpen && !atBottom) renderMoreDropdown()

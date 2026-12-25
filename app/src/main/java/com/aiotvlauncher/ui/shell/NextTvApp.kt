@@ -396,12 +396,12 @@ fun NextTvApp() {
     val contentFocusDir = if (navPos.atBottom) FocusDirection.Up else FocusDirection.Down
     val navCfg = androidx.compose.ui.platform.LocalConfiguration.current
     val navCompact = com.aiotvlauncher.ui.theme.Metrics.compact()
-    val navBarH = if (navCompact) 58f else 112f
+    val navPortrait = navCfg.screenHeightDp > navCfg.screenWidthDp
+    val navBarH = if (navCompact || navPortrait) 58f else 112f
     val maxVertShift = (navCfg.screenHeightDp - navBarH - 24f).coerceAtLeast(0f)
-    val maxHorizShift = if (navCompact) 0f else (navCfg.screenWidthDp * 0.35f).coerceAtLeast(0f)
-    // 按当前屏幕真实尺寸动态裁剪偏移量：防止横竖屏旋转或切换手机界面时，
-    // 此前保存的横屏偏移值把整条导航栏推出可视屏幕外导致看不到也点不了。
-    val navOffsetX = TopNavPrefs.navOffsetX.coerceIn(-maxHorizShift, maxHorizShift)
+    // 横向微调交给 TopTabBar 内部按剩余空白宽度精确裁剪，外层不再施加 .offset(x=...)，
+    // 彻底杜绝任何尺寸/旋转/微调值把 Tab 推出屏幕左右边界。
+    val navOffsetX = if (navCompact || navPortrait) 0f else TopNavPrefs.navOffsetX
     val navOffsetY = if (navPos.atBottom) {
         TopNavPrefs.navOffsetY.coerceIn(-maxVertShift, 0f)
     } else {
@@ -1053,16 +1053,17 @@ fun NextTvApp() {
             modifier = Modifier
                 .align(if (navPos.atBottom) Alignment.BottomCenter else Alignment.TopCenter)
                 .let {
-                    if (navCompact) {
+                    if (navCompact || navPortrait) {
                         if (navPos.atBottom) it.navigationBarsPadding() else it.statusBarsPadding()
                     } else it
                 }
-                .offset(x = navOffsetX.dp, y = navOffsetY.dp),
+                .offset(y = navOffsetY.dp),
         ) {
             TopTabBar(
                 modifier = Modifier,
                 alignEnd = navPos.atEnd,
                 atBottom = navPos.atBottom,
+                offsetX = navOffsetX,
                 // 电视/横屏：右侧留白固定 132dp 给 Aerial 右上角状态胶囊让位，所有页面保持一致不横移；
                 // 竖屏手机（compact）：屏幕宽仅 360~412dp，若仍扣 132dp 会挤掉 1/3 屏幕导致导航栏只露 1~2 个 Tab，
                 // 因此竖屏收回为 12dp，把完整宽度留给可横滑的 Tab 栏。
