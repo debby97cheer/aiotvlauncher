@@ -154,7 +154,25 @@ open class Video(
      * 宿主不产生标题，返回 null 即可，扩展自己有 `?:` 兜底。
      * 不写进构造参数 —— 那会改掉构造函数描述符，扩展按位置 new Video 就全崩了。
      */
-    open val videoTitle: String? = null
+    open var videoTitle: String? = null
+
+    /**
+     * 6.8.18：Ext lib 16 `Video` 的其余字段 getter。
+     *
+     * JavGG 一类新扩展在整理/排序线路时会读 `getResolution()` / `getPreferred()` /
+     * `getInternalData()`，宿主缺任一个就是 `NoSuchMethodError: No virtual method …`。
+     * 都放在类体里（不进主构造），不改 6 参数主构造的描述符；
+     * 14 参数转发构造会把扩展传进来的值写回这些字段。
+     */
+    open var resolution: Int? = null
+    open var bitrate: Int? = null
+    open var preferred: Boolean = false
+    open var timestamps: List<*> = emptyList<Any>()
+    open var mpvArgs: List<*> = emptyList<Any>()
+    open var ffmpegStreamArgs: List<*> = emptyList<Any>()
+    open var ffmpegVideoArgs: List<*> = emptyList<Any>()
+    open var internalData: String = ""
+    open var initialized: Boolean = false
 
     // 上游 Kotlin 数据类的字段是可空的，扩展经常 new Video(url, null, …)。
     // 宿主参数写成非空 String / List 会在 <init> 里被 Kotlin 的
@@ -215,7 +233,18 @@ open class Video(
         headers = videoHeaders,
         audioTracks = null,
         subtitleTracks = null,
-    )
+    ) {
+        this.videoTitle = videoTitle
+        this.resolution = resolution
+        this.bitrate = bitrate
+        this.preferred = preferred
+        this.timestamps = timestamps.orEmpty()
+        this.mpvArgs = mpvArgs.orEmpty()
+        this.ffmpegStreamArgs = ffmpegStreamArgs.orEmpty()
+        this.ffmpegVideoArgs = ffmpegVideoArgs.orEmpty()
+        this.internalData = internalData.orEmpty()
+        this.initialized = initialized
+    }
 
     override fun toString(): String = "Video($quality, $url)"
 }
@@ -332,14 +361,29 @@ open class Hoster(
     var hosterUrl: String = "",
     var hosterName: String = "",
     var videoList: List<Video>? = null,
-    var iconUrl: String? = null,
+    /**
+     * 6.8.18：上游第 4 个参数是 `internalData: String`（不是 iconUrl）。
+     * JavGG 在 `getHosterList` 里把服务器标识塞进这里，`getVideoList(hoster)` 时再读
+     * `getInternalData()`；宿主没有这个 getter 就 NoSuchMethodError。
+     * 声明成 String? 只是为了扩展传 null 时不在 <init> 里抛 NPE，JVM 描述符不变。
+     */
+    internalData: String? = "",
     var lazy: Boolean = false,
 ) {
+    var internalData: String = internalData.orEmpty()
     var videoUrl: String? = videoList?.firstOrNull()?.videoUrl
     var quality: String? = videoList?.firstOrNull()?.quality
     var referer: String? = null
 
+    /** 上游的懒加载状态，扩展会读写 `hoster.status`。 */
+    @Volatile
+    var status: State = State.IDLE
+
+    enum class State { IDLE, LOADING, READY, ERROR }
+
     companion object {
+        const val NO_HOSTER_LIST = "no_hoster_list"
+
         fun List<Video>.toHosterList(): List<Hoster> = map { v ->
             Hoster(
                 hosterUrl = v.url,
