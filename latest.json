@@ -1,27 +1,27 @@
 {
-    "versionName":  "1.1.13",
-    "versionCode":  24,
-    "tag":  "v1.1.13",
-    "publishedAt":  "2026-12-25T11:36:00+08:00",
-    "changelog":  "修复红果页榜单胶囊下移焦点跳过筛选/刷新按钮；修复 WeBox detail 传参及异常透传，并支持自动复用 WebView Cookie",
+    "versionName":  "1.1.14",
+    "versionCode":  25,
+    "tag":  "v1.1.14",
+    "publishedAt":  "2026-12-25T14:35:44+08:00",
+    "changelog":  "修复平板横竖屏旋转及切换手机界面模式时导航栏移出屏幕外消失的问题",
     "apks":  {
                  "arm64-v8a":  {
-                                   "file":  "app_v1.1.13_arm64-v8a.apk",
-                                   "url":  "https://github.com/debby97cheer/aiotvlauncher/releases/download/v1.1.13/app_v1.1.13_arm64-v8a.apk",
-                                   "size":  27179431,
-                                   "sha256":  "56080828405759653962169ee817b156f6bf1f3eae2dfc5b7ec30c2a33cb8219"
+                                   "file":  "app_v1.1.14_arm64-v8a.apk",
+                                   "url":  "https://github.com/debby97cheer/aiotvlauncher/releases/download/v1.1.14/app_v1.1.14_arm64-v8a.apk",
+                                   "size":  27182531,
+                                   "sha256":  "7ef73cf85920d792670c6f1850cfcaa9d0a2d8357cf9ff29b5477ca04edc4df9"
                                },
                  "armeabi-v7a":  {
-                                     "file":  "app_v1.1.13_armeabi-v7a.apk",
-                                     "url":  "https://github.com/debby97cheer/aiotvlauncher/releases/download/v1.1.13/app_v1.1.13_armeabi-v7a.apk",
-                                     "size":  26540352,
-                                     "sha256":  "2b68278adadde874ecfc81499b77c57069e2b2824cab529b77afb69cbd302279"
+                                     "file":  "app_v1.1.14_armeabi-v7a.apk",
+                                     "url":  "https://github.com/debby97cheer/aiotvlauncher/releases/download/v1.1.14/app_v1.1.14_armeabi-v7a.apk",
+                                     "size":  26543455,
+                                     "sha256":  "dbf1fe3deff8a62be5bd31b070e71bf1a92c1987655a2cd62d190f098bae0daf"
                                  },
                  "universal":  {
-                                   "file":  "app_v1.1.13_universal.apk",
-                                   "url":  "https://github.com/debby97cheer/aiotvlauncher/releases/download/v1.1.13/app_v1.1.13_universal.apk",
-                                   "size":  39400694,
-                                   "sha256":  "cbe85609a30ee8a3f3fc246dd057544e7e1667e5caf29cba3655e7b0a6f63b00"
+                                   "file":  "app_v1.1.14_universal.apk",
+                                   "url":  "https://github.com/debby97cheer/aiotvlauncher/releases/download/v1.1.14/app_v1.1.14_universal.apk",
+                                   "size":  39403794,
+                                   "sha256":  "72de371b4f28b7a0d1b7e6a7db6f02ea39b12399f24c65ee8575fb2899e3a523"
                                }
              }
 }
