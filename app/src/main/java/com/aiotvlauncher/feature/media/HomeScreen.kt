@@ -1,7 +1,11 @@
 package com.aiotvlauncher.feature.media
 
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.gestures.BringIntoViewSpec
+import androidx.compose.foundation.gestures.LocalBringIntoViewSpec
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.layout.Arrangement
@@ -559,6 +563,23 @@ fun HomeScreen(
                 // 左侧再压一层，hero 的标题和简介压得住亮色海报
                 Box(Modifier.fillMaxSize().background(scrimH))
             }
+            // 禁用默认 BringIntoView 居中滚动：当 Hero 按钮已在视口内时返回 0f，彻底根治切入影视页自动上浮与顶栏重叠
+            @OptIn(ExperimentalFoundationApi::class)
+            val noJumpSpec = remember {
+                object : BringIntoViewSpec {
+                    override fun calculateScrollDistance(offset: Float, size: Float, containerSize: Float): Float {
+                        val end = offset + size
+                        return when {
+                            offset >= 0f && end <= containerSize -> 0f
+                            offset < 0f && end <= containerSize -> offset
+                            size > containerSize -> offset
+                            else -> end - containerSize
+                        }
+                    }
+                }
+            }
+            @OptIn(ExperimentalFoundationApi::class)
+            CompositionLocalProvider(LocalBringIntoViewSpec provides noJumpSpec) {
             LazyColumn(state = listState, modifier = Modifier.fillMaxSize()) {
                 item(key = "hero") {
                     val heroBadge = if (dailyPicks.isNotEmpty() || heroNow.parsedTmdbId != null) {
@@ -654,6 +675,7 @@ fun HomeScreen(
                     }
                 }
                 item { Spacer(Modifier.height(40.dp)) }
+            }
             }
             // 第二种呈现方式：独立弹窗。关掉后本次不再打扰，海报墙保持干净。
             if (showSubscribeHint && guideMode == SubscribeGuidePrefs.Mode.DIALOG && !guideDialogDismissed) {

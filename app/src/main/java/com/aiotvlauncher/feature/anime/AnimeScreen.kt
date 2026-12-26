@@ -5,9 +5,13 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.gestures.BringIntoViewSpec
+import androidx.compose.foundation.gestures.LocalBringIntoViewSpec
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -702,6 +706,23 @@ private fun AnimeRecommendPane(
         return
     }
 
+    @OptIn(ExperimentalFoundationApi::class)
+    val noJumpSpec = remember {
+        object : BringIntoViewSpec {
+            override fun calculateScrollDistance(offset: Float, size: Float, containerSize: Float): Float {
+                val end = offset + size
+                return when {
+                    offset >= 0f && end <= containerSize -> 0f
+                    offset < 0f && end <= containerSize -> offset
+                    size > containerSize -> offset
+                    else -> end - containerSize
+                }
+            }
+        }
+    }
+
+    @OptIn(ExperimentalFoundationApi::class)
+    CompositionLocalProvider(LocalBringIntoViewSpec provides noJumpSpec) {
     LazyVerticalGrid(
         state = gridState,
         columns = GridCells.Fixed(cols),
@@ -716,7 +737,7 @@ private fun AnimeRecommendPane(
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(if (wide) 360.dp else 230.dp)
+                        .height(if (wide) 384.dp else 248.dp)
                         .background(AnimeColors.Bg)
                         .onKeyEvent { ev ->
                             if (ev.type != KeyEventType.KeyDown) return@onKeyEvent false
@@ -739,6 +760,7 @@ private fun AnimeRecommendPane(
                         },
                 ) {
                     val heroCover = activeHero.coverLarge ?: activeHero.cover
+                    // 底层全幅沉浸式氛围背景（铺满顶边与右边，无外框）
                     AsyncImage(
                         model = heroCover,
                         contentDescription = activeHero.displayTitle,
@@ -751,9 +773,9 @@ private fun AnimeRecommendPane(
                             .background(
                                 Brush.horizontalGradient(
                                     0f to AnimeColors.Bg,
-                                    0.45f to Color(0xCC0A0F17),
-                                    0.78f to Color(0x330A0F17),
-                                    1f to Color.Transparent,
+                                    0.42f to Color(0xD80A0F17),
+                                    0.72f to Color(0x880A0F17),
+                                    1f to Color(0x440A0F17),
                                 ),
                             ),
                     )
@@ -762,94 +784,115 @@ private fun AnimeRecommendPane(
                             .fillMaxSize()
                             .background(
                                 Brush.verticalGradient(
-                                    0f to Color.Transparent,
-                                    0.65f to Color(0x440A0F17),
+                                    0f to Color(0x660A0F17),
+                                    0.55f to Color(0x220A0F17),
                                     1f to AnimeColors.Bg,
                                 ),
                             ),
                     )
-                    Column(
+                    Row(
                         modifier = Modifier
-                            .align(Alignment.BottomStart)
-                            .fillMaxWidth(if (wide) 0.62f else 0.94f)
-                            .padding(start = if (wide) 24.dp else 14.dp, bottom = 22.dp, end = 16.dp),
+                            .fillMaxSize()
+                            .padding(
+                                start = if (wide) 24.dp else 14.dp,
+                                end = if (wide) 32.dp else 14.dp,
+                                top = if (wide) 76.dp else 16.dp,
+                                bottom = 24.dp,
+                            ),
+                        verticalAlignment = Alignment.Bottom,
+                        horizontalArrangement = Arrangement.spacedBy(24.dp),
                     ) {
-                        Text(
-                            text = activeHero.displayTitle,
-                            color = Color.White,
-                            fontSize = if (wide) 28.sp else 20.sp,
-                            fontWeight = FontWeight.Bold,
-                            maxLines = 2,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                        Spacer(Modifier.height(6.dp))
-                        Row(
-                            horizontalArrangement = Arrangement.spacedBy(10.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            if (activeHero.score > 0.0) {
-                                Text(
-                                    text = "★ %.1f".format(activeHero.score),
-                                    color = Color(0xFFFFD166),
-                                    fontSize = 13.sp,
-                                    fontWeight = FontWeight.SemiBold,
-                                )
-                            }
-                            if (activeHero.rank > 0) {
-                                Text(
-                                    text = "排名 #${activeHero.rank}",
-                                    color = Color(0xFFD0DAE8),
-                                    fontSize = 12.sp,
-                                )
-                            }
-                            val subText = activeHero.metaTags.take(3).joinToString(" · ")
-                            if (subText.isNotBlank()) {
-                                Text(
-                                    text = subText,
-                                    color = AnimeColors.TextSecondary,
-                                    fontSize = 12.sp,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
-                            }
-                        }
-                        Spacer(Modifier.height(14.dp))
-                        Row(
-                            horizontalArrangement = Arrangement.spacedBy(10.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            FocusableTile(
-                                corner = 22.dp,
-                                focusedScale = 1.05f,
-                                baseColor = Color.White,
-                                focusedColor = Color.White,
-                                borderColor = Color.Transparent,
-                                focusedBorderColor = accent,
-                                focusRequester = heroPlayFocus,
-                                onClick = { onOpenSubject(activeHero.id) },
-                            ) {
-                                Text(
-                                    text = "▶ 开始观看",
-                                    color = Color(0xFF0A0F17),
-                                    fontSize = 13.5.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    modifier = Modifier.padding(horizontal = 20.dp, vertical = 9.dp),
-                                )
-                            }
-                            AnimePillChip(
-                                text = "新番时间表",
-                                selected = false,
-                                accent = accent,
-                                onClick = onOpenCalendar,
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = activeHero.displayTitle,
+                                color = Color.White,
+                                fontSize = if (wide) 28.sp else 20.sp,
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis,
                             )
-                            if (heroItems.size > 1) {
+                            Spacer(Modifier.height(6.dp))
+                            Row(
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                if (activeHero.score > 0.0) {
+                                    Text(
+                                        text = "★ %.1f".format(activeHero.score),
+                                        color = Color(0xFFFFD166),
+                                        fontSize = 13.5.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                    )
+                                }
+                                if (activeHero.rank > 0) {
+                                    Text(
+                                        text = "排名 #${activeHero.rank}",
+                                        color = Color(0xFFD0DAE8),
+                                        fontSize = 12.sp,
+                                    )
+                                }
+                                val subText = activeHero.metaTags.take(3).joinToString(" · ")
+                                if (subText.isNotBlank()) {
+                                    Text(
+                                        text = subText,
+                                        color = AnimeColors.TextSecondary,
+                                        fontSize = 12.sp,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
+                            }
+                            Spacer(Modifier.height(14.dp))
+                            Row(
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                FocusableTile(
+                                    corner = 22.dp,
+                                    focusedScale = 1.05f,
+                                    baseColor = Color.White,
+                                    focusedColor = Color.White,
+                                    borderColor = Color.Transparent,
+                                    focusedBorderColor = accent,
+                                    focusRequester = heroPlayFocus,
+                                    onClick = { onOpenSubject(activeHero.id) },
+                                ) {
+                                    Text(
+                                        text = "▶ 开始观看",
+                                        color = Color(0xFF0A0F17),
+                                        fontSize = 13.5.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        modifier = Modifier.padding(horizontal = 20.dp, vertical = 9.dp),
+                                    )
+                                }
                                 AnimePillChip(
-                                    text = "换一部 ›",
+                                    text = "新番时间表",
                                     selected = false,
                                     accent = accent,
-                                    onClick = { heroIndex = (heroIndex + 1) % heroItems.size },
+                                    onClick = onOpenCalendar,
                                 )
+                                if (heroItems.size > 1) {
+                                    AnimePillChip(
+                                        text = "换一部 ›",
+                                        selected = false,
+                                        accent = accent,
+                                        onClick = { heroIndex = (heroIndex + 1) % heroItems.size },
+                                    )
+                                }
                             }
+                        }
+                        // 右侧完整原比例 2:3 高清主视觉海报（绝不裁切人物！）
+                        if (wide) {
+                            AsyncImage(
+                                model = activeHero.coverLarge ?: activeHero.cover,
+                                contentDescription = activeHero.displayTitle,
+                                contentScale = ContentScale.Fit,
+                                modifier = Modifier
+                                    .height(272.dp)
+                                    .aspectRatio(2f / 3f)
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .border(1.dp, Color(0x33FFFFFF), RoundedCornerShape(12.dp)),
+                            )
                         }
                     }
                     if (heroItems.size > 1) {
@@ -1111,6 +1154,7 @@ private fun AnimeRecommendPane(
                 }
             }
         }
+    }
     }
 }
 
@@ -1694,6 +1738,22 @@ private fun AnimeDetailView(
         } else {
             24.dp
         }
+        @OptIn(ExperimentalFoundationApi::class)
+        val detailNoJumpSpec = remember {
+            object : BringIntoViewSpec {
+                override fun calculateScrollDistance(offset: Float, size: Float, containerSize: Float): Float {
+                    val end = offset + size
+                    return when {
+                        offset >= 0f && end <= containerSize -> 0f
+                        offset < 0f && end <= containerSize -> offset
+                        size > containerSize -> offset
+                        else -> end - containerSize
+                    }
+                }
+            }
+        }
+        @OptIn(ExperimentalFoundationApi::class)
+        CompositionLocalProvider(LocalBringIntoViewSpec provides detailNoJumpSpec) {
         LazyColumn(
             state = listState,
             modifier = Modifier.fillMaxSize(),
@@ -2176,6 +2236,7 @@ private fun AnimeDetailView(
                     }
                 }
             }
+        }
         }
     }
 }
