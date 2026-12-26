@@ -1,27 +1,27 @@
 {
-    "versionName":  "1.1.20",
-    "versionCode":  31,
-    "tag":  "v1.1.20",
-    "publishedAt":  "2026-12-26T14:19:26+08:00",
-    "changelog":  "全局多 Tab 低配性能优化（全局搜索/豆瓣/直播后台测速/抖音预加载按设备性能自动限流）；动漫 Tab 升级 Izuko 风格探索与「因为你喜欢」推荐行",
+    "versionName":  "1.1.21",
+    "versionCode":  32,
+    "tag":  "v1.1.21",
+    "publishedAt":  "2026-12-26T15:31:39+08:00",
+    "changelog":  "修复影视页上浮重叠与回顶导航栏自动恢复；重塑动漫 Tab 为左侧竖向导航、全幅沉浸式 Hero 与 0ms 秒开详情页；全局搜索页新增近期国内热门影视剧集推荐",
     "apks":  {
                  "arm64-v8a":  {
-                                   "file":  "app_v1.1.20_arm64-v8a.apk",
-                                   "url":  "https://github.com/debby97cheer/aiotvlauncher/releases/download/v1.1.20/app_v1.1.20_arm64-v8a.apk",
-                                   "size":  27196578,
-                                   "sha256":  "dc32365edf8bb9965f7341e9a7bbd9efbe3c33b504c010245ac053c094bb0af1"
+                                   "file":  "app_v1.1.21_arm64-v8a.apk",
+                                   "url":  "https://github.com/debby97cheer/aiotvlauncher/releases/download/v1.1.21/app_v1.1.21_arm64-v8a.apk",
+                                   "size":  27203631,
+                                   "sha256":  "48e2606a3d94c17aac78d67818a31ddf830eadb41e0720b9845734607631574a"
                                },
                  "armeabi-v7a":  {
-                                     "file":  "app_v1.1.20_armeabi-v7a.apk",
-                                     "url":  "https://github.com/debby97cheer/aiotvlauncher/releases/download/v1.1.20/app_v1.1.20_armeabi-v7a.apk",
-                                     "size":  26557492,
-                                     "sha256":  "ef9063f1c1c0221394877074b8560ea5a03dd3015ec509713f69861f9fcab7e4"
+                                     "file":  "app_v1.1.21_armeabi-v7a.apk",
+                                     "url":  "https://github.com/debby97cheer/aiotvlauncher/releases/download/v1.1.21/app_v1.1.21_armeabi-v7a.apk",
+                                     "size":  26564536,
+                                     "sha256":  "e2fcb258f9d950d9fa782f08feeaa1c9351add8f146141c2db2a71420523d197"
                                  },
                  "universal":  {
-                                   "file":  "app_v1.1.20_universal.apk",
-                                   "url":  "https://github.com/debby97cheer/aiotvlauncher/releases/download/v1.1.20/app_v1.1.20_universal.apk",
-                                   "size":  39417840,
-                                   "sha256":  "42244b8c04a1703183ea7a426ff0195ce9f53401b7406758de0bd5e340911b54"
+                                   "file":  "app_v1.1.21_universal.apk",
+                                   "url":  "https://github.com/debby97cheer/aiotvlauncher/releases/download/v1.1.21/app_v1.1.21_universal.apk",
+                                   "size":  39424895,
+                                   "sha256":  "98d4ba9a4937eb58342a88b23a5cf13869392887d4ea06162f6c8d8dbb4d3016"
                                }
              }
 }
