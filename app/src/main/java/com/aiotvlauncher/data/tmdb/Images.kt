@@ -230,39 +230,17 @@ object Images {
             // 普通机型 15%、保留淡入。磁盘缓存不动，翻回去最多重新解码一次。
             .memoryCache {
                 coil.memory.MemoryCache.Builder(context)
-                    .maxSizePercent(if (lowRam) 0.08 else 0.15)
+                    .maxSizePercent(com.aiotvlauncher.data.prefs.DevicePerf.coilMemoryPercent(context))
                     .build()
             }
-            .allowRgb565(false)
-            .crossfade(if (lowRam) 0 else 160)
+            .allowRgb565(com.aiotvlauncher.data.prefs.DevicePerf.coilAllowRgb565(context))
+            .crossfade(com.aiotvlauncher.data.prefs.DevicePerf.coilCrossfadeMs(context))
             .build()
     }
 
-    @Volatile private var cachedLowRam: Boolean? = null
+    fun isLowEnd(context: Context): Boolean = com.aiotvlauncher.data.prefs.DevicePerf.isLowEnd(context)
 
-    fun isLowEnd(context: Context): Boolean = isLowRam(context)
-
-    /**
-     * 这台设备是不是"内存紧张"。
-     *
-     * 三个判据取或：系统标的 `isLowRamDevice`、`memoryClass`（Java 堆上限）、
-     * 以及物理总内存。
-     *
-     * 5.7.99 修正：原来只判 `memoryClass <= 192`，但 N1 实测
-     * `dalvik.vm.heapgrowthlimit=256m`、`ro.config.low_ram=false`、总内存 2GB，
-     * 三个条件一个都不命中 —— 低内存分支**从未生效**，一直按 20% 开图片缓存
-     * 并保留 crossfade。这就是原生堆里 45MB+ 位图的来源。
-     */
-    private fun isLowRam(context: Context): Boolean = cachedLowRam ?: runCatching {
-        val am = context.getSystemService(Context.ACTIVITY_SERVICE) as android.app.ActivityManager
-        val mi = android.app.ActivityManager.MemoryInfo()
-        am.getMemoryInfo(mi)
-        // 3GB 级 4K 电视/显示器（实测可用物理总内存约 2.8GB，如红米 G Pro 27U）同样内存吃紧，
-        // 阈值由 2.2GB 放宽到 3.3GB，让 2GB/3GB 电视统一启用紧凑图片与播放缓冲预算。
-        am.isLowRamDevice ||
-            am.memoryClass <= 256 ||
-            (mi.totalMem > 0 && mi.totalMem <= 3_300_000_000L)
-    }.getOrDefault(false).also { cachedLowRam = it }
+    private fun isLowRam(context: Context): Boolean = isLowEnd(context)
 }
 
 /** 统一给图片请求补 Referer / UA（以及飞牛 NAS 的鉴权头）。 */

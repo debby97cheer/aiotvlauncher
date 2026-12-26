@@ -57,6 +57,7 @@ class MainActivity : ComponentActivity() {
         // 系统栏策略与顶栏位置/桌面偏好必须在窗口第一帧（setContent）之前读回来，
         // 否则平板/电视冷启动首帧会先画在默认位置，随后再跳到用户保存的位置。
         com.aiotvlauncher.data.prefs.SystemBarPrefs.init(this)
+        com.aiotvlauncher.data.prefs.DevicePerf.init(this)
         com.aiotvlauncher.data.net.PlaybackHttp.loadMode(this)
         com.aiotvlauncher.ui.shell.TopNavPrefs.init(this)
         com.aiotvlauncher.data.desktop.DesktopMusicPrefs.init(this)

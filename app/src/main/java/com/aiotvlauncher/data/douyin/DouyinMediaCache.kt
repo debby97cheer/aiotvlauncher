@@ -79,7 +79,7 @@ object DouyinMediaCache {
             val appCtx = context.applicationContext
             val dir = File(appCtx.cacheDir, "douyin_video_cache")
             if (!dir.exists()) dir.mkdirs()
-            val maxBytes = if (Images.isLowEnd(appCtx)) 64L * 1024 * 1024 else 160L * 1024 * 1024
+            val maxBytes = com.aiotvlauncher.data.prefs.DevicePerf.douyinCacheBytes(appCtx)
             val db = StandaloneDatabaseProvider(appCtx)
             val cache = SimpleCache(dir, LeastRecentlyUsedCacheEvictor(maxBytes), db)
             dbProvider = db

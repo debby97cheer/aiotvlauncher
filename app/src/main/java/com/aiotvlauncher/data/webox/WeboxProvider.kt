@@ -88,12 +88,46 @@ class WeboxProvider(private val script: WeboxScript) : SourceProvider {
     }
 
     /**
-     * 专供直播 Tab 拉取 WeBox 直播脚本全量频道（支持自动传 `category=all` 并沿 `nextCursor` 翻页，
-     * 避免默认单页 30 条或只返回首个分组）。
+     * 专供直播 Tab 拉取 WeBox 直播脚本全量频道：
+     * - 若脚本声明了 `filters`（如咪咕直播的 `group` 分组下拉），依次拉取前 8 个分组并打上真实分组名；
+     * - 否则回退到 `category=all` / 空筛选并沿 `nextCursor` 翻页。
      */
     suspend fun liveEntries(maxPages: Int = 8): List<ProviderEntry> = withContext(Dispatchers.IO) {
         val all = ArrayList<ProviderEntry>()
         val seenIds = LinkedHashSet<String>()
+        // 优先探测 filters 分组（适配咪咕直播等按 group 分组的直播脚本）
+        if ("filters" in script.handlers) {
+            val rawFilters = runCatching {
+                WeboxHost.run(script, "filters", JSONObject().put("refresh", false).put("settings", JSONObject()))
+            }.getOrNull()
+            val groupOpts = parseLiveFilterGroups(rawFilters)
+            if (groupOpts.isNotEmpty()) {
+                for ((filterKey, optVal, optLabel) in groupOpts.take(8)) {
+                    var cursor: String? = null
+                    var pageCount = 0
+                    while (pageCount < maxPages) {
+                        pageCount++
+                        val req = JSONObject()
+                            .put("cursor", cursor ?: JSONObject.NULL)
+                            .put("limit", 60)
+                            .put("filters", JSONObject().put(filterKey, optVal))
+                            .put("refresh", false)
+                            .put("settings", JSONObject())
+                        val raw = runCatching { WeboxHost.run(script, "list", req) }.getOrNull() ?: break
+                        val (items, next) = parseList(raw)
+                        if (items.isEmpty()) break
+                        for (item in items) {
+                            if (seenIds.add(item.id)) {
+                                all += if (item.group.isNullOrBlank()) item.copy(group = optLabel) else item
+                            }
+                        }
+                        if (next.isNullOrBlank() || next == cursor) break
+                        cursor = next
+                    }
+                }
+                if (all.isNotEmpty()) return@withContext all
+            }
+        }
         val filterCandidates = listOf(JSONObject().put("category", "all"), JSONObject())
         for (filters in filterCandidates) {
             var cursor: String? = null
@@ -118,6 +152,27 @@ class WeboxProvider(private val script: WeboxScript) : SourceProvider {
             if (all.isNotEmpty()) break
         }
         all
+    }
+
+    private fun parseLiveFilterGroups(raw: String?): List<Triple<String, String, String>> {
+        val text = raw?.trim().orEmpty()
+        if (!text.startsWith("[")) return emptyList()
+        val arr = runCatching { JSONArray(text) }.getOrNull() ?: return emptyList()
+        for (i in 0 until arr.length()) {
+            val f = arr.optJSONObject(i) ?: continue
+            val key = f.optString("key").trim()
+            if (key !in setOf("group", "category", "type")) continue
+            val opts = f.optJSONArray("options") ?: continue
+            val out = ArrayList<Triple<String, String, String>>()
+            for (j in 0 until opts.length()) {
+                val o = opts.optJSONObject(j) ?: continue
+                val value = o.optString("value").trim()
+                val label = o.optString("label").trim().ifBlank { value }
+                if (value.isNotEmpty()) out += Triple(key, value, label)
+            }
+            if (out.isNotEmpty()) return out
+        }
+        return emptyList()
     }
 
     override suspend fun entries(

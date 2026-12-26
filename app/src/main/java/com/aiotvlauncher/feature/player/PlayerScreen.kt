@@ -605,11 +605,11 @@ fun PlayerScreen(request: PlaybackHub.Request, onClose: () -> Unit) {
         val policy = PlayerPrefs.bufferPolicy
         val minBuf = if (isLiveStream) 3_000 else policy.minBufferMs
         val maxBuf = if (isLiveStream) 12_000
-        else if (lowEndDevice) policy.maxBufferMs.coerceAtMost(90_000) else policy.maxBufferMs
+        else com.aiotvlauncher.data.prefs.DevicePerf.playerMaxBufferMs(appContext, policy.maxBufferMs)
         val playBuf = if (isLiveStream) 350 else policy.bufferForPlaybackMs
         val rebuf = if (isLiveStream) 900 else policy.bufferForPlaybackAfterRebufferMs
-        val targetBytes = if (lowEndDevice) 24 * 1024 * 1024 else 48 * 1024 * 1024
-        val backBufMs = if (isLiveStream) 0 else if (lowEndDevice) 8_000 else 15_000
+        val targetBytes = com.aiotvlauncher.data.prefs.DevicePerf.playerTargetBufferBytes(appContext)
+        val backBufMs = if (isLiveStream) 0 else com.aiotvlauncher.data.prefs.DevicePerf.playerBackBufferMs(appContext)
 
         val loadControl = androidx.media3.exoplayer.DefaultLoadControl.Builder()
             .setBufferDurationsMs(minBuf, maxBuf, playBuf, rebuf)

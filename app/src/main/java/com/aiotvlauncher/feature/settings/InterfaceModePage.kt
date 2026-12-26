@@ -105,16 +105,64 @@ internal fun InterfaceModePage() {
             }
         }
 
+        Spacer(Modifier.height(14.dp))
+        val perfSelected = com.aiotvlauncher.data.prefs.DevicePerf.mode
+        val perfEffective = com.aiotvlauncher.data.prefs.DevicePerf.effectiveTier(context)
+        val hwSummary = com.aiotvlauncher.data.prefs.DevicePerf.hardwareSummary(context)
+        SectionLabel("性能与画质优化（按硬件自动分级）")
+        Spacer(Modifier.height(4.dp))
+        com.aiotvlauncher.data.prefs.PerfMode.entries.forEach { pm ->
+            val isSel = pm == perfSelected
+            FocusableTile(
+                modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp),
+                corner = 14.dp,
+                focusedScale = 1.0f,
+                baseColor = if (isSel) Palette.Accent.copy(alpha = 0.16f) else Palette.Glass,
+                focusedColor = Palette.GlassStrong,
+                borderColor = if (isSel) Palette.Accent.copy(alpha = 0.55f) else Color.Transparent,
+                focusedBorderColor = Palette.FocusRing,
+                onClick = { com.aiotvlauncher.data.prefs.DevicePerf.set(context, pm) },
+            ) {
+                Row(
+                    Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Column(Modifier.weight(1f)) {
+                        Text(
+                            pm.label,
+                            color = if (isSel) Palette.Accent else Palette.TextPrimary,
+                            fontSize = 14.5.sp,
+                            fontWeight = if (isSel) FontWeight.SemiBold else FontWeight.Normal,
+                        )
+                        Spacer(Modifier.height(3.dp))
+                        Text(
+                            pm.hint,
+                            color = Palette.TextMuted,
+                            fontSize = 11.5.sp,
+                            lineHeight = 16.sp,
+                        )
+                    }
+                    Spacer(Modifier.width(12.dp))
+                    Text(
+                        if (isSel) "● 已启用" else "○",
+                        color = if (isSel) Palette.Accent else Palette.TextMuted,
+                        fontSize = 12.sp,
+                    )
+                }
+            }
+        }
+
         Spacer(Modifier.height(8.dp))
         Row(
             Modifier
                 .fillMaxWidth()
                 .padding(horizontal = 4.dp),
-            horizontalArrangement = Arrangement.spacedBy(24.dp),
+            horizontalArrangement = Arrangement.spacedBy(20.dp),
         ) {
-            StatusItem("当前设置", selected.label)
             StatusItem("屏幕宽度", "${widthDp}dp")
-            StatusItem("实际生效", if (compact) "手机布局" else "电视布局")
+            StatusItem("实际布局", if (compact) "手机布局" else "电视布局")
+            StatusItem("设备硬件", hwSummary)
+            StatusItem("性能档位", perfEffective.label)
         }
     }
 }
