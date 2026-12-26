@@ -645,6 +645,12 @@ private fun AnimeRecommendPane(
             .take(6)
     }
     val hasHero = heroItems.isNotEmpty()
+    // 防止 calendarDays 先于 heroItems 到达后，顶部动态插入 zenkai_hero 被 LazyVerticalGrid 顶到负坐标露半截压住顶栏
+    LaunchedEffect(hasHero) {
+        if (hasHero && gridState.firstVisibleItemIndex <= 1) {
+            runCatching { gridState.scrollToItem(0, 0) }
+        }
+    }
     // Izuko TV 风格「因为你喜欢」：根据本地观看记录推荐高分相似番剧
     val becauseYouLike = remember(trending, history) {
         if (history.isEmpty() || trending.size < 6) emptyList()
@@ -881,15 +887,15 @@ private fun AnimeRecommendPane(
                                 }
                             }
                         }
-                        // 右侧完整原比例 2:3 高清主视觉海报（绝不裁切人物！）
+                        // 右侧完整原比例高清主视觉海报（Bangumi 封面标准 0.71 比例，严丝合缝贴合圆角边框、零透明空边）
                         if (wide) {
                             AsyncImage(
                                 model = activeHero.coverLarge ?: activeHero.cover,
                                 contentDescription = activeHero.displayTitle,
-                                contentScale = ContentScale.Fit,
+                                contentScale = ContentScale.Crop,
                                 modifier = Modifier
-                                    .height(272.dp)
-                                    .aspectRatio(2f / 3f)
+                                    .height(276.dp)
+                                    .aspectRatio(0.71f)
                                     .clip(RoundedCornerShape(12.dp))
                                     .border(1.dp, Color(0x33FFFFFF), RoundedCornerShape(12.dp)),
                             )

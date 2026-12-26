@@ -50,6 +50,11 @@ import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
@@ -646,6 +651,21 @@ fun HomeScreen(
                             )
                         }
                         LazyRow(
+                            // 第一排海报按 ↑ 时：若 Hero 已被滚出回收，主动滚回 (0, 0) + 唤出顶栏 + 聚焦「查看详情」
+                            modifier = if (railIndex == 0) {
+                                Modifier.onPreviewKeyEvent { ev ->
+                                    if (ev.type == KeyEventType.KeyDown && ev.key == Key.DirectionUp) {
+                                        NavSignals.updateMediaScrolled(false)
+                                        ShellChrome.show()
+                                        scope.launch {
+                                            runCatching { listState.animateScrollToItem(0, 0) }
+                                            kotlinx.coroutines.delay(60)
+                                            runCatching { detailFocus.requestFocus() }
+                                        }
+                                        true
+                                    } else false
+                                }
+                            } else Modifier,
                             // 让每行的 LazyRow 成为独立的焦点进入点
                             contentPadding = PaddingValues(horizontal = Metrics.pagePad()),
                             horizontalArrangement = Arrangement.spacedBy(14.dp),
