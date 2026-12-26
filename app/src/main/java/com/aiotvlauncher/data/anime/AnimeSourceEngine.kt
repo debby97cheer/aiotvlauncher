@@ -94,7 +94,11 @@ object AnimeSourceEngine {
                     jobs += async {
                         withTimeoutOrNull(10_000L) {
                             runCatching {
-                                SourceFinder.find(primaryQuery, null) { group ->
+                                SourceFinder.find(
+                                    title = primaryQuery,
+                                    year = null,
+                                    maxConcurrency = com.aiotvlauncher.data.prefs.DevicePerf.searchConcurrencyCached(),
+                                ) { group ->
                                     val mapped = group.rows.mapNotNull { r ->
                                         if (r.episodes.isEmpty()) null
                                         else AnimePlayLine(

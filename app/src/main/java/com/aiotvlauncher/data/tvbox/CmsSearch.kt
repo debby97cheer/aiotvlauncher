@@ -4,6 +4,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 
 /**
@@ -35,11 +37,14 @@ object CmsSearch {
         if (sites.isEmpty() || keyword.isBlank()) return@coroutineScope emptyList()
 
         val collected = java.util.Collections.synchronizedList(ArrayList<Hit>())
+        val gate = Semaphore(com.aiotvlauncher.data.prefs.DevicePerf.searchConcurrencyCached())
         sites.map { site ->
             async(Dispatchers.IO) {
-                val page = runCatching {
-                    CmsApi.search(site, keyword, timeoutMs = PER_SITE_BUDGET_MS)
-                }.getOrNull() ?: return@async
+                val page = gate.withPermit {
+                    runCatching {
+                        CmsApi.search(site, keyword, timeoutMs = PER_SITE_BUDGET_MS)
+                    }.getOrNull()
+                } ?: return@async
                 val hits = page.items
                     .filter { it.name.isNotBlank() }
                     .take(PER_SITE)

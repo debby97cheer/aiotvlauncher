@@ -73,9 +73,9 @@ object LiveSpeedTester {
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private var batchJob: Job? = null
-    private val httpSem = Semaphore(12)
-    private val idleHttpSem = Semaphore(4)
-    private val weboxSem = Semaphore(3)
+    @Volatile private var httpSem = Semaphore(12)
+    @Volatile private var idleHttpSem = Semaphore(4)
+    @Volatile private var weboxSem = Semaphore(3)
 
     @Volatile private var appCtx: Context? = null
     @Volatile private var cacheLoaded = false
@@ -128,6 +128,11 @@ object LiveSpeedTester {
 
     fun init(context: Context) {
         val app = context.applicationContext
+        if (appCtx == null && com.aiotvlauncher.data.prefs.DevicePerf.isLowEnd(app)) {
+            httpSem = Semaphore(4)
+            idleHttpSem = Semaphore(2)
+            weboxSem = Semaphore(1)
+        }
         appCtx = app
         idleAutoTest = runCatching {
             app.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE)

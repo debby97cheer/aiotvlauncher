@@ -557,6 +557,15 @@ private fun AnimeRecommendPane(
             .take(6)
     }
     val hasHero = heroItems.isNotEmpty()
+    // Izuko TV 风格「因为你喜欢」：根据本地观看记录推荐高分相似番剧
+    val becauseYouLike = remember(trending, history) {
+        if (history.isEmpty() || trending.size < 6) emptyList()
+        else {
+            val watchedIds = history.map { it.subjectId }.toSet()
+            trending.filter { it.id !in watchedIds && it.score >= 7.0 }.take(10)
+        }
+    }
+    val hasBecauseLike = becauseYouLike.isNotEmpty()
     var heroIndex by remember(heroItems) { mutableIntStateOf(0) }
     LaunchedEffect(heroItems.size) {
         if (heroItems.size <= 1) return@LaunchedEffect
@@ -844,7 +853,7 @@ private fun AnimeRecommendPane(
         if (hasHistory) {
             item(span = { GridItemSpan(cols) }, key = "history_header") {
                 Text(
-                    "播放记录 · 继续观看",
+                    "继续观看 · 追番进度",
                     color = AnimeColors.TextPrimary,
                     fontSize = 18.sp,
                     fontWeight = FontWeight.Bold,
@@ -954,12 +963,36 @@ private fun AnimeRecommendPane(
         }
 
         item(span = { GridItemSpan(cols) }, key = "trending_header") {
-            Text(
-                "热门番剧",
-                color = AnimeColors.TextPrimary,
-                fontSize = 18.sp,
-                fontWeight = FontWeight.Bold,
-            )
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                if (hasBecauseLike) {
+                    Text(
+                        "因为你喜欢 · 为你推荐（Izuko 精选）",
+                        color = AnimeColors.TextPrimary,
+                        fontSize = 18.sp,
+                        fontWeight = FontWeight.Bold,
+                    )
+                    LazyRow(
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        contentPadding = PaddingValues(vertical = 4.dp),
+                    ) {
+                        itemsIndexed(becauseYouLike, key = { _, it -> "byl_${it.id}" }) { _, sub ->
+                            AnimePosterCard(
+                                subject = sub,
+                                accent = accent,
+                                modifier = Modifier.width(148.dp),
+                                onClick = { onOpenSubject(sub.id) },
+                            )
+                        }
+                    }
+                    Spacer(Modifier.height(4.dp))
+                }
+                Text(
+                    "热门动画 · 探索海报墙",
+                    color = AnimeColors.TextPrimary,
+                    fontSize = 18.sp,
+                    fontWeight = FontWeight.Bold,
+                )
+            }
         }
 
         itemsIndexed(trending, key = { _, it -> "tr_${it.id}" }) { idx, sub ->

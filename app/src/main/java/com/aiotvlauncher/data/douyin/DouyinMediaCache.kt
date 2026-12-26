@@ -110,7 +110,12 @@ object DouyinMediaCache {
     ) {
         if (videos.size <= 1) return
         val targets = LinkedHashMap<String, String>()
-        val candidateIndices = listOf(currentIndex + 1, currentIndex + 2, currentIndex - 1)
+        // 低配盒子（如 N1）仅预加载下 1 条视频，避免边硬解边多路下载拖垮 CPU 与带宽
+        val candidateIndices = if (com.aiotvlauncher.data.prefs.DevicePerf.isLowEnd(context)) {
+            listOf(currentIndex + 1)
+        } else {
+            listOf(currentIndex + 1, currentIndex + 2, currentIndex - 1)
+        }
         for (idx in candidateIndices) {
             val video = videos.getOrNull(idx) ?: continue
             val url = DouyinApi.selectVideoUrls(video, quality, decoderStrategy).firstOrNull() ?: continue

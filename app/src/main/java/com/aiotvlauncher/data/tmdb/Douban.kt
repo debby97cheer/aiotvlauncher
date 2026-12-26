@@ -477,7 +477,8 @@ object Douban {
         items: List<CmsApi.Item>,
         max: Int = 6,
     ): List<CmsApi.Item> = coroutineScope {
-        val missing = items.indices.filter { items[it].pic.isNullOrBlank() }.take(max)
+        val effectiveMax = if (com.aiotvlauncher.data.prefs.DevicePerf.isLowEndCached()) minOf(max, 3) else max
+        val missing = items.indices.filter { items[it].pic.isNullOrBlank() }.take(effectiveMax)
         if (missing.isEmpty()) return@coroutineScope items
         val patched = missing.associateWith { idx ->
             async(Dispatchers.IO) { runCatching { enrich(items[idx]) }.getOrDefault(items[idx]) }

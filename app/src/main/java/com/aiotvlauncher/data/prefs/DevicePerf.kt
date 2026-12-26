@@ -53,6 +53,15 @@ object DevicePerf {
     @Volatile
     private var cachedHw: DeviceHardwareInfo? = null
 
+    /** 无 Context 数据层快速查询当前是否处于低配档（在 MainActivity.onCreate 调用 init 后即生效）。 */
+    fun isLowEndCached(): Boolean = when (mode) {
+        PerfMode.LOW -> true
+        PerfMode.BALANCED, PerfMode.HIGH -> false
+        PerfMode.AUTO -> cachedHw?.autoTier == PerfTier.LOW
+    }
+
+    fun searchConcurrencyCached(): Int = if (isLowEndCached()) 4 else 10
+
     fun init(context: Context) {
         if (initialized) return
         synchronized(this) {
