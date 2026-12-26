@@ -179,6 +179,33 @@ fun SearchScreen(
     var searched by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
 
+    // 未输入搜索词时的「近期国内热门影视剧集」推荐海报（复用豆瓣热榜/TMDB 热门，10 分钟内存缓存）
+    var hotRecs by remember { mutableStateOf<List<CmsApi.Item>>(SearchHotCache.items) }
+    var hotLoading by remember { mutableStateOf(hotRecs.isEmpty()) }
+    LaunchedEffect(Unit) {
+        if (hotRecs.isNotEmpty() && !SearchHotCache.isExpired()) {
+            hotLoading = false
+            return@LaunchedEffect
+        }
+        hotLoading = true
+        val loaded = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+            val douban = runCatching {
+                val tv = com.aiotvlauncher.data.tmdb.Douban.chart(tag = "国产剧", tv = true, limit = 14)
+                val mv = com.aiotvlauncher.data.tmdb.Douban.chart(tag = "热门", tv = false, limit = 14)
+                (tv + mv).distinctBy { it.name }.filter { !it.pic.isNullOrBlank() }
+            }.getOrDefault(emptyList())
+            if (douban.isNotEmpty()) douban
+            else runCatching {
+                Tmdb.loadDailyPicks(limit = 21).filter { !it.pic.isNullOrBlank() }
+            }.getOrDefault(emptyList())
+        }
+        if (loaded.isNotEmpty()) {
+            SearchHotCache.put(loaded)
+            hotRecs = loaded
+        }
+        hotLoading = false
+    }
+
     // 首字母缩写：输入 lldq → 联想 流浪地球，并用联想词去 TMDB 搜一遍
     var abbrQuery by remember { mutableStateOf<String?>(null) }
     var abbrWord by remember { mutableStateOf<String?>(null) }
@@ -689,7 +716,7 @@ fun SearchScreen(
         val script = cfg?.scriptSites?.size ?: 0
         when {
             cfg == null || cfg.sites.isEmpty() ->
-                "采集站：还没有订阅源（影视 → 源设置 → 添加订阅）"
+                "采集站：还没有订阅源（影视 → 源设置 → 添加订阅 / 使用内置源）"
             direct == 0 ->
                 "采集站：订阅里没有采集接口（${cfg.sites.size} 个站点：$jar 个 jar 站、" +
                     "$script 个脚本站）。搜索只能查采集接口，jar 站要走「源设置 → jar 运行时」"
@@ -880,7 +907,7 @@ fun SearchScreen(
             val novelHint = if (searched && !searching &&
                 allBooks.none { it.entry.kind != MediaKind.COMIC }
             ) {
-                "小说：暂未导入书源且本地书架无匹配书籍；导入 Legado 书源或本地 TXT 后即可搜到"
+                "小说：内置书源不提供站内搜索，本地书架也没有匹配的书；导入 Legado 书源或把书加入书架后即可搜到"
             } else null
 
             // 某一路挂了要说明，而不是让用户以为"这个分类没内容"。
@@ -896,7 +923,35 @@ fun SearchScreen(
         Spacer(Modifier.height(14.dp))
 
         when {
-            !searched -> EmptyHint()
+            !searched -> {
+                if (hotRecs.isNotEmpty()) {
+                    LazyVerticalGrid(
+                        columns = GridCells.Fixed(if (com.aiotvlauncher.ui.theme.Metrics.compact()) 3 else 7),
+                        state = gridState,
+                        modifier = Modifier.fillMaxSize(),
+                        horizontalArrangement = Arrangement.spacedBy(if (com.aiotvlauncher.ui.theme.Metrics.compact()) 8.dp else 12.dp),
+                        verticalArrangement = Arrangement.spacedBy(14.dp),
+                    ) {
+                        item(span = { GridItemSpan(maxLineSpan) }, key = "hot_rec_header") {
+                            SectionTitle("近期国内热门影视剧集", "不知道看什么？点击任意海报直达详情与播放")
+                        }
+                        items(hotRecs, key = { "hot_${it.id}_${it.name}" }) { item ->
+                            PosterCard(
+                                item = item,
+                                badge = item.rating?.let { "★ %.1f".format(it) } ?: if (item.isTv) "热剧" else "热门",
+                                subtitle = item.year ?: item.remarks,
+                                favorited = favKeys.contains("cms:${item.id}"),
+                                onToggleFavorite = { toggleFavorite(item) },
+                                onClick = { onOpenItem(item) },
+                            )
+                        }
+                    }
+                } else if (hotLoading) {
+                    CenterHint("正在加载近期热门影视推荐…")
+                } else {
+                    EmptyHint()
+                }
+            }
             searching && allEmpty -> CenterHint("正在搜索…")
             allEmpty -> CenterHint(error ?: "没有找到「$keyword」相关的内容")
             else -> LazyVerticalGrid(
@@ -1019,6 +1074,17 @@ fun SearchScreen(
                 runSearch(value)
             },
         )
+    }
+}
+
+/** 全局搜索页「近期国内热门影视」轻量内存缓存（10 分钟）。 */
+private object SearchHotCache {
+    @Volatile var items: List<CmsApi.Item> = emptyList()
+    @Volatile private var savedAtMs: Long = 0L
+    fun isExpired(): Boolean = System.currentTimeMillis() - savedAtMs > 10 * 60_000L
+    fun put(list: List<CmsApi.Item>) {
+        items = list
+        savedAtMs = System.currentTimeMillis()
     }
 }
 

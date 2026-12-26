@@ -7,6 +7,7 @@ import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -153,6 +154,7 @@ fun AnimeScreen(modifier: Modifier = Modifier) {
         )
     }
     var detailSubjectId by remember { mutableStateOf<Int?>(null) }
+    var detailSeedSubject by remember { mutableStateOf<AnimeSubject?>(null) }
 
     // 推荐 / 时间表 / 排行 / 搜索数据状态
     var calendarDays by remember { mutableStateOf<List<CalendarDay>>(emptyList()) }
@@ -267,6 +269,15 @@ fun AnimeScreen(modifier: Modifier = Modifier) {
         label = "animeNavBottomInset",
     )
 
+    fun openAnimeSubject(id: Int) {
+        val seed = trending.firstOrNull { it.id == id }
+            ?: calendarDays.asSequence().flatMap { it.items.asSequence() }.firstOrNull { it.id == id }
+            ?: rankItems.firstOrNull { it.id == id }
+            ?: searchResults.firstOrNull { it.id == id }
+        detailSeedSubject = seed
+        detailSubjectId = id
+    }
+
     Box(
         modifier = modifier
             .fillMaxSize()
@@ -276,196 +287,243 @@ fun AnimeScreen(modifier: Modifier = Modifier) {
         if (showId != null) {
             AnimeDetailView(
                 subjectId = showId,
+                seedSubject = detailSeedSubject,
                 accent = accent,
                 accentSoft = accentSoft,
                 topInset = navTopInset,
                 bottomInset = navBottomInset,
                 firstFocus = detailFirstFocus,
-                onBack = { detailSubjectId = null },
-                onOpenSubject = { nextId -> detailSubjectId = nextId },
+                onBack = { detailSubjectId = null; detailSeedSubject = null },
+                onOpenSubject = { nextId -> openAnimeSubject(nextId) },
                 onSearchTag = { tag ->
                     detailSubjectId = null
+                    detailSeedSubject = null
                     runSearch(tag)
                 },
             )
         } else {
-            Column(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(horizontal = pagePad)
-                    .padding(top = 10.dp + navTopInset, bottom = navBottomInset),
-            ) {
-                // ── AnimeFlow 顶部玻璃胶囊导航 ───────────────────────────
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .onKeyEvent { ev ->
-                            if (ev.type == KeyEventType.KeyDown && ev.key == Key.DirectionDown) {
-                                runCatching { contentFirstFocus.requestFocus(); true }.getOrDefault(false)
-                            } else false
-                        },
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(10.dp))
-                                .background(accentSoft)
-                                .border(1.dp, accent.copy(alpha = 0.6f), RoundedCornerShape(10.dp))
-                                .padding(horizontal = 10.dp, vertical = 6.dp),
-                        ) {
-                            Text(
-                                "AnimeFlow",
-                                color = accent,
-                                fontSize = 13.sp,
-                                fontWeight = FontWeight.Bold,
-                            )
-                        }
+            val paneContent: @Composable (Modifier) -> Unit = { contentMod ->
+                Box(modifier = contentMod) {
+                    when (activeTab) {
+                        AnimeTab.RECOMMEND -> AnimeRecommendPane(
+                            wide = wide,
+                            accent = accent,
+                            calendarDays = calendarDays,
+                            trending = trending,
+                            loading = recLoading,
+                            error = recError,
+                            firstContentFocus = contentFirstFocus,
+                            topBarFocus = firstTabFocus,
+                            onOpenCalendar = { activeTab = AnimeTab.CALENDAR },
+                            onOpenSubject = { openAnimeSubject(it) },
+                            onLoadMore = { scope.launch { loadRecommend(reset = false) } },
+                            onRetry = { scope.launch { loadRecommend(reset = true) } },
+                        )
 
-                        Row(
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(24.dp))
-                                .background(AnimeColors.Capsule)
-                                .border(1.dp, AnimeColors.CapsuleBorder, RoundedCornerShape(24.dp))
-                                .padding(horizontal = 6.dp, vertical = 4.dp),
-                            horizontalArrangement = Arrangement.spacedBy(4.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            AnimeTab.entries.forEach { tab ->
-                                val selected = activeTab == tab
-                                FocusableTile(
-                                    corner = 20.dp,
-                                    focusedScale = 1.03f,
-                                    baseColor = if (selected) accentSoft else Color.Transparent,
-                                    focusedColor = AnimeColors.Elevated,
-                                    borderColor = if (selected) accent.copy(alpha = 0.7f) else Color.Transparent,
-                                    focusedBorderColor = Color.White,
-                                    focusRequester = if (selected) firstTabFocus else null,
-                                    onClick = {
-                                        if (tab == AnimeTab.SEARCH && searchQuery.isBlank()) {
-                                            searchInputOpen = true
-                                        }
-                                        activeTab = tab
-                                    },
-                                ) {
-                                    Text(
-                                        tab.label,
-                                        color = if (selected) accent else AnimeColors.TextSecondary,
-                                        fontSize = 13.sp,
-                                        fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
-                                        maxLines = 1,
-                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                        AnimeTab.CALENDAR -> AnimeCalendarPane(
+                            wide = wide,
+                            accent = accent,
+                            days = calendarDays,
+                            selectedDay = selectedWeekday,
+                            firstContentFocus = contentFirstFocus,
+                            onSelectDay = { selectedWeekday = it },
+                            onOpenSubject = { openAnimeSubject(it) },
+                            onRefresh = { scope.launch { loadRecommend(reset = true) } },
+                        )
+
+                        AnimeTab.RANKING -> AnimeRankingPane(
+                            wide = wide,
+                            accent = accent,
+                            accentSoft = accentSoft,
+                            sort = rankSort,
+                            year = rankYear,
+                            items = rankItems,
+                            loading = rankLoading,
+                            error = rankError,
+                            firstContentFocus = contentFirstFocus,
+                            onSort = { rankSort = it },
+                            onYear = { rankYear = it },
+                            onOpenSubject = { openAnimeSubject(it) },
+                            onLoadMore = { scope.launch { loadRanking(reset = false) } },
+                        )
+
+                        AnimeTab.MINE -> AnimeMinePane(
+                            wide = wide,
+                            accent = accent,
+                            firstContentFocus = contentFirstFocus,
+                            onOpenSubject = { openAnimeSubject(it) },
+                        )
+
+                        AnimeTab.SEARCH -> AnimeSearchPane(
+                            wide = wide,
+                            accent = accent,
+                            query = searchQuery,
+                            results = searchResults,
+                            searching = searching,
+                            onEditQuery = { searchInputOpen = true },
+                            onQuickTag = { runSearch(it) },
+                            onOpenSubject = { openAnimeSubject(it) },
+                        )
+
+                        AnimeTab.SETTINGS -> AnimeSettingsPane(
+                            accent = accent,
+                            accentSoft = accentSoft,
+                            firstContentFocus = contentFirstFocus,
+                            onEditMirror = { mirrorInputOpen = true },
+                            onRefreshMirrors = {
+                                scope.launch {
+                                    val res = com.aiotvlauncher.data.anime.BangumiMirrorRepo.refreshIfStale(context, force = true)
+                                    BangumiApi.clearCache()
+                                    val msg = res.fold(
+                                        onSuccess = { list -> "已同步社区镜像清单：${list.joinToString("、")}" },
+                                        onFailure = { "同步镜像清单失败：${it.message}" },
                                     )
+                                    Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
                                 }
-                            }
-                        }
-                    }
-
-                    FocusableTile(
-                        corner = 20.dp,
-                        focusedScale = 1.03f,
-                        baseColor = AnimeColors.Capsule,
-                        focusedColor = AnimeColors.Elevated,
-                        borderColor = AnimeColors.CapsuleBorder,
-                        focusedBorderColor = accent,
-                        onClick = { searchInputOpen = true },
-                    ) {
-                        Text(
-                            text = if (searchQuery.isNotBlank()) "搜索：$searchQuery" else "搜索番剧",
-                            color = if (searchQuery.isNotBlank()) accent else AnimeColors.TextSecondary,
-                            fontSize = 12.sp,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 7.dp),
+                            },
+                            onImportCustomPlugin = { customPluginInputOpen = true },
                         )
                     }
                 }
+            }
 
-                Spacer(Modifier.height(12.dp))
-
-                when (activeTab) {
-                    AnimeTab.RECOMMEND -> AnimeRecommendPane(
-                        wide = wide,
-                        accent = accent,
-                        calendarDays = calendarDays,
-                        trending = trending,
-                        loading = recLoading,
-                        error = recError,
-                        firstContentFocus = contentFirstFocus,
-                        topBarFocus = firstTabFocus,
-                        onOpenCalendar = { activeTab = AnimeTab.CALENDAR },
-                        onOpenSubject = { detailSubjectId = it },
-                        onLoadMore = { scope.launch { loadRecommend(reset = false) } },
-                        onRetry = { scope.launch { loadRecommend(reset = true) } },
-                    )
-
-                    AnimeTab.CALENDAR -> AnimeCalendarPane(
-                        wide = wide,
-                        accent = accent,
-                        days = calendarDays,
-                        selectedDay = selectedWeekday,
-                        firstContentFocus = contentFirstFocus,
-                        onSelectDay = { selectedWeekday = it },
-                        onOpenSubject = { detailSubjectId = it },
-                        onRefresh = { scope.launch { loadRecommend(reset = true) } },
-                    )
-
-                    AnimeTab.RANKING -> AnimeRankingPane(
-                        wide = wide,
-                        accent = accent,
-                        accentSoft = accentSoft,
-                        sort = rankSort,
-                        year = rankYear,
-                        items = rankItems,
-                        loading = rankLoading,
-                        error = rankError,
-                        firstContentFocus = contentFirstFocus,
-                        onSort = { rankSort = it },
-                        onYear = { rankYear = it },
-                        onOpenSubject = { detailSubjectId = it },
-                        onLoadMore = { scope.launch { loadRanking(reset = false) } },
-                    )
-
-                    AnimeTab.MINE -> AnimeMinePane(
-                        wide = wide,
-                        accent = accent,
-                        firstContentFocus = contentFirstFocus,
-                        onOpenSubject = { detailSubjectId = it },
-                    )
-
-                    AnimeTab.SEARCH -> AnimeSearchPane(
-                        wide = wide,
-                        accent = accent,
-                        query = searchQuery,
-                        results = searchResults,
-                        searching = searching,
-                        onEditQuery = { searchInputOpen = true },
-                        onQuickTag = { runSearch(it) },
-                        onOpenSubject = { detailSubjectId = it },
-                    )
-
-                    AnimeTab.SETTINGS -> AnimeSettingsPane(
-                        accent = accent,
-                        accentSoft = accentSoft,
-                        firstContentFocus = contentFirstFocus,
-                        onEditMirror = { mirrorInputOpen = true },
-                        onRefreshMirrors = {
-                            scope.launch {
-                                val res = com.aiotvlauncher.data.anime.BangumiMirrorRepo.refreshIfStale(context, force = true)
-                                BangumiApi.clearCache()
-                                val msg = res.fold(
-                                    onSuccess = { list -> "已同步社区镜像清单：${list.joinToString("、")}" },
-                                    onFailure = { "同步镜像清单失败：${it.message}" },
+            if (wide) {
+                // Izuko TV 风格：去掉 AnimeFlow 胶囊，左侧紧凑竖向导航栏，右侧全屏沉浸展示海报与内容
+                Row(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(top = navTopInset + 4.dp, bottom = navBottomInset),
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .width(104.dp)
+                            .fillMaxHeight()
+                            .padding(start = 12.dp, end = 8.dp, top = 8.dp, bottom = 12.dp)
+                            .onKeyEvent { ev ->
+                                if (ev.type == KeyEventType.KeyDown && ev.key == Key.DirectionRight) {
+                                    runCatching { contentFirstFocus.requestFocus(); true }.getOrDefault(false)
+                                } else false
+                            },
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        AnimeTab.entries.forEach { tab ->
+                            val selected = activeTab == tab
+                            FocusableTile(
+                                modifier = Modifier.fillMaxWidth(),
+                                corner = 12.dp,
+                                focusedScale = 1.03f,
+                                baseColor = if (selected) accentSoft else Color.Transparent,
+                                focusedColor = AnimeColors.Elevated,
+                                borderColor = if (selected) accent.copy(alpha = 0.7f) else Color.Transparent,
+                                focusedBorderColor = Color.White,
+                                focusRequester = if (selected) firstTabFocus else null,
+                                onClick = {
+                                    if (tab == AnimeTab.SEARCH && searchQuery.isBlank()) {
+                                        searchInputOpen = true
+                                    }
+                                    activeTab = tab
+                                },
+                            ) {
+                                Text(
+                                    tab.label,
+                                    color = if (selected) accent else AnimeColors.TextSecondary,
+                                    fontSize = 13.sp,
+                                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                                    maxLines = 1,
+                                    modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 9.dp),
                                 )
-                                Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
                             }
-                        },
-                        onImportCustomPlugin = { customPluginInputOpen = true },
-                    )
+                        }
+                        Spacer(Modifier.height(4.dp))
+                        FocusableTile(
+                            modifier = Modifier.fillMaxWidth(),
+                            corner = 12.dp,
+                            focusedScale = 1.03f,
+                            baseColor = AnimeColors.Capsule,
+                            focusedColor = AnimeColors.Elevated,
+                            borderColor = AnimeColors.CapsuleBorder,
+                            focusedBorderColor = accent,
+                            onClick = { searchInputOpen = true },
+                        ) {
+                            Text(
+                                text = if (searchQuery.isNotBlank()) "搜：$searchQuery" else "搜索番剧",
+                                color = if (searchQuery.isNotBlank()) accent else AnimeColors.TextSecondary,
+                                fontSize = 12.sp,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 8.dp),
+                            )
+                        }
+                    }
+                    paneContent(Modifier.weight(1f).fillMaxHeight().padding(end = 18.dp))
+                }
+            } else {
+                // 手机竖屏：去掉 AnimeFlow 胶囊，保留顶部紧凑可横滑子导航
+                Column(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(horizontal = pagePad)
+                        .padding(top = 8.dp + navTopInset, bottom = navBottomInset),
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState())
+                            .onKeyEvent { ev ->
+                                if (ev.type == KeyEventType.KeyDown && ev.key == Key.DirectionDown) {
+                                    runCatching { contentFirstFocus.requestFocus(); true }.getOrDefault(false)
+                                } else false
+                            },
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        AnimeTab.entries.forEach { tab ->
+                            val selected = activeTab == tab
+                            FocusableTile(
+                                corner = 18.dp,
+                                focusedScale = 1.03f,
+                                baseColor = if (selected) accentSoft else AnimeColors.Capsule,
+                                focusedColor = AnimeColors.Elevated,
+                                borderColor = if (selected) accent.copy(alpha = 0.7f) else Color.Transparent,
+                                focusedBorderColor = Color.White,
+                                focusRequester = if (selected) firstTabFocus else null,
+                                onClick = {
+                                    if (tab == AnimeTab.SEARCH && searchQuery.isBlank()) {
+                                        searchInputOpen = true
+                                    }
+                                    activeTab = tab
+                                },
+                            ) {
+                                Text(
+                                    tab.label,
+                                    color = if (selected) accent else AnimeColors.TextSecondary,
+                                    fontSize = 12.5.sp,
+                                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                                    maxLines = 1,
+                                    modifier = Modifier.padding(horizontal = 11.dp, vertical = 6.dp),
+                                )
+                            }
+                        }
+                        FocusableTile(
+                            corner = 18.dp,
+                            focusedScale = 1.03f,
+                            baseColor = AnimeColors.Capsule,
+                            focusedColor = AnimeColors.Elevated,
+                            borderColor = AnimeColors.CapsuleBorder,
+                            focusedBorderColor = accent,
+                            onClick = { searchInputOpen = true },
+                        ) {
+                            Text(
+                                text = if (searchQuery.isNotBlank()) "搜：$searchQuery" else "搜索番剧",
+                                color = if (searchQuery.isNotBlank()) accent else AnimeColors.TextSecondary,
+                                fontSize = 12.sp,
+                                maxLines = 1,
+                                modifier = Modifier.padding(horizontal = 11.dp, vertical = 6.dp),
+                            )
+                        }
+                    }
+                    Spacer(Modifier.height(10.dp))
+                    paneContent(Modifier.weight(1f).fillMaxWidth())
                 }
             }
         }
@@ -632,14 +690,16 @@ private fun AnimeRecommendPane(
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(if (wide) 224.dp else 188.dp)
-                        .clip(RoundedCornerShape(16.dp))
-                        .background(AnimeColors.Card)
-                        .border(1.dp, AnimeColors.CapsuleBorder, RoundedCornerShape(16.dp))
+                        .height(if (wide) 276.dp else 204.dp)
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(AnimeColors.Bg)
                         .onKeyEvent { ev ->
                             if (ev.type != KeyEventType.KeyDown) return@onKeyEvent false
                             when (ev.key) {
                                 Key.DirectionUp -> runCatching { topBarFocus.requestFocus(); true }.getOrDefault(false)
+                                Key.DirectionLeft -> if (wide) {
+                                    runCatching { topBarFocus.requestFocus(); true }.getOrDefault(false)
+                                } else false
                                 Key.DirectionDown -> {
                                     when {
                                         hasToday -> jumpToSection(todayRowIdx, todayFirstFocus)
@@ -665,119 +725,113 @@ private fun AnimeRecommendPane(
                             .fillMaxSize()
                             .background(
                                 Brush.horizontalGradient(
-                                    colors = listOf(
-                                        Color(0xEB0B0F17),
-                                        Color(0xC00B0F17),
-                                        Color(0x400B0F17),
-                                    ),
+                                    0f to AnimeColors.Bg,
+                                    0.45f to Color(0xCC0A0F17),
+                                    0.78f to Color(0x330A0F17),
+                                    1f to Color.Transparent,
                                 ),
                             ),
                     )
-                    Row(
+                    Box(
                         modifier = Modifier
                             .fillMaxSize()
-                            .padding(horizontal = if (wide) 22.dp else 14.dp, vertical = 14.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(16.dp),
+                            .background(
+                                Brush.verticalGradient(
+                                    0f to Color.Transparent,
+                                    0.65f to Color(0x440A0F17),
+                                    1f to AnimeColors.Bg,
+                                ),
+                            ),
+                    )
+                    Column(
+                        modifier = Modifier
+                            .align(Alignment.BottomStart)
+                            .fillMaxWidth(if (wide) 0.62f else 0.94f)
+                            .padding(start = if (wide) 24.dp else 14.dp, bottom = 22.dp, end = 16.dp),
                     ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Row(
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
+                        Text(
+                            text = activeHero.displayTitle,
+                            color = Color.White,
+                            fontSize = if (wide) 28.sp else 20.sp,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        Spacer(Modifier.height(6.dp))
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            if (activeHero.score > 0.0) {
                                 Text(
-                                    text = "精选番剧",
-                                    color = Color.White,
-                                    fontSize = 11.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    modifier = Modifier
-                                        .clip(RoundedCornerShape(6.dp))
-                                        .background(accent)
-                                        .padding(horizontal = 8.dp, vertical = 2.dp),
+                                    text = "★ %.1f".format(activeHero.score),
+                                    color = Color(0xFFFFD166),
+                                    fontSize = 13.sp,
+                                    fontWeight = FontWeight.SemiBold,
                                 )
-                                if (activeHero.score > 0.0) {
-                                    Text(
-                                        text = "★ %.1f".format(activeHero.score),
-                                        color = Color(0xFFFFD166),
-                                        fontSize = 12.sp,
-                                        fontWeight = FontWeight.SemiBold,
-                                    )
-                                }
-                                if (activeHero.rank > 0) {
-                                    Text(
-                                        text = "排名 #${activeHero.rank}",
-                                        color = AnimeColors.TextSecondary,
-                                        fontSize = 11.5.sp,
-                                    )
-                                }
                             }
-                            Spacer(Modifier.height(6.dp))
-                            Text(
-                                text = activeHero.displayTitle,
-                                color = Color.White,
-                                fontSize = if (wide) 22.sp else 18.sp,
-                                fontWeight = FontWeight.Bold,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                            val subText = activeHero.metaTags.take(4).joinToString(" · ")
+                            if (activeHero.rank > 0) {
+                                Text(
+                                    text = "排名 #${activeHero.rank}",
+                                    color = Color(0xFFD0DAE8),
+                                    fontSize = 12.sp,
+                                )
+                            }
+                            val subText = activeHero.metaTags.take(3).joinToString(" · ")
                             if (subText.isNotBlank()) {
-                                Spacer(Modifier.height(4.dp))
                                 Text(
                                     text = subText,
                                     color = AnimeColors.TextSecondary,
-                                    fontSize = 12.5.sp,
-                                    lineHeight = 18.sp,
-                                    maxLines = 2,
+                                    fontSize = 12.sp,
+                                    maxLines = 1,
                                     overflow = TextOverflow.Ellipsis,
                                 )
                             }
-                            Spacer(Modifier.height(12.dp))
-                            Row(
-                                horizontalArrangement = Arrangement.spacedBy(10.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                AnimePillChip(
-                                    text = "▶ 立即观看",
-                                    selected = true,
-                                    accent = accent,
-                                    focusRequester = heroPlayFocus,
-                                    onClick = { onOpenSubject(activeHero.id) },
-                                )
-                                if (heroItems.size > 1) {
-                                    AnimePillChip(
-                                        text = "‹ 上一部",
-                                        selected = false,
-                                        accent = accent,
-                                        onClick = { heroIndex = (heroIndex - 1 + heroItems.size) % heroItems.size },
-                                    )
-                                    AnimePillChip(
-                                        text = "下一部 ›",
-                                        selected = false,
-                                        accent = accent,
-                                        onClick = { heroIndex = (heroIndex + 1) % heroItems.size },
-                                    )
-                                }
-                            }
                         }
-                        if (wide) {
-                            AsyncImage(
-                                model = activeHero.cover ?: activeHero.coverLarge,
-                                contentDescription = activeHero.displayTitle,
-                                contentScale = ContentScale.Crop,
-                                modifier = Modifier
-                                    .width(126.dp)
-                                    .aspectRatio(0.70f)
-                                    .clip(RoundedCornerShape(10.dp))
-                                    .border(1.dp, Color(0x44FFFFFF), RoundedCornerShape(10.dp)),
+                        Spacer(Modifier.height(14.dp))
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            FocusableTile(
+                                corner = 22.dp,
+                                focusedScale = 1.05f,
+                                baseColor = Color.White,
+                                focusedColor = Color.White,
+                                borderColor = Color.Transparent,
+                                focusedBorderColor = accent,
+                                focusRequester = heroPlayFocus,
+                                onClick = { onOpenSubject(activeHero.id) },
+                            ) {
+                                Text(
+                                    text = "▶ 开始观看",
+                                    color = Color(0xFF0A0F17),
+                                    fontSize = 13.5.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    modifier = Modifier.padding(horizontal = 20.dp, vertical = 9.dp),
+                                )
+                            }
+                            AnimePillChip(
+                                text = "新番时间表",
+                                selected = false,
+                                accent = accent,
+                                onClick = onOpenCalendar,
                             )
+                            if (heroItems.size > 1) {
+                                AnimePillChip(
+                                    text = "换一部 ›",
+                                    selected = false,
+                                    accent = accent,
+                                    onClick = { heroIndex = (heroIndex + 1) % heroItems.size },
+                                )
+                            }
                         }
                     }
                     if (heroItems.size > 1) {
                         Row(
                             modifier = Modifier
-                                .align(Alignment.BottomEnd)
-                                .padding(end = 16.dp, bottom = 10.dp),
+                                .align(Alignment.BottomCenter)
+                                .padding(bottom = 10.dp),
                             horizontalArrangement = Arrangement.spacedBy(5.dp),
                         ) {
                             heroItems.indices.forEach { i ->
@@ -785,7 +839,7 @@ private fun AnimeRecommendPane(
                                     modifier = Modifier
                                         .size(width = if (i == heroIndex) 18.dp else 6.dp, height = 6.dp)
                                         .clip(RoundedCornerShape(3.dp))
-                                        .background(if (i == heroIndex) accent else Color(0x66FFFFFF)),
+                                        .background(if (i == heroIndex) Color.White else Color(0x55FFFFFF)),
                                 )
                             }
                         }
@@ -1369,6 +1423,7 @@ private fun AnimeSearchPane(
 @Composable
 private fun AnimeDetailView(
     subjectId: Int,
+    seedSubject: AnimeSubject? = null,
     accent: Color,
     accentSoft: Color,
     topInset: androidx.compose.ui.unit.Dp = 0.dp,
@@ -1389,8 +1444,23 @@ private fun AnimeDetailView(
     val firstCharFocus = remember { FocusRequester() }
     val firstRelationFocus = remember { FocusRequester() }
 
-    var detail by remember(subjectId) { mutableStateOf<AnimeDetail?>(null) }
-    var loading by remember(subjectId) { mutableStateOf(true) }
+    // 0ms 秒开详情页：有 seedSubject 时立刻渲染封面/标题/评分/标签，后台异步补全完整 Bangumi 资料与片源，告别黑屏等待
+    var detail by remember(subjectId) {
+        mutableStateOf(
+            seedSubject?.let {
+                AnimeDetail(
+                    subject = it,
+                    summary = "",
+                    tags = it.metaTags.map { t -> t to 0 },
+                    infobox = emptyList(),
+                    episodes = emptyList(),
+                    characters = emptyList(),
+                    relations = emptyList(),
+                )
+            }
+        )
+    }
+    var loading by remember(subjectId) { mutableStateOf(seedSubject == null) }
     var error by remember(subjectId) { mutableStateOf<String?>(null) }
 
     var playLines by remember(subjectId) { mutableStateOf<List<AnimeSourceEngine.AnimePlayLine>>(emptyList()) }
@@ -1398,37 +1468,61 @@ private fun AnimeDetailView(
     var resolvingSource by remember(subjectId) { mutableStateOf(true) }
     var followed by remember(subjectId) { mutableStateOf(AnimeSettings.isFollowed(subjectId)) }
 
-    LaunchedEffect(detail?.subject?.id) {
+    LaunchedEffect(subjectId, detail != null) {
         if (detail != null) {
-            kotlinx.coroutines.delay(80)
+            runCatching { listState.scrollToItem(0, 0) }
+            kotlinx.coroutines.delay(60)
             runCatching { firstFocus.requestFocus() }
+            runCatching { listState.scrollToItem(0, 0) }
         }
     }
 
     LaunchedEffect(subjectId) {
-        loading = true
+        loading = detail == null
         error = null
+        // 若已有 seedSubject，立即并行拉片源，不必干等 Bangumi 详情接口返回
+        val earlySourceJob = seedSubject?.let { seed ->
+            launch {
+                resolvingSource = true
+                playLines = emptyList()
+                selectedLineIdx = 0
+                val finalLines = AnimeSourceEngine.resolveLines(seed) { partial ->
+                    if (partial.isNotEmpty()) {
+                        playLines = partial
+                        resolvingSource = false
+                    }
+                }
+                if (finalLines.isNotEmpty() || playLines.isEmpty()) {
+                    playLines = finalLines
+                }
+                resolvingSource = false
+            }
+        }
         val res = BangumiApi.detail(subjectId)
         res.onSuccess { d ->
             detail = d
             loading = false
-            resolvingSource = true
-            playLines = emptyList()
-            selectedLineIdx = 0
-            val finalLines = AnimeSourceEngine.resolveLines(d.subject) { partial ->
-                if (partial.isNotEmpty()) {
-                    playLines = partial
-                    resolvingSource = false
+            if (earlySourceJob == null) {
+                resolvingSource = true
+                playLines = emptyList()
+                selectedLineIdx = 0
+                val finalLines = AnimeSourceEngine.resolveLines(d.subject) { partial ->
+                    if (partial.isNotEmpty()) {
+                        playLines = partial
+                        resolvingSource = false
+                    }
                 }
+                if (finalLines.isNotEmpty() || playLines.isEmpty()) {
+                    playLines = finalLines
+                }
+                resolvingSource = false
             }
-            if (finalLines.isNotEmpty() || playLines.isEmpty()) {
-                playLines = finalLines
-            }
-            resolvingSource = false
         }.onFailure { err ->
             loading = false
-            resolvingSource = false
-            error = err.message ?: "番剧详情加载失败"
+            if (detail == null) {
+                resolvingSource = false
+                error = err.message ?: "番剧详情加载失败"
+            }
         }
     }
 
@@ -1570,13 +1664,18 @@ private fun AnimeDetailView(
             return true
         }
 
+        val safeTopPad = if (!TopNavPrefs.navPos.atBottom) {
+            maxOf(86.dp, 22.dp + topInset)
+        } else {
+            24.dp
+        }
         LazyColumn(
             state = listState,
             modifier = Modifier.fillMaxSize(),
             contentPadding = PaddingValues(
                 start = 48.dp,
                 end = 48.dp,
-                top = 22.dp + topInset,
+                top = safeTopPad,
                 bottom = 22.dp + bottomInset,
             ),
             verticalArrangement = Arrangement.spacedBy(16.dp),
@@ -1651,17 +1750,34 @@ private fun AnimeDetailView(
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
                             val activeLine = playLines.getOrNull(selectedLineIdx)
-                            AnimePillChip(
-                                text = when {
-                                    resolvingSource -> "正在解析播放源…"
-                                    activeLine != null -> "▶\uFE0E 播放（${activeLine.episodes.size} 集）"
-                                    else -> "暂无播放源"
-                                },
-                                selected = true,
-                                accent = accent,
+                            // Izuko TV 风格实心白底「▶ 开始观看」主按钮，聚焦时锚定列表顶部绝不上浮重叠顶栏
+                            FocusableTile(
+                                corner = 22.dp,
+                                focusedScale = 1.05f,
+                                baseColor = Color.White,
+                                focusedColor = Color.White,
+                                borderColor = Color.Transparent,
+                                focusedBorderColor = accent,
                                 focusRequester = firstFocus,
+                                onFocused = { focused ->
+                                    if (focused && (listState.firstVisibleItemIndex != 0 || listState.firstVisibleItemScrollOffset != 0)) {
+                                        scope.launch { runCatching { listState.animateScrollToItem(0, 0) } }
+                                    }
+                                },
                                 onClick = { launchEpisode(0) },
-                            )
+                            ) {
+                                Text(
+                                    text = when {
+                                        resolvingSource -> "解析播放源…"
+                                        activeLine != null -> "▶\uFE0E 开始观看（${activeLine.episodes.size} 集）"
+                                        else -> "暂无播放源"
+                                    },
+                                    color = Color(0xFF0A0F17),
+                                    fontSize = 13.5.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    modifier = Modifier.padding(horizontal = 20.dp, vertical = 9.dp),
+                                )
+                            }
                             AnimePillChip(
                                 text = if (followed) "★ 已追番" else "☆ 追番",
                                 selected = followed,

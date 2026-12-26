@@ -580,6 +580,15 @@ fun HomeScreen(
                         focusRequester = detailFocus,
                         upRequester = categoriesFocus,
                         downRequester = firstPosterFocus,
+                        onFocusedHero = {
+                            // 锚定 LazyColumn 在 (0, 0) 防止 BringIntoView 将 Hero 顶到导航栏下重叠，
+                            // 并确保从下方海报按 ↑ 回到 Hero 时立刻恢复顶部导航栏。
+                            NavSignals.updateMediaScrolled(false)
+                            ShellChrome.show()
+                            if (listState.firstVisibleItemIndex != 0 || listState.firstVisibleItemScrollOffset != 0) {
+                                scope.launch { runCatching { listState.animateScrollToItem(0, 0) } }
+                            }
+                        },
                     )
                 }
                 // 引导卡占文档流：在 hero 与「豆瓣热门电影」之间居中，不压标题、不压右上角胶囊。
@@ -673,6 +682,8 @@ private fun Hero(
     upRequester: FocusRequester? = null,
     /** 按 ↓ 的目标（第一排第一张海报）。 */
     downRequester: FocusRequester? = null,
+    /** Hero 主按钮获得焦点时回调：锚定列表在 (0, 0) 防止上浮重叠并唤出顶栏。 */
+    onFocusedHero: () -> Unit = {},
 ) {
     // 适配用户在电视上通过「设置 → 顶部导航 → 导航栏位置」向下微调顶栏（如小米电视避开过扫描）：
     // Hero 顶部留白必须同步叠加正向 navOffsetY，避免「TMDB 今日推荐 / 片名」与下移后的顶栏重叠。
@@ -792,6 +803,7 @@ private fun Hero(
                         focusedColor = Palette.TextPrimary,
                         borderColor = Color.Transparent,
                         focusedBorderColor = Palette.FocusRing,
+                        onFocused = { if (it) onFocusedHero() },
                         onClick = onOpen,
                     ) {
                         Text(
@@ -815,6 +827,7 @@ private fun Hero(
                             focusedColor = Color(0x59FFFFFF),
                             borderColor = Color(0x26FFFFFF),
                             focusedBorderColor = Palette.FocusRing,
+                            onFocused = { if (it) onFocusedHero() },
                             onClick = onNextPick,
                         ) {
                             Text(
