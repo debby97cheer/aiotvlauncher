@@ -116,9 +116,14 @@ object TrailerFinder {
                 val net = cm.activeNetwork ?: return@runCatching false
                 val caps = cm.getNetworkCapabilities(net) ?: return@runCatching false
                 val connected = caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+                // 电视盒子开启 Clash/VPN 透明代理时，activeNetwork 会报 TRANSPORT_VPN 且不含 WIFI/ETHERNET；
+                // 只要不是蜂窝移动流量（TRANSPORT_CELLULAR），就视为宽带/Wi-Fi 环境允许自动播预告。
+                val isCellular = caps.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR)
+                val isVpn = caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN)
                 val isWifiOrEth = caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) ||
-                    caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET)
-                val unmetered = !cm.isActiveNetworkMetered ||
+                    caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET) ||
+                    (isVpn && !isCellular)
+                val unmetered = isVpn || !cm.isActiveNetworkMetered ||
                     caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED)
                 evaluateNetworkPolicy(mode, connected, isWifiOrEth && unmetered)
             } else {

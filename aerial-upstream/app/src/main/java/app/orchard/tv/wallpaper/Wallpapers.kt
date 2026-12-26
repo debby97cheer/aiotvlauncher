@@ -173,7 +173,8 @@ object Wallpapers {
     val screensaverFollows: Boolean get() = chosenScreensaver == null
 
     /** 是否启用系统壁纸透底（由宿主的 SystemBarPrefs 同步写入；静态壁纸下同步至系统 ImageWallpaper 消除手势闪黑）。 */
-    var systemWallpaperPassthrough by mutableStateOf(true)
+    var systemWallpaperPassthrough by mutableStateOf(false)
+    var showBatteryBadge by mutableStateOf(true)
 
     private const val PREF_SYNCED_WP_KEY = "synced_system_wp_key"
 

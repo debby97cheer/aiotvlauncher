@@ -53,10 +53,17 @@ internal fun InterfaceModePage() {
             onClick = { SystemBarPrefs.set(context, SystemBarPrefs.mode.next()) },
         )
         SettingRow(
-            label = "使用系统壁纸透底（消除手势闪屏）",
-            value = if (SystemBarPrefs.wallpaperPassthrough) "已开启（推荐）" else "已关闭",
+            label = "使用系统壁纸透底（切壁纸若变黑请关闭）",
+            value = if (SystemBarPrefs.wallpaperPassthrough) "已开启" else "已关闭（推荐）",
             onClick = {
                 SystemBarPrefs.setWallpaperPassthrough(context, !SystemBarPrefs.wallpaperPassthrough)
+            },
+        )
+        SettingRow(
+            label = "右上角显示电量",
+            value = if (SystemBarPrefs.showBattery) "已开启" else "已关闭",
+            onClick = {
+                SystemBarPrefs.setShowBattery(context, !SystemBarPrefs.showBattery)
             },
         )
         Spacer(Modifier.height(16.dp))

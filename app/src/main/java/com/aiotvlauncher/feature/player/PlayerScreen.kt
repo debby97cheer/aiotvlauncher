@@ -1748,6 +1748,19 @@ fun PlayerScreen(request: PlaybackHub.Request, onClose: () -> Unit) {
         if (queue != null && qualityOptions.isNotEmpty()) {
             add(CtrlItem("清晰度 ${qualityLabel ?: "默认"}") { overlay = Overlay.Quality })
         }
+        if (!isLiveStream) {
+            add(
+                CtrlItem("跳片头 +85s") {
+                    val dur = player.duration.coerceAtLeast(0L)
+                    val target = (player.currentPosition + 85_000L).let {
+                        if (dur > 0L) it.coerceAtMost((dur - 2_000L).coerceAtLeast(0L)) else it
+                    }
+                    player.seekTo(target)
+                    gestureHint = "已跳过片头 (+85s)"
+                    gestureHintTick++
+                }
+            )
+        }
         add(
             CtrlItem("倍速 ${formatSpeed(SPEEDS[speedIndex])}") {
                 speedIndex = (speedIndex + 1) % SPEEDS.size

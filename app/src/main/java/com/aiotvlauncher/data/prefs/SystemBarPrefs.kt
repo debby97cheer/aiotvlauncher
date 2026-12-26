@@ -47,18 +47,23 @@ object SystemBarPrefs {
 
     private const val PREF = "nexttv_system_bars"
     private const val KEY = "mode"
-    private const val KEY_WALLPAPER_PASSTHROUGH = "system_wallpaper_passthrough"
+    private const val KEY_WALLPAPER_PASSTHROUGH = "system_wallpaper_passthrough_v2"
+    private const val KEY_SHOW_BATTERY = "show_battery_badge"
 
     /** 当前档位。用 Compose state 承载，设置页点一下立即驱动窗口重设。 */
     var mode by mutableStateOf(Mode.SHOW)
         private set
 
     /**
-     * 真·系统壁纸透底开关（默认开启）：
-     * 静态壁纸模式下应用层透明，直接透出系统 ImageWallpaper，彻底消除 Android 14 QuickStep
-     * 手势返回桌面时的闪黑与双壁纸缩放跳帧，并为 2GB 内存省下静态壁纸位图显存。
+     * 真·系统壁纸透底开关（默认关闭）：
+     * 默认由应用层直接渲染壁纸以确保切换壁纸时即时显示不闪黑；
+     * 若需透出系统底层 ImageWallpaper（例如配合特定系统手势动画），可手动开启。
      */
-    var wallpaperPassthrough by mutableStateOf(true)
+    var wallpaperPassthrough by mutableStateOf(false)
+        private set
+
+    /** 右上角状态胶囊是否显示电量徽章（默认开启）。 */
+    var showBattery by mutableStateOf(true)
         private set
 
     private var loaded = false
@@ -68,8 +73,10 @@ object SystemBarPrefs {
         if (loaded) return
         val sp = context.getSharedPreferences(PREF, Context.MODE_PRIVATE)
         mode = Mode.of(sp.getString(KEY, null))
-        wallpaperPassthrough = sp.getBoolean(KEY_WALLPAPER_PASSTHROUGH, true)
+        wallpaperPassthrough = sp.getBoolean(KEY_WALLPAPER_PASSTHROUGH, false)
+        showBattery = sp.getBoolean(KEY_SHOW_BATTERY, true)
         app.orchard.tv.wallpaper.Wallpapers.systemWallpaperPassthrough = wallpaperPassthrough
+        app.orchard.tv.wallpaper.Wallpapers.showBatteryBadge = showBattery
         loaded = true
     }
 
@@ -91,5 +98,14 @@ object SystemBarPrefs {
         if (enabled) {
             app.orchard.tv.wallpaper.Wallpapers.syncCurrentToSystem()
         }
+    }
+
+    fun setShowBattery(context: Context, enabled: Boolean) {
+        showBattery = enabled
+        app.orchard.tv.wallpaper.Wallpapers.showBatteryBadge = enabled
+        context.getSharedPreferences(PREF, Context.MODE_PRIVATE)
+            .edit()
+            .putBoolean(KEY_SHOW_BATTERY, enabled)
+            .apply()
     }
 }

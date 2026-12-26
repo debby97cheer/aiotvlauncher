@@ -549,15 +549,34 @@ private fun AnimeRecommendPane(
 
     val hasToday = todayDay != null && todayDay.items.isNotEmpty()
     val hasHistory = history.isNotEmpty()
-    val todayFirstFocus = if (hasToday) firstContentFocus else remember { FocusRequester() }
-    val historyFirstFocus = if (!hasToday && hasHistory) firstContentFocus else remember { FocusRequester() }
-    val trendingFirstFocus = if (!hasToday && !hasHistory) firstContentFocus else remember { FocusRequester() }
+    // ZenkaiTV 风格顶部主推 Hero 轮播池：优先从热门番剧和今日放送挑选带封面的前 6 部
+    val heroItems = remember(trending, todayDay) {
+        (trending.take(6) + todayDay?.items.orEmpty().take(4))
+            .distinctBy { it.id }
+            .filter { !(it.coverLarge ?: it.cover).isNullOrBlank() }
+            .take(6)
+    }
+    val hasHero = heroItems.isNotEmpty()
+    var heroIndex by remember(heroItems) { mutableIntStateOf(0) }
+    LaunchedEffect(heroItems.size) {
+        if (heroItems.size <= 1) return@LaunchedEffect
+        while (true) {
+            delay(8_000L)
+            heroIndex = (heroIndex + 1) % heroItems.size
+        }
+    }
+
+    val heroPlayFocus = if (hasHero) firstContentFocus else remember { FocusRequester() }
+    val todayFirstFocus = if (!hasHero && hasToday) firstContentFocus else remember { FocusRequester() }
+    val historyFirstFocus = if (!hasHero && !hasToday && hasHistory) firstContentFocus else remember { FocusRequester() }
+    val trendingFirstFocus = if (!hasHero && !hasToday && !hasHistory) firstContentFocus else remember { FocusRequester() }
 
     // 计算每一段在 LazyVerticalGrid 中的真实起始下标，按 ↓/↑ 跨段时主动滚动并送焦，
     // 彻底解决电视 540dp 屏幕高度下 LazyVerticalGrid 嵌套 LazyRow 导致视口外下一行按 ↓ 无法聚焦的问题。
-    val todayRowIdx = if (hasToday) 1 else -1
-    val historyRowIdx = if (hasHistory) (if (hasToday) 3 else 1) else -1
-    val trendingFirstItemIdx = (if (hasToday) 2 else 0) + (if (hasHistory) 2 else 0) + 1
+    val heroOffset = if (hasHero) 1 else 0
+    val todayRowIdx = if (hasToday) heroOffset + 1 else -1
+    val historyRowIdx = if (hasHistory) heroOffset + (if (hasToday) 3 else 1) else -1
+    val trendingFirstItemIdx = heroOffset + (if (hasToday) 2 else 0) + (if (hasHistory) 2 else 0) + 1
 
     fun jumpToSection(gridIdx: Int, requester: FocusRequester) {
         scope.launch {
@@ -598,6 +617,173 @@ private fun AnimeRecommendPane(
         horizontalArrangement = Arrangement.spacedBy(12.dp),
         contentPadding = PaddingValues(bottom = 24.dp),
     ) {
+        if (hasHero) {
+            val activeHero = heroItems[heroIndex.coerceIn(0, heroItems.lastIndex)]
+            item(span = { GridItemSpan(cols) }, key = "zenkai_hero") {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(if (wide) 224.dp else 188.dp)
+                        .clip(RoundedCornerShape(16.dp))
+                        .background(AnimeColors.Card)
+                        .border(1.dp, AnimeColors.CapsuleBorder, RoundedCornerShape(16.dp))
+                        .onKeyEvent { ev ->
+                            if (ev.type != KeyEventType.KeyDown) return@onKeyEvent false
+                            when (ev.key) {
+                                Key.DirectionUp -> runCatching { topBarFocus.requestFocus(); true }.getOrDefault(false)
+                                Key.DirectionDown -> {
+                                    when {
+                                        hasToday -> jumpToSection(todayRowIdx, todayFirstFocus)
+                                        hasHistory -> jumpToSection(historyRowIdx, historyFirstFocus)
+                                        trending.isNotEmpty() -> jumpToSection(trendingFirstItemIdx, trendingFirstFocus)
+                                        else -> return@onKeyEvent false
+                                    }
+                                    true
+                                }
+                                else -> false
+                            }
+                        },
+                ) {
+                    val heroCover = activeHero.coverLarge ?: activeHero.cover
+                    AsyncImage(
+                        model = heroCover,
+                        contentDescription = activeHero.displayTitle,
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier.fillMaxSize(),
+                    )
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .background(
+                                Brush.horizontalGradient(
+                                    colors = listOf(
+                                        Color(0xEB0B0F17),
+                                        Color(0xC00B0F17),
+                                        Color(0x400B0F17),
+                                    ),
+                                ),
+                            ),
+                    )
+                    Row(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(horizontal = if (wide) 22.dp else 14.dp, vertical = 14.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(16.dp),
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Row(
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Text(
+                                    text = "精选番剧",
+                                    color = Color.White,
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(6.dp))
+                                        .background(accent)
+                                        .padding(horizontal = 8.dp, vertical = 2.dp),
+                                )
+                                if (activeHero.score > 0.0) {
+                                    Text(
+                                        text = "★ %.1f".format(activeHero.score),
+                                        color = Color(0xFFFFD166),
+                                        fontSize = 12.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                    )
+                                }
+                                if (activeHero.rank > 0) {
+                                    Text(
+                                        text = "排名 #${activeHero.rank}",
+                                        color = AnimeColors.TextSecondary,
+                                        fontSize = 11.5.sp,
+                                    )
+                                }
+                            }
+                            Spacer(Modifier.height(6.dp))
+                            Text(
+                                text = activeHero.displayTitle,
+                                color = Color.White,
+                                fontSize = if (wide) 22.sp else 18.sp,
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            val subText = activeHero.metaTags.take(4).joinToString(" · ")
+                            if (subText.isNotBlank()) {
+                                Spacer(Modifier.height(4.dp))
+                                Text(
+                                    text = subText,
+                                    color = AnimeColors.TextSecondary,
+                                    fontSize = 12.5.sp,
+                                    lineHeight = 18.sp,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                            Spacer(Modifier.height(12.dp))
+                            Row(
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                AnimePillChip(
+                                    text = "▶ 立即观看",
+                                    selected = true,
+                                    accent = accent,
+                                    focusRequester = heroPlayFocus,
+                                    onClick = { onOpenSubject(activeHero.id) },
+                                )
+                                if (heroItems.size > 1) {
+                                    AnimePillChip(
+                                        text = "‹ 上一部",
+                                        selected = false,
+                                        accent = accent,
+                                        onClick = { heroIndex = (heroIndex - 1 + heroItems.size) % heroItems.size },
+                                    )
+                                    AnimePillChip(
+                                        text = "下一部 ›",
+                                        selected = false,
+                                        accent = accent,
+                                        onClick = { heroIndex = (heroIndex + 1) % heroItems.size },
+                                    )
+                                }
+                            }
+                        }
+                        if (wide) {
+                            AsyncImage(
+                                model = activeHero.cover ?: activeHero.coverLarge,
+                                contentDescription = activeHero.displayTitle,
+                                contentScale = ContentScale.Crop,
+                                modifier = Modifier
+                                    .width(126.dp)
+                                    .aspectRatio(0.70f)
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .border(1.dp, Color(0x44FFFFFF), RoundedCornerShape(10.dp)),
+                            )
+                        }
+                    }
+                    if (heroItems.size > 1) {
+                        Row(
+                            modifier = Modifier
+                                .align(Alignment.BottomEnd)
+                                .padding(end = 16.dp, bottom = 10.dp),
+                            horizontalArrangement = Arrangement.spacedBy(5.dp),
+                        ) {
+                            heroItems.indices.forEach { i ->
+                                Box(
+                                    modifier = Modifier
+                                        .size(width = if (i == heroIndex) 18.dp else 6.dp, height = 6.dp)
+                                        .clip(RoundedCornerShape(3.dp))
+                                        .background(if (i == heroIndex) accent else Color(0x66FFFFFF)),
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
         if (hasToday) {
             val todayItems = todayDay!!.items
             item(span = { GridItemSpan(cols) }, key = "today_header") {
@@ -629,7 +815,12 @@ private fun AnimeRecommendPane(
                                 true
                             }
                             Key.DirectionUp -> {
-                                runCatching { topBarFocus.requestFocus(); true }.getOrDefault(false)
+                                if (hasHero) {
+                                    jumpToSection(0, heroPlayFocus)
+                                    true
+                                } else {
+                                    runCatching { topBarFocus.requestFocus(); true }.getOrDefault(false)
+                                }
                             }
                             else -> false
                         }
@@ -1281,6 +1472,7 @@ private fun AnimeDetailView(
             )
         }
 
+        // 预先计算各区块在 LazyColumn 中的索引与 FocusRequester，供遥控器 ↓ / ↑ 跨区顺滑滚动落焦
         val activeLineForIdx = playLines.getOrNull(selectedLineIdx)
         val hasPlayEpisodes = activeLineForIdx != null && activeLineForIdx.episodes.isNotEmpty()
         val hasSummary = d.summary.isNotBlank()
@@ -1290,13 +1482,24 @@ private fun AnimeDetailView(
         val hasRelations = d.relations.isNotEmpty()
 
         val sectionChain = buildList<Pair<Int, FocusRequester>> {
-            var cursor = 1
+            var cursor = 1 // index 0 = hero
             if (hasPlayEpisodes) add(cursor++ to firstEpisodeFocus)
             if (hasSummary) add(cursor++ to summaryFocus)
             if (hasTags) add(cursor++ to firstTagFocus)
             if (hasBgmEps) add(cursor++ to firstBgmEpFocus)
             if (hasChars) add(cursor++ to firstCharFocus)
             if (hasRelations) add(cursor++ to firstRelationFocus)
+        }
+
+        fun jumpToSection(targetRequester: FocusRequester) {
+            val pair = sectionChain.firstOrNull { it.second === targetRequester }
+            scope.launch {
+                if (pair != null) {
+                    runCatching { listState.animateScrollToItem(pair.first) }
+                    kotlinx.coroutines.delay(55)
+                }
+                runCatching { targetRequester.requestFocus() }
+            }
         }
 
         fun jumpNextAfter(currentRequester: FocusRequester?): Boolean {
@@ -1506,17 +1709,51 @@ private fun AnimeDetailView(
                             fontSize = 16.sp,
                             fontWeight = FontWeight.SemiBold,
                         )
+                        val epList = activeLine.episodes
+                        val pageSize = 20
+                        val totalGroups = ((epList.size + pageSize - 1) / pageSize).coerceAtLeast(1)
+                        var epGroup by remember(activeLine, epList.size) { mutableIntStateOf(0) }
+                        val safeGroup = epGroup.coerceIn(0, totalGroups - 1)
+                        val startIdx = safeGroup * pageSize
+                        val endIdx = minOf(startIdx + pageSize, epList.size)
+                        if (totalGroups > 1) {
+                            Spacer(Modifier.height(6.dp))
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                AnimePillChip(
+                                    text = "‹ 上一组",
+                                    selected = false,
+                                    accent = accent,
+                                    onClick = { if (safeGroup > 0) epGroup = safeGroup - 1 },
+                                )
+                                Text(
+                                    text = "第 ${startIdx + 1}–$endIdx 集（共 ${epList.size} 集）",
+                                    color = AnimeColors.TextSecondary,
+                                    fontSize = 12.5.sp,
+                                    fontWeight = FontWeight.Medium,
+                                )
+                                AnimePillChip(
+                                    text = "下一组 ›",
+                                    selected = false,
+                                    accent = accent,
+                                    onClick = { if (safeGroup < totalGroups - 1) epGroup = safeGroup + 1 },
+                                )
+                            }
+                        }
                         Spacer(Modifier.height(8.dp))
                         FlowRow(
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
                             verticalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
-                            activeLine.episodes.forEachIndexed { idx, ep ->
+                            for (idx in startIdx until endIdx) {
+                                val ep = epList[idx]
                                 AnimePillChip(
                                     text = ep.name,
                                     selected = false,
                                     accent = accent,
-                                    focusRequester = if (idx == 0) firstEpisodeFocus else null,
+                                    focusRequester = if (idx == startIdx) firstEpisodeFocus else null,
                                     onClick = { launchEpisode(idx) },
                                 )
                             }
@@ -1959,9 +2196,16 @@ private fun AnimeSettingsPane(
         Spacer(Modifier.height(6.dp))
         Text("数据源与插件（openAnimeFlow 兼容）", color = accent, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
         AnimeSettingRow(
+            title = "内置 girigiri愛動漫直连源",
+            value = if (AnimeSettings.useGirigiri) "启用" else "停用",
+            hint = "AnimeFlow 内置 API v2 源，直接返回 m3u8 直链免嗅探",
+            accent = accent,
+            onClick = { AnimeSettings.setUseGirigiri(context, !AnimeSettings.useGirigiri) },
+        )
+        AnimeSettingRow(
             title = "TVBox / 采集站兜底搜源",
             value = if (AnimeSettings.useCmsFallback) "启用" else "停用",
-            hint = "自定义动漫插件未命中时联动已添加的影视订阅源补充播放线路",
+            hint = "girigiri 未命中时联动 NextTV 影视采集源补充播放线路",
             accent = accent,
             onClick = { AnimeSettings.setUseCmsFallback(context, !AnimeSettings.useCmsFallback) },
         )

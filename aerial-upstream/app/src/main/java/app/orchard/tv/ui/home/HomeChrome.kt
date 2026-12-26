@@ -945,7 +945,7 @@ fun StatusPill(
             }
             GlyphIcon(glyph, fg, 17.dp, level = network.level)
             if (network.vpn) VpnBadge(fg)
-            rememberBattery()?.let { BatteryBadge(it, fg) }
+            if (Wallpapers.showBatteryBadge) rememberBattery()?.let { BatteryBadge(it, fg) }
             if (showTime) {
                 BasicText(timeText(now), style = Type.Headline.copy(color = fg))
             }
