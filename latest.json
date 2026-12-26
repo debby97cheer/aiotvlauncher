@@ -1,27 +1,27 @@
 {
-    "versionName":  "1.1.23",
-    "versionCode":  34,
-    "tag":  "v1.1.23",
-    "publishedAt":  "2026-12-26T16:37:31+08:00",
-    "changelog":  "彻底根治影视页与动漫页切换聚焦时自动上浮与顶栏重叠的问题；动漫页顶部 Hero 放大并完整展示原比例主海报",
+    "versionName":  "1.1.24",
+    "versionCode":  35,
+    "tag":  "v1.1.24",
+    "publishedAt":  "2026-12-26T17:11:51+08:00",
+    "changelog":  "修复影视页向下翻再按上键无法回到 Hero 与导航栏；修复首次进入动漫页 Hero 露半截与右侧主海报上下透明空边",
     "apks":  {
                  "arm64-v8a":  {
-                                   "file":  "app_v1.1.23_arm64-v8a.apk",
-                                   "url":  "https://github.com/debby97cheer/aiotvlauncher/releases/download/v1.1.23/app_v1.1.23_arm64-v8a.apk",
-                                   "size":  27204065,
-                                   "sha256":  "d6bbc149dcd8a7d8549ee1cba15657e8036409c9dfd950988d2e1466a6969905"
+                                   "file":  "app_v1.1.24_arm64-v8a.apk",
+                                   "url":  "https://github.com/debby97cheer/aiotvlauncher/releases/download/v1.1.24/app_v1.1.24_arm64-v8a.apk",
+                                   "size":  27204540,
+                                   "sha256":  "ca1c0b8a41ad1bebaffe5ff09874109f978fcee90609b81421891fb7a02e6217"
                                },
                  "armeabi-v7a":  {
-                                     "file":  "app_v1.1.23_armeabi-v7a.apk",
-                                     "url":  "https://github.com/debby97cheer/aiotvlauncher/releases/download/v1.1.23/app_v1.1.23_armeabi-v7a.apk",
-                                     "size":  26564969,
-                                     "sha256":  "1dc9cf5b7bf07c3875541ba1c34213796bfcafcf74393f021be7b96622e30739"
+                                     "file":  "app_v1.1.24_armeabi-v7a.apk",
+                                     "url":  "https://github.com/debby97cheer/aiotvlauncher/releases/download/v1.1.24/app_v1.1.24_armeabi-v7a.apk",
+                                     "size":  26565444,
+                                     "sha256":  "ca8783a6cac08114c92dc18ab48174a9aabeaeabf66a0aa5404387602422bf81"
                                  },
                  "universal":  {
-                                   "file":  "app_v1.1.23_universal.apk",
-                                   "url":  "https://github.com/debby97cheer/aiotvlauncher/releases/download/v1.1.23/app_v1.1.23_universal.apk",
-                                   "size":  39425318,
-                                   "sha256":  "c291383934423fd6f00b6caf842b401e03306c263cd93ad6263c29b2d6ae1b21"
+                                   "file":  "app_v1.1.24_universal.apk",
+                                   "url":  "https://github.com/debby97cheer/aiotvlauncher/releases/download/v1.1.24/app_v1.1.24_universal.apk",
+                                   "size":  39425793,
+                                   "sha256":  "bc0e4f5b01e677907948505e9226f70fc15acd2d678feae4925e4686b177aabe"
                                }
              }
 }
