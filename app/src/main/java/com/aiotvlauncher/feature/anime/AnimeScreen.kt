@@ -51,17 +51,21 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusDirection
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onKeyEvent
+import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -388,20 +392,33 @@ fun AnimeScreen(modifier: Modifier = Modifier) {
             }
 
             if (wide) {
-                // Izuko TV 风格：去掉 AnimeFlow 胶囊，左侧紧凑竖向导航栏，右侧全屏沉浸展示海报与内容
+                val focusManager = LocalFocusManager.current
+                val immersiveRecommend = activeTab == AnimeTab.RECOMMEND
+                // Izuko TV 风格：去掉 AnimeFlow 胶囊，左侧紧凑竖向导航栏，右侧推荐页全幅沉浸式无框铺满顶边与右边
                 Row(
                     modifier = Modifier
                         .fillMaxSize()
-                        .padding(top = navTopInset + 4.dp, bottom = navBottomInset),
+                        .padding(
+                            top = if (immersiveRecommend) 0.dp else navTopInset + 4.dp,
+                            bottom = navBottomInset,
+                        ),
                 ) {
                     Column(
                         modifier = Modifier
                             .width(104.dp)
                             .fillMaxHeight()
-                            .padding(start = 12.dp, end = 8.dp, top = 8.dp, bottom = 12.dp)
-                            .onKeyEvent { ev ->
+                            .padding(
+                                start = 12.dp,
+                                end = 8.dp,
+                                top = if (immersiveRecommend) navTopInset + 10.dp else 8.dp,
+                                bottom = 12.dp,
+                            )
+                            .onPreviewKeyEvent { ev ->
                                 if (ev.type == KeyEventType.KeyDown && ev.key == Key.DirectionRight) {
-                                    runCatching { contentFirstFocus.requestFocus(); true }.getOrDefault(false)
+                                    val jumped = runCatching { contentFirstFocus.requestFocus(); true }.getOrDefault(false)
+                                    if (!jumped) {
+                                        runCatching { focusManager.moveFocus(FocusDirection.Right) }.getOrDefault(false)
+                                    } else true
                                 } else false
                             },
                         verticalArrangement = Arrangement.spacedBy(6.dp),
@@ -409,7 +426,9 @@ fun AnimeScreen(modifier: Modifier = Modifier) {
                         AnimeTab.entries.forEach { tab ->
                             val selected = activeTab == tab
                             FocusableTile(
-                                modifier = Modifier.fillMaxWidth(),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .focusProperties { right = contentFirstFocus },
                                 corner = 12.dp,
                                 focusedScale = 1.03f,
                                 baseColor = if (selected) accentSoft else Color.Transparent,
@@ -436,7 +455,9 @@ fun AnimeScreen(modifier: Modifier = Modifier) {
                         }
                         Spacer(Modifier.height(4.dp))
                         FocusableTile(
-                            modifier = Modifier.fillMaxWidth(),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .focusProperties { right = contentFirstFocus },
                             corner = 12.dp,
                             focusedScale = 1.03f,
                             baseColor = AnimeColors.Capsule,
@@ -455,7 +476,12 @@ fun AnimeScreen(modifier: Modifier = Modifier) {
                             )
                         }
                     }
-                    paneContent(Modifier.weight(1f).fillMaxHeight().padding(end = 18.dp))
+                    paneContent(
+                        Modifier
+                            .weight(1f)
+                            .fillMaxHeight()
+                            .padding(end = if (immersiveRecommend) 0.dp else 18.dp),
+                    )
                 }
             } else {
                 // 手机竖屏：去掉 AnimeFlow 胶囊，保留顶部紧凑可横滑子导航
@@ -690,8 +716,7 @@ private fun AnimeRecommendPane(
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(if (wide) 276.dp else 204.dp)
-                        .clip(RoundedCornerShape(14.dp))
+                        .height(if (wide) 360.dp else 230.dp)
                         .background(AnimeColors.Bg)
                         .onKeyEvent { ev ->
                             if (ev.type != KeyEventType.KeyDown) return@onKeyEvent false
