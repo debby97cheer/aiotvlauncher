@@ -1,27 +1,27 @@
 {
-    "versionName":  "1.1.18",
-    "versionCode":  29,
-    "tag":  "v1.1.18",
-    "publishedAt":  "2026-12-26T12:30:55+08:00",
-    "changelog":  "修复桌面切壁纸闪黑问题并新增右上角电量显示开关；修复开代理/VPN 时详情页不播预告片；参考 ZenkaiTV 升级动漫 Tab 沉浸式 Hero 轮播与 20 集长番分组选集，播放器新增一键跳片头(+85s)",
+    "versionName":  "1.1.19",
+    "versionCode":  30,
+    "tag":  "v1.1.19",
+    "publishedAt":  "2026-12-26T13:22:13+08:00",
+    "changelog":  "深度优化低配电视盒子影片详情页流畅度（限流并发搜源、错峰优先加载详情海报与预告片、批量合并刷新防掉帧）",
     "apks":  {
                  "arm64-v8a":  {
-                                   "file":  "app_v1.1.18_arm64-v8a.apk",
-                                   "url":  "https://github.com/debby97cheer/aiotvlauncher/releases/download/v1.1.18/app_v1.1.18_arm64-v8a.apk",
-                                   "size":  27193423,
-                                   "sha256":  "b89099101992a43453fa3424508f6c1869cf730722511b42cfbabbd8322b71c2"
+                                   "file":  "app_v1.1.19_arm64-v8a.apk",
+                                   "url":  "https://github.com/debby97cheer/aiotvlauncher/releases/download/v1.1.19/app_v1.1.19_arm64-v8a.apk",
+                                   "size":  27194429,
+                                   "sha256":  "4da0a4fc2b8ce3678b2ed898ad09fb04dea8239c94eebddabd14b7a239585333"
                                },
                  "armeabi-v7a":  {
-                                     "file":  "app_v1.1.18_armeabi-v7a.apk",
-                                     "url":  "https://github.com/debby97cheer/aiotvlauncher/releases/download/v1.1.18/app_v1.1.18_armeabi-v7a.apk",
-                                     "size":  26554340,
-                                     "sha256":  "88c103d8bf51e857765298be95d1f5ca43f17df0a248b63af6e9014e003d1f30"
+                                     "file":  "app_v1.1.19_armeabi-v7a.apk",
+                                     "url":  "https://github.com/debby97cheer/aiotvlauncher/releases/download/v1.1.19/app_v1.1.19_armeabi-v7a.apk",
+                                     "size":  26555346,
+                                     "sha256":  "a9ceb2633976c6bc87734b68911fd81edc1a65d2cb05f5821cb5670f34790ccc"
                                  },
                  "universal":  {
-                                   "file":  "app_v1.1.18_universal.apk",
-                                   "url":  "https://github.com/debby97cheer/aiotvlauncher/releases/download/v1.1.18/app_v1.1.18_universal.apk",
-                                   "size":  39414685,
-                                   "sha256":  "cf381555d964ca429bb337fe4ae36646417c7b1a229eb5eee96bd3675f75d25f"
+                                   "file":  "app_v1.1.19_universal.apk",
+                                   "url":  "https://github.com/debby97cheer/aiotvlauncher/releases/download/v1.1.19/app_v1.1.19_universal.apk",
+                                   "size":  39415697,
+                                   "sha256":  "d4adf338e893f350d1332d9b969235bd2e49381a401cff1828c2b061ed224522"
                                }
              }
 }
