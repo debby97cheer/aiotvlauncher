@@ -9,6 +9,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 
@@ -96,11 +98,13 @@ object SourceFinder {
     suspend fun find(
         title: String,
         year: String?,
+        maxConcurrency: Int = 10,
         onGroup: (Group) -> Unit,
     ): List<Group> = coroutineScope {
         if (title.isBlank()) return@coroutineScope emptyList()
 
         val collected = java.util.Collections.synchronizedList(ArrayList<Group>())
+        val gate = Semaphore(maxConcurrency.coerceIn(2, 24))
 
         fun publish(group: Group?) {
             if (group == null || group.rows.isEmpty()) return
@@ -108,8 +112,7 @@ object SourceFinder {
             onGroup(group)
         }
 
-        // 采集站与扩展源统一并发搜索（不再等所有采集站全结束才开始搜扩展源），
-        // 单站增加硬超时防止某个死站把整体拖满 24s+。
+        // 采集站与扩展源统一并发搜索，并用 Semaphore 限制并发上限，避免低配 4 核盒子瞬间被几十路请求打满 CPU。
         val sites = TvBoxStore.playSites
         val providers = runCatching { ProviderSearch.providers() }.getOrDefault(emptyList())
         if (sites.isEmpty()) {
@@ -118,19 +121,23 @@ object SourceFinder {
         val jobs = ArrayList<kotlinx.coroutines.Deferred<Unit>>(sites.size + providers.size)
         for (site in sites) {
             jobs += async(Dispatchers.IO) {
-                val group = withTimeoutOrNull(10_000L) {
-                    runCatching { searchSite(site, title, year) }
-                        .onFailure { Log.d(TAG, "${site.name} 搜索失败：${it.message}") }
-                        .getOrNull()
+                val group = gate.withPermit {
+                    withTimeoutOrNull(10_000L) {
+                        runCatching { searchSite(site, title, year) }
+                            .onFailure { Log.d(TAG, "${site.name} 搜索失败：${it.message}") }
+                            .getOrNull()
+                    }
                 }
                 if (group != null) withContext(Dispatchers.Main) { publish(group) }
             }
         }
         for (provider in providers) {
             jobs += async(Dispatchers.IO) {
-                val group = runCatching { searchProvider(provider, title, year) }
-                    .onFailure { Log.d(TAG, "${provider.key} 取源失败：${it.message}") }
-                    .getOrNull()
+                val group = gate.withPermit {
+                    runCatching { searchProvider(provider, title, year) }
+                        .onFailure { Log.d(TAG, "${provider.key} 取源失败：${it.message}") }
+                        .getOrNull()
+                }
                 if (group != null) withContext(Dispatchers.Main) { publish(group) }
             }
         }

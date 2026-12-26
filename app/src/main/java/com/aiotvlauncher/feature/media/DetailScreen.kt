@@ -172,6 +172,9 @@ fun DetailScreen(
     }
     val useDirect = autoPlay && directLines.isNotEmpty()
 
+    val context = LocalContext.current
+    val lowEnd = remember(context) { com.aiotvlauncher.data.tmdb.Images.isLowEnd(context) }
+
     LaunchedEffect(seedKey, searchTick) {
         if (useDirect) {
             searching = false
@@ -184,23 +187,39 @@ fun DetailScreen(
             seasonGroupsCache.clear()
             searching = true
         }
-        // 元数据（片长 / 类型 / 导演 / 演职员 / 分季）单独跑，不挡住片源搜索
-        launch {
+        // 元数据（片长 / 类型 / 导演 / 演职员 / 分季）优先拉取，不挡住首屏渲染
+        val metaJob = launch {
             item = runCatching { MetadataHub.detail(seed) }
                 .getOrElse {
-                    // 元数据是"锦上添花"：TMDB/豆瓣挂掉不该让详情页炸掉，
-                    // 更不该让 LaunchedEffect 里的异常冒到主线程把进程带走。
                     com.aiotvlauncher.data.diag.LogFacade.w("Detail", "元数据获取失败：${it.message}", it)
                     seed
                 }
         }
 
-        // 片源：逐站回来逐站上图
-        // 这里必须整体兜住：LaunchedEffect 的协程异常会冒到主线程，
-        // 表现就是"进详情页/点某个按钮直接闪退"。
+        // 低配盒子（如 N1 4核 A53）：错峰 450ms 启动重型全站搜源，先把 CPU 与网络让给海报/演员表/预告片，
+        // 同时将搜源并发上限收敛到 4 路并 350ms 批量合并刷新 UI，消除主线程连环重组掉帧。
+        if (lowEnd && searchTick == 0) {
+            kotlinx.coroutines.delay(450)
+        }
+        val pendingGroups = ArrayList<SourceFinder.Group>()
+        var lastEmitAt = 0L
         val found = runCatching {
-            SourceFinder.find(seed.name, seed.year) { group ->
-                groups = groups + group
+            SourceFinder.find(
+                title = seed.name,
+                year = seed.year,
+                maxConcurrency = if (lowEnd) 4 else 10,
+            ) { group ->
+                if (!lowEnd) {
+                    groups = groups + group
+                } else {
+                    pendingGroups += group
+                    val now = android.os.SystemClock.elapsedRealtime()
+                    if (groups.isEmpty() || now - lastEmitAt >= 350L) {
+                        groups = groups + pendingGroups
+                        pendingGroups.clear()
+                        lastEmitAt = now
+                    }
+                }
             }
         }.getOrElse {
             com.aiotvlauncher.data.diag.LogFacade.w("Detail", "片源搜索失败：${it.message}", it)
@@ -209,6 +228,7 @@ fun DetailScreen(
         baseGroups = found
         groups = found
         searching = false
+        metaJob.join()
     }
 
     // 初始化默认季（优先匹配片名里的第N季，其次第1季）
@@ -275,9 +295,9 @@ fun DetailScreen(
         }
     }
 
-    // 搜完片源后后台静默并发测速与画质，点击「播放」时 0ms 直接起播最高画质最快源
-    LaunchedEffect(seedKey, searching, groups, item.lines) {
-        if (useDirect || searching) return@LaunchedEffect
+    // 搜完片源后后台静默并发测速与画质（低配盒子跳过自动全量测速，避免抢占 CPU 与带宽；点击播放时再优选起播）
+    LaunchedEffect(seedKey, searching, groups, item.lines, lowEnd) {
+        if (useDirect || searching || lowEnd) return@LaunchedEffect
         if (groups.isEmpty() && item.lines.isEmpty()) {
             rankedRows = emptyList()
             ranking = false
@@ -385,7 +405,6 @@ fun DetailScreen(
     }
 
     // 进详情按设置策略决定是否自动搜索并播放背景预告片
-    val context = LocalContext.current
     LaunchedEffect(Unit) { PlayerPrefs.load(context) }
     val trailerMode = PlayerPrefs.detailTrailerMode
     val trailerSource = PlayerPrefs.trailerSource
@@ -525,7 +544,6 @@ fun DetailScreen(
         }
     }
 
-    val lowEnd = remember(context) { com.aiotvlauncher.data.tmdb.Images.isLowEnd(context) }
     val screenHeightDp = LocalConfiguration.current.screenHeightDp.dp
     val headerTopPad by animateDpAsState(
         targetValue = when {
