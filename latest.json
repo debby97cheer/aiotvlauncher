@@ -1,27 +1,27 @@
 {
-    "versionName":  "1.3.6",
-    "versionCode":  43,
-    "tag":  "v1.3.6",
-    "publishedAt":  "2026-12-28T16:59:56+08:00",
-    "changelog":  "v1.3.6 上游核心修复同步（保持原 UI 界面不变）：\n- 应用桌面同步 pengchujin/aerial-tv v2.34 → v2.38 共 23 个核心文件（含动态航拍/视频壁纸关键帧与稳定性修复、桌面守护/投屏防抖、小米/微鲸/海信电视兼容与天气状态修复），完整保留电池显示开关与 Android 14 壁纸透底定制\n- 同步发布红果短剧在线插件 v1.0.1（对齐上游 jycao2/hongguoTV 7.4.7.32 签名信封，修复空响应）",
+    "versionName":  "1.3.7",
+    "versionCode":  44,
+    "tag":  "v1.3.7",
+    "publishedAt":  "2026-12-28T19:37:57+08:00",
+    "changelog":  "v1.3.7 遥控器焦点与顶栏自动适配修复：\n- 新增宿主与外置插件双向 D-Pad 焦点桥接，彻底修复动漫/B站/壁纸/红果/资源库等插件无法下移进内容或无法上移回顶栏的问题\n- 修复默认右对齐位置下新装扩展插件掉出屏幕右边界外的问题：新装插件时导航栏自动向左平滑让位，所有已装扩展插件完整可见\n- 同步发布高清壁纸在线插件 v1.3.0：新增国内直连 4K 源（10 大细分分类毫秒级秒开）、全平台专属细分类型栏与阿里 DoH 防 DNS 污染",
     "apks":  {
                  "arm64-v8a":  {
-                                   "file":  "app_v1.3.6_arm64-v8a.apk",
-                                   "url":  "https://github.com/debby97cheer/aiotvlauncher/releases/download/v1.3.6/app_v1.3.6_arm64-v8a.apk",
-                                   "size":  36486552,
-                                   "sha256":  "c14c3a1f8cad4b2209400cee1ca9ac48dd44d1d41c0bbeaa5318288289d10fcd"
+                                   "file":  "app_v1.3.7_arm64-v8a.apk",
+                                   "url":  "https://github.com/debby97cheer/aiotvlauncher/releases/download/v1.3.7/app_v1.3.7_arm64-v8a.apk",
+                                   "size":  36487817,
+                                   "sha256":  "7c784383caa7ce426d8cf87dd3fbd42cfd965fbfc11d4b53701831a6bfd9d891"
                                },
                  "armeabi-v7a":  {
-                                     "file":  "app_v1.3.6_armeabi-v7a.apk",
-                                     "url":  "https://github.com/debby97cheer/aiotvlauncher/releases/download/v1.3.6/app_v1.3.6_armeabi-v7a.apk",
-                                     "size":  35847480,
-                                     "sha256":  "632e17567fc96dbb4d0cd5581deb1e9809b06986da4312c97c3042e93acd6f8c"
+                                     "file":  "app_v1.3.7_armeabi-v7a.apk",
+                                     "url":  "https://github.com/debby97cheer/aiotvlauncher/releases/download/v1.3.7/app_v1.3.7_armeabi-v7a.apk",
+                                     "size":  35848746,
+                                     "sha256":  "07c3a902863607567fcd2727ae27cfb0a3f7ea8e8bd4d3166dfa87a956cdb112"
                                  },
                  "universal":  {
-                                   "file":  "app_v1.3.6_universal.apk",
-                                   "url":  "https://github.com/debby97cheer/aiotvlauncher/releases/download/v1.3.6/app_v1.3.6_universal.apk",
-                                   "size":  48707813,
-                                   "sha256":  "81a03492e490c93080b16de16668013461154be518543626b8526e981d483bbb"
+                                   "file":  "app_v1.3.7_universal.apk",
+                                   "url":  "https://github.com/debby97cheer/aiotvlauncher/releases/download/v1.3.7/app_v1.3.7_universal.apk",
+                                   "size":  48709083,
+                                   "sha256":  "b38288023f44254e68b05ffd9a3b9b5d9d762ce8ae3f9fbe2652f544786177bf"
                                }
              }
 }
