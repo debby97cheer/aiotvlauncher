@@ -68,6 +68,7 @@ object NavSignals {
      */
     @Volatile
     private var contentFocus: FocusRequester? = null
+    private var viewContentFocus: (() -> Boolean)? = null
 
     fun registerContentFocus(requester: FocusRequester) {
         contentFocus = requester
@@ -77,7 +78,19 @@ object NavSignals {
         if (contentFocus === requester) contentFocus = null
     }
 
+    fun registerViewContentFocus(handler: () -> Boolean) {
+        viewContentFocus = handler
+    }
+
+    fun unregisterViewContentFocus(handler: () -> Boolean) {
+        if (viewContentFocus === handler) viewContentFocus = null
+    }
+
     fun requestContentFocus(): Boolean {
+        val viewHandler = viewContentFocus
+        if (viewHandler != null && runCatching { viewHandler() }.getOrDefault(false)) {
+            return true
+        }
         val target = contentFocus ?: return false
         return runCatching { target.requestFocus(); true }.getOrDefault(false)
     }

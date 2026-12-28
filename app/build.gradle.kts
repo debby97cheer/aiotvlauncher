@@ -17,8 +17,8 @@ plugins {
  * 「包名是 5.7.19、文件名是 5.7.18」这种对不上的情况。
  * 之所以保留 ABI 后缀：一次构建出三个 ABI 包，同名会把前一个覆盖掉。
  */
-val appVersionName = "1.3.6"
-val appVersionCode = 43
+val appVersionName = "1.3.7"
+val appVersionCode = 44
 
 android {
     namespace = "com.aiotvlauncher"

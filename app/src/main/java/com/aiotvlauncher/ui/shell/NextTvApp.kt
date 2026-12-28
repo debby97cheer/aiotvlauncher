@@ -1022,12 +1022,16 @@ fun NextTvApp() {
                 tabs = TopNavPrefs.visible,
                 selected = selected,
                 onHide = {
-                    val moved = runCatching { focusManager.moveFocus(contentFocusDir) }.getOrDefault(false)
-                    if (!moved) {
-                        com.aiotvlauncher.ui.shell.NavSignals.requestContentFocus()
+                    val moved = if (activeExternalPluginId != null) {
+                        com.aiotvlauncher.ui.shell.NavSignals.requestContentFocus() ||
+                            runCatching { focusManager.moveFocus(contentFocusDir) }.getOrDefault(false)
+                    } else {
+                        runCatching { focusManager.moveFocus(contentFocusDir) }.getOrDefault(false) ||
+                            com.aiotvlauncher.ui.shell.NavSignals.requestContentFocus()
                     }
-                    // 不再 clearFocus：清焦后系统会把初始焦点派给顶栏第一个可聚焦项
-                    // （左上角放大镜），这就是「按个确定焦点就跳回搜索按钮」的来源。
+                    if (!moved) {
+                        runCatching { focusManager.moveFocus(contentFocusDir) }
+                    }
                     if (!homePinned) ShellChrome.hide()
                 },
                 onSelect = {

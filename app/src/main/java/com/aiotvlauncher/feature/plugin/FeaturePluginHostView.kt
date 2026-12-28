@@ -1,5 +1,10 @@
 package com.aiotvlauncher.feature.plugin
 
+import android.content.Context
+import android.view.KeyEvent
+import android.view.View
+import android.view.ViewGroup
+import android.widget.FrameLayout
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.core.animateDpAsState
@@ -26,6 +31,7 @@ import com.aiotvlauncher.feature.player.PlaybackHub
 import com.aiotvlauncher.plugin.sdk.AioFeaturePlugin
 import com.aiotvlauncher.plugin.sdk.AioHostContext
 import com.aiotvlauncher.plugin.sdk.AioPlayRequest
+import com.aiotvlauncher.ui.shell.NavSignals
 import com.aiotvlauncher.ui.shell.ShellChrome
 import com.aiotvlauncher.ui.shell.TopNavPrefs
 import com.aiotvlauncher.ui.theme.Metrics
@@ -101,8 +107,17 @@ fun FeaturePluginHostView(
         }
     }
 
+    val containerHolder = remember(plugin.id) { arrayOfNulls<PluginFocusHostLayout>(1) }
+
     DisposableEffect(plugin.id) {
+        val focusHandler: () -> Boolean = {
+            val hostLayout = containerHolder[0]
+            if (hostLayout != null) hostLayout.focusFirstChild() else false
+        }
+        NavSignals.registerViewContentFocus(focusHandler)
         onDispose {
+            NavSignals.unregisterViewContentFocus(focusHandler)
+            containerHolder[0] = null
             runCatching { plugin.onDestroy() }
         }
     }
@@ -143,9 +158,111 @@ fun FeaturePluginHostView(
         key(plugin.id) {
             AndroidView(
                 modifier = Modifier.fillMaxSize(),
-                factory = { ctx -> plugin.createView(ctx, hostContext) },
+                factory = { ctx ->
+                    val wrapper = PluginFocusHostLayout(ctx) {
+                        onReturnToNav()
+                    }
+                    val child = plugin.createView(ctx, hostContext)
+                    wrapper.addView(
+                        child,
+                        FrameLayout.LayoutParams(
+                            ViewGroup.LayoutParams.MATCH_PARENT,
+                            ViewGroup.LayoutParams.MATCH_PARENT,
+                        ),
+                    )
+                    containerHolder[0] = wrapper
+                    wrapper
+                },
             )
         }
+    }
+}
+
+/**
+ * 宿主与外置插件（无论是纯 View 还是嵌套 ComposeView）之间的 D-Pad 双向焦点桥：
+ * - 顶栏按 ↓ 时通过 [focusFirstChild] 精准落入插件首个可聚焦控件，避免跳焦或卡死在顶栏；
+ * - 插件内部在最顶部按 ↑ 时若插件内已无上方可聚焦控件，自动将焦点平滑交回宿主顶栏。
+ */
+private class PluginFocusHostLayout(
+    context: Context,
+    private val onReturnToNav: () -> Unit,
+) : FrameLayout(context) {
+
+    init {
+        descendantFocusability = ViewGroup.FOCUS_AFTER_DESCENDANTS
+        isFocusable = false
+    }
+
+    fun focusFirstChild(): Boolean {
+        val first = findFirstFocusable(this)
+        if (first != null && first.requestFocus()) return true
+        return requestFocus(View.FOCUS_DOWN)
+    }
+
+    private fun findFirstFocusable(view: View): View? {
+        if (!view.isShown) return null
+        if (view !== this && view.isFocusable && view.width > 0 && view.height > 0) {
+            // 嵌套 ComposeView 自身不可直接算叶子节点，尝试让其内部寻找焦点
+            if (view is ViewGroup && view.childCount > 0) {
+                for (i in 0 until view.childCount) {
+                    val found = findFirstFocusable(view.getChildAt(i))
+                    if (found != null) return found
+                }
+            }
+            return view
+        }
+        if (view is ViewGroup) {
+            for (i in 0 until view.childCount) {
+                val found = findFirstFocusable(view.getChildAt(i))
+                if (found != null) return found
+            }
+        }
+        return null
+    }
+
+    override fun focusSearch(focused: View?, direction: Int): View? {
+        val next = super.focusSearch(focused, direction)
+        if (direction == View.FOCUS_UP && (next == null || !isDescendant(next))) {
+            post {
+                clearFocus()
+                onReturnToNav()
+            }
+            return focused
+        }
+        return next
+    }
+
+    override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+        if (event.action == KeyEvent.ACTION_DOWN && event.keyCode == KeyEvent.KEYCODE_DPAD_UP) {
+            val prevFocus = findFocus()
+            val handled = super.dispatchKeyEvent(event)
+            if (!handled) {
+                clearFocus()
+                onReturnToNav()
+                return true
+            }
+            // 若嵌套 ComposeView 返回 handled=true 但焦点完全未发生变化（已到顶部）且不是输入法，交给插件自行处理；
+            // 若 prevFocus 为空且事件未被消费已由上面兜底返回顶栏。
+            if (prevFocus != null && prevFocus === findFocus() && super.focusSearch(prevFocus, View.FOCUS_UP) == null) {
+                // 仅当原生 View 树无更上方节点时（纯 View 插件），直接交回顶栏
+                if (prevFocus.javaClass.name.startsWith("android.widget.")) {
+                    clearFocus()
+                    onReturnToNav()
+                    return true
+                }
+            }
+            return true
+        }
+        return super.dispatchKeyEvent(event)
+    }
+
+    private fun isDescendant(view: View): Boolean {
+        var cur: Any? = view
+        while (cur is View) {
+            if (cur === this) return true
+            cur = cur.parent
+        }
+        return false
     }
 }
 

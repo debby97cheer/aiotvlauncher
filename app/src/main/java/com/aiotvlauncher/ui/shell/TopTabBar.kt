@@ -323,19 +323,21 @@ fun TopTabBar(
                 ),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            // 电视横屏：直接将用户自定义偏移 safeOffsetX 融合进搜索框左侧锚点宽度，
-            // 允许左移到屏幕最左安全边（8dp）且绝不超出屏幕；锚点仅按核心 Tab 基准计算，
-            // 安装或卸载扩展插件绝不挤跑搜索框基准位置。
+            // 电视横屏智能锚点：
+            // 1. 默认未手动微调（safeOffsetX == 0f）且靠右时，按全部可见 Tab（含新装扩展插件与「更多」）总宽右对齐，
+            //    新安装扩展插件时导航栏自动向左平滑让位，绝不掉出屏幕右边界外；
+            // 2. 用户手动微调后以自定义搜索框位置为基准，同时限制右边界使新装扩展插件始终完整留在可视安全区内。
             if (!scrollableBar) {
-                val coreTabsWidth = tabs.fold(0.dp) { acc, t -> acc + pillWidth(t.label) + pillGap }
-                val baseGroupWidth = 42.dp + 36.dp + coreTabsWidth
+                val visibleTabsWidth = primaryItems.fold(0.dp) { acc, item -> acc + pillWidth(item.label) + pillGap } +
+                    (if (overflowItems.isNotEmpty()) pillWidth("更多 ▾") + pillGap else 0.dp)
+                val allVisibleGroupWidth = 42.dp + 36.dp + visibleTabsWidth
                 val contentWidth = (screenWidth - effectiveEndPad).coerceAtLeast(160.dp)
                 val defaultAnchor = if (alignEnd) {
-                    (contentWidth - baseGroupWidth).coerceAtLeast(effectiveStartPad)
+                    (contentWidth - allVisibleGroupWidth).coerceAtLeast(8.dp)
                 } else {
                     effectiveStartPad
                 }
-                val maxAnchor = (contentWidth - 160.dp).coerceAtLeast(8.dp)
+                val maxAnchor = (contentWidth - allVisibleGroupWidth).coerceAtLeast(8.dp)
                 val anchorX = (defaultAnchor + safeOffsetX.dp).coerceIn(8.dp, maxAnchor)
                 Spacer(Modifier.width(anchorX))
             }
