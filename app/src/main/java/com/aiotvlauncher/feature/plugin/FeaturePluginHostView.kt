@@ -163,7 +163,15 @@ fun FeaturePluginHostView(
                         onReturnToNav()
                     }
                     val pluginCtx = com.aiotvlauncher.data.plugin.FeaturePluginManager.createPluginContext(ctx, plugin.id)
-                    val child = plugin.createView(pluginCtx, hostContext)
+                    val child = runCatching { plugin.createView(pluginCtx, hostContext) }.getOrElse { err ->
+                        android.util.Log.e("FeaturePluginHost", "Plugin ${plugin.id} createView failed", err)
+                        android.widget.TextView(ctx).apply {
+                            setTextColor(android.graphics.Color.parseColor("#FCA5A5"))
+                            textSize = 14f
+                            setPadding(48, 48, 48, 48)
+                            text = "插件「${plugin.tabLabel}」启动失败：\n${err.javaClass.name}: ${err.message}\n\n${err.cause?.let { "Caused by: ${it.javaClass.name}: ${it.message}" }.orEmpty()}"
+                        }
+                    }
                     wrapper.addView(
                         child,
                         FrameLayout.LayoutParams(

@@ -506,6 +506,8 @@ object FeaturePluginManager {
             pluginResourcesCache[pluginId] ?: runCatching {
                 val am = AssetManager::class.java.getDeclaredConstructor().newInstance()
                 val addAssetPath = AssetManager::class.java.getMethod("addAssetPath", String::class.java)
+                // 同时挂载宿主与插件 APK 路径，保证 ComposeView / 宿主主题属性与插件自有 assets/res 均可正常解析
+                runCatching { addAssetPath.invoke(am, base.applicationInfo.sourceDir) }
                 addAssetPath.invoke(am, apkPath)
                 @Suppress("DEPRECATION")
                 val res = Resources(am, base.resources.displayMetrics, base.resources.configuration)
