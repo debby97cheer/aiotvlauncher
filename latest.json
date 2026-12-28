@@ -1,27 +1,27 @@
 {
-    "versionName":  "1.3.8",
-    "versionCode":  45,
-    "tag":  "v1.3.8",
-    "publishedAt":  "2026-12-28T20:36:56+08:00",
-    "changelog":  "v1.3.8 焦点防跳格与代理兼容修复：\n- 彻底修复纯 View 扩展插件（如高清壁纸）遥控器按一下方向键跳两格（1→3→5）的双重移焦 bug\n- 同步发布高清壁纸插件 v1.3.1（兼容代理 198.18.x.x fake-IP 并复用宿主代理/TLS 栈，挂代理与国内直连均可正常刷图）\n- 同步发布资源库插件 v1.0.1（新增 WebCrypto 安全上下文与代理建连错误诊断提示）",
+    "versionName":  "1.3.9",
+    "versionCode":  46,
+    "tag":  "v1.3.9",
+    "publishedAt":  "2026-12-28T21:23:35+08:00",
+    "changelog":  "v1.3.9 重型原生插件引擎升级与全内嵌 AURORA KTV 上线：\n- FeaturePluginManager 新增自动解压加载插件内 .so 原生库（按设备 ABI 匹配）与独立 PluginContextWrapper（隔离挂载插件自有 assets/ 与 res/）\n- 补充 MODIFY_AUDIO_SETTINGS 音频控制权限\n- 官方在线插件库正式上架「AURORA KTV」一体化插件 v1.0.0（含 C++ 低延迟混响变调引擎、USB/手机当麦、扫码点歌、录音暂停/即时试听导出与独立 MV 音量调节），无需再安装第二个 App",
     "apks":  {
                  "arm64-v8a":  {
-                                   "file":  "app_v1.3.8_arm64-v8a.apk",
-                                   "url":  "https://github.com/debby97cheer/aiotvlauncher/releases/download/v1.3.8/app_v1.3.8_arm64-v8a.apk",
-                                   "size":  36487778,
-                                   "sha256":  "d52d5f234041e6f634a9813a5dddb21b4e0a7253533636f14bfb3ced69f8e1dc"
+                                   "file":  "app_v1.3.9_arm64-v8a.apk",
+                                   "url":  "https://github.com/debby97cheer/aiotvlauncher/releases/download/v1.3.9/app_v1.3.9_arm64-v8a.apk",
+                                   "size":  36489216,
+                                   "sha256":  "7038387f17b4de29eee36210fdb85e4037035f488ab4a56e9684989aad701d97"
                                },
                  "armeabi-v7a":  {
-                                     "file":  "app_v1.3.8_armeabi-v7a.apk",
-                                     "url":  "https://github.com/debby97cheer/aiotvlauncher/releases/download/v1.3.8/app_v1.3.8_armeabi-v7a.apk",
-                                     "size":  35848714,
-                                     "sha256":  "fb4857216bfdff1e6ab6ebdad3f4937e5809c830c0946beeef406bf108fc0e77"
+                                     "file":  "app_v1.3.9_armeabi-v7a.apk",
+                                     "url":  "https://github.com/debby97cheer/aiotvlauncher/releases/download/v1.3.9/app_v1.3.9_armeabi-v7a.apk",
+                                     "size":  35850151,
+                                     "sha256":  "f878bd3d1bc3cdcb7a53b948a0dbb900d8daf9ae91fb7710f43a7ef763bf1bc0"
                                  },
                  "universal":  {
-                                   "file":  "app_v1.3.8_universal.apk",
-                                   "url":  "https://github.com/debby97cheer/aiotvlauncher/releases/download/v1.3.8/app_v1.3.8_universal.apk",
-                                   "size":  48709037,
-                                   "sha256":  "cef8595640ad0f07d17d76cc3f7155c389caa4a6806bfeb41959c0f3a3c98bc5"
+                                   "file":  "app_v1.3.9_universal.apk",
+                                   "url":  "https://github.com/debby97cheer/aiotvlauncher/releases/download/v1.3.9/app_v1.3.9_universal.apk",
+                                   "size":  48710479,
+                                   "sha256":  "2f9a9a0eca9477e1969e8dfbaec0673c8888991f1814a3b0011ac697dced3f86"
                                }
              }
 }
