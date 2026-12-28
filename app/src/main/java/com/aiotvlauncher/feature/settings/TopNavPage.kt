@@ -684,6 +684,10 @@ internal fun TopNavPage() {
     }
     Spacer(Modifier.height(12.dp))
 
+    val ctx = androidx.compose.ui.platform.LocalContext.current
+    val extPlugins = com.aiotvlauncher.data.plugin.FeaturePluginManager.externalPlugins
+    val activeExtCount = extPlugins.count { it.enabled && it.loadError == null }
+
     Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
         SmallButton("恢复默认") {
             TopNavPrefs.reset()
@@ -691,7 +695,7 @@ internal fun TopNavPage() {
         }
         Spacer(Modifier.width(6.dp))
         Text(
-            "当前显示 ${TopNavPrefs.visible.size} 个",
+            "当前显示 ${TopNavPrefs.visible.size + activeExtCount} 个（核心 ${TopNavPrefs.visible.size} + 插件 $activeExtCount）",
             color = Palette.TextSecondary,
             fontSize = 12.sp,
             modifier = Modifier.padding(top = 10.dp),
@@ -700,7 +704,8 @@ internal fun TopNavPage() {
 
     Spacer(Modifier.height(14.dp))
 
-    val displayOrder = order
+    // 仅展示当前核心常驻 Tab（应用、影视、我的、设置），不再显示已剥离为外置插件的旧 Tab
+    val displayOrder = order.filter { com.aiotvlauncher.data.plugin.FeaturePluginManager.isTabInstalled(it) }
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
         displayOrder.forEachIndexed { index, tab ->
             val isVisible = tab !in hidden
@@ -708,9 +713,7 @@ internal fun TopNavPage() {
                 tab = tab,
                 index = index,
                 total = displayOrder.size,
-                // pinned 的项实际可见，勾选框要跟着显示为已勾选，否则自相矛盾
                 checked = isVisible || tab in TopNavPrefs.pinned,
-                // 设置是逃生舱：锁死显示，UI 上说明原因，避免用户点半天没反应
                 pinned = tab in TopNavPrefs.pinned,
                 onToggle = {
                     val ok = TopNavPrefs.setVisible(tab, !isVisible)
@@ -719,7 +722,6 @@ internal fun TopNavPage() {
                     } else {
                         "至少要保留一个 Tab —— 已恢复默认配置"
                     }
-                    // 拒绝时顺手恢复默认，避免用户卡在半坏状态
                     if (!ok) TopNavPrefs.reset()
                 },
                 onUp = { TopNavPrefs.move(tab, -1) },
@@ -727,6 +729,64 @@ internal fun TopNavPage() {
                 canUp = index > 0,
                 canDown = index < displayOrder.lastIndex,
             )
+        }
+
+        // 同步列出已安装的扩展插件 Tab，勾选即实时在顶栏显示或隐藏
+        if (extPlugins.isNotEmpty()) {
+            Spacer(Modifier.height(10.dp))
+            SectionLabel("已安装的扩展插件 Tab（同步自功能插件）")
+            Spacer(Modifier.height(4.dp))
+            extPlugins.forEachIndexed { idx, ext ->
+                val checked = ext.enabled
+                FocusableTile(
+                    modifier = Modifier.fillMaxWidth(),
+                    corner = 10.dp,
+                    focusedScale = 1.0f,
+                    baseColor = Color(0x0AFFFFFF),
+                    focusedColor = Palette.FocusGreenSoft,
+                    borderColor = Color.Transparent,
+                    focusedBorderColor = Palette.FocusGreen,
+                    onClick = {
+                        com.aiotvlauncher.data.plugin.FeaturePluginManager.setExternalEnabled(
+                            ctx, ext.manifest.id, !checked,
+                        )
+                        hint = if (checked) "已隐藏扩展插件「${ext.manifest.tabLabel}」" else "已显示扩展插件「${ext.manifest.tabLabel}」"
+                    },
+                ) {
+                    Row(
+                        Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 11.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Box(
+                            Modifier
+                                .size(18.dp)
+                                .clip(RoundedCornerShape(5.dp))
+                                .background(if (checked) Palette.TextPrimary else Color(0x1FFFFFFF)),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            if (checked) {
+                                Text("✓", color = Palette.Ink, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                            }
+                        }
+                        Spacer(Modifier.width(12.dp))
+                        Text(
+                            "${displayOrder.size + idx + 1}. ${ext.manifest.tabLabel}（扩展插件）",
+                            color = if (checked) Palette.TextPrimary else Palette.TextMuted,
+                            fontSize = 13.sp,
+                        )
+                        Spacer(Modifier.weight(1f))
+                        Text(
+                            when {
+                                ext.loadError != null -> "加载异常"
+                                checked -> "显示"
+                                else -> "已隐藏"
+                            },
+                            color = if (ext.loadError != null) Palette.Warn else if (checked) Palette.TextSecondary else Palette.TextMuted,
+                            fontSize = 11.sp,
+                        )
+                    }
+                }
+            }
         }
     }
 

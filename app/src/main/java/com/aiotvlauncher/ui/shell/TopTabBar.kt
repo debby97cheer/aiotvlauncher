@@ -304,7 +304,7 @@ fun TopTabBar(
                 // 固定高度只作用在「标签行」上：下拉面板是它的兄弟节点，
                 // 手机/竖屏模式下用 heightIn(min) 防止大字体或旋转瞬间被固定高度裁切。
                 .let { if (scrollableBar) it.heightIn(min = 52.dp) else it.height(barHeight) }
-                .offset(x = safeOffsetX.dp)
+                .let { if (scrollableBar) it.offset(x = safeOffsetX.dp) else it }
                 .padding(
                     start = effectiveStartPad,
                     end = effectiveEndPad,
@@ -315,17 +315,19 @@ fun TopTabBar(
                 ),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            // 电视横屏：锚点仅按「核心 Tab」宽度计算基准起点，不把动态安装的 externalTabs 算进左推距离。
-            // 这样用户在自定义搜索框/导航栏位置后，无论安装或卸载多少个扩展插件，
-            // 搜索框和已有导航栏的基准位置纹丝不动，新插件只追加在导航栏右侧后面。
-            if (!scrollableBar && alignEnd) {
+            // 电视横屏：直接将用户自定义偏移 safeOffsetX 融合进搜索框左侧锚点宽度，
+            // 搜索框像素位置完全由「核心 Tab 基准 + 用户微调」锁定，不随外置插件增删而偏移；
+            // 后方 Tab 行使用 weight(1f) 占据搜索框右侧的全部剩余可视宽度，确保新装插件完整显示不裁切。
+            if (!scrollableBar) {
                 val coreTabsWidth = primary.fold(0.dp) { acc, t -> acc + pillWidth(t.label) + pillGap } +
                     (if (overflow.isNotEmpty()) pillWidth("更多 ▾") + pillGap else 0.dp)
                 val baseGroupWidth = 42.dp + 36.dp + coreTabsWidth
-                val contentWidth = (screenWidth - effectiveStartPad - effectiveEndPad).coerceAtLeast(120.dp)
-                val anchorSpacer = (contentWidth - baseGroupWidth).coerceAtLeast(0.dp)
-                if (anchorSpacer > 0.dp) {
-                    Spacer(Modifier.width(anchorSpacer))
+                val contentWidth = (screenWidth - effectiveStartPad - effectiveEndPad).coerceAtLeast(160.dp)
+                val defaultAnchor = if (alignEnd) (contentWidth - baseGroupWidth).coerceAtLeast(0.dp) else 0.dp
+                val maxAnchor = (contentWidth - 160.dp).coerceAtLeast(0.dp)
+                val anchorX = (defaultAnchor + safeOffsetX.dp).coerceIn(0.dp, maxAnchor)
+                if (anchorX > 0.dp) {
+                    Spacer(Modifier.width(anchorX))
                 }
             }
 
@@ -380,8 +382,11 @@ fun TopTabBar(
                 }
             } else {
                 Row(
-                    modifier = Modifier.horizontalScroll(rememberScrollState()),
+                    modifier = Modifier
+                        .weight(1f)
+                        .horizontalScroll(rememberScrollState()),
                     horizontalArrangement = Arrangement.spacedBy(pillGap),
+                    verticalAlignment = Alignment.CenterVertically,
                 ) {
                     primary.forEach { tab ->
                         TabPill(
@@ -428,8 +433,6 @@ fun TopTabBar(
                     }
                 }
             }
-            // **本项目定制**：整组靠左时，剩余空间留在右边。
-            if (!scrollableBar && !alignEnd) Spacer(Modifier.weight(1f))
         }
 
         if (moreOpen && !atBottom) renderMoreDropdown()
