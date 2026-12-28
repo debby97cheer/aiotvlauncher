@@ -1,27 +1,27 @@
 {
-    "versionName":  "1.3.4",
-    "versionCode":  41,
-    "tag":  "v1.3.4",
-    "publishedAt":  "2026-12-28T15:13:05+08:00",
-    "changelog":  "v1.3.4 沉浸式导航与插件生态文档升级：\n- 扩展插件页面全部切换为全屏沉浸式，移除导航栏黑底并大幅压缩红果等插件与顶栏之间的空白\n- 放开横屏导航栏左移限制（支持一直左移至屏幕 8dp 安全边且永不超界）\n- 顶栏核心 + 扩展插件超过 10 个时自动收进「更多 ▾」下拉菜单，下拉支持直接切换任意溢出插件\n- 新增完整插件开发者协议与 AI Agent 协作模板（docs/PLUGIN_DEV.md），并更新开源版 README",
+    "versionName":  "1.3.5",
+    "versionCode":  42,
+    "tag":  "v1.3.5",
+    "publishedAt":  "2026-12-28T15:31:57+08:00",
+    "changelog":  "v1.3.5 导航栏虚拟安全区与生态文档完善：\n- 新增宿主级「导航栏虚拟安全区」机制，随顶栏显隐、顶部/底部位置及微调偏移实时联动，彻底修复商店/直播/A站/抖音/阅读/短剧与第三方插件 UI 越界重叠问题，同时保留红果/动漫/B站/音乐的沉浸全屏\n- 设置页「影视与片源 → 扩展插件」更名为「片源扩展」，与「界面与桌面 → 功能插件」清晰区分无歧义\n- 将完整《AioTVLauncher 插件开发者协议与技术规范（SDK v1 + AI Agent 协作模板）》直接写入主仓库与官方插件仓库 README",
     "apks":  {
                  "arm64-v8a":  {
-                                   "file":  "app_v1.3.4_arm64-v8a.apk",
-                                   "url":  "https://github.com/debby97cheer/aiotvlauncher/releases/download/v1.3.4/app_v1.3.4_arm64-v8a.apk",
-                                   "size":  36475593,
-                                   "sha256":  "877ab7b6e52314bc26ce2a11a6471dd971082005a6c23df679a135e8d7b61c95"
+                                   "file":  "app_v1.3.5_arm64-v8a.apk",
+                                   "url":  "https://github.com/debby97cheer/aiotvlauncher/releases/download/v1.3.5/app_v1.3.5_arm64-v8a.apk",
+                                   "size":  36477043,
+                                   "sha256":  "81af23dcda7f05ebf314cd34705925d4d680700cc356fd90e2a0230433efbc61"
                                },
                  "armeabi-v7a":  {
-                                     "file":  "app_v1.3.4_armeabi-v7a.apk",
-                                     "url":  "https://github.com/debby97cheer/aiotvlauncher/releases/download/v1.3.4/app_v1.3.4_armeabi-v7a.apk",
-                                     "size":  35836515,
-                                     "sha256":  "1831ed976d6ed34ded609f48416f2a15b6fe5073e271c61bdb03e8257cd5db83"
+                                     "file":  "app_v1.3.5_armeabi-v7a.apk",
+                                     "url":  "https://github.com/debby97cheer/aiotvlauncher/releases/download/v1.3.5/app_v1.3.5_armeabi-v7a.apk",
+                                     "size":  35837975,
+                                     "sha256":  "611e17bbbc9452fc67548409b74a73dd987d00d3b9940e563385077e1d911399"
                                  },
                  "universal":  {
-                                   "file":  "app_v1.3.4_universal.apk",
-                                   "url":  "https://github.com/debby97cheer/aiotvlauncher/releases/download/v1.3.4/app_v1.3.4_universal.apk",
-                                   "size":  48696845,
-                                   "sha256":  "f3682f0de31ef7ad90fc9d4de52143bc7581ff479a4beba718a04ee9a68460fd"
+                                   "file":  "app_v1.3.5_universal.apk",
+                                   "url":  "https://github.com/debby97cheer/aiotvlauncher/releases/download/v1.3.5/app_v1.3.5_universal.apk",
+                                   "size":  48698300,
+                                   "sha256":  "d414e2fafed58c9c579546da91fc8d709a939cc681e04f87618c76f0900c08c0"
                                }
              }
 }
