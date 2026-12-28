@@ -1,27 +1,27 @@
 {
-    "versionName":  "1.3.10",
-    "versionCode":  47,
-    "tag":  "v1.3.10",
-    "publishedAt":  "2026-12-28T21:53:56+08:00",
-    "changelog":  "v1.3.10 修复 KTV 等重型原生插件点击闪退：\n- PluginContextWrapper 同时合并宿主 sourceDir 与插件 APK 路径，修复 ComposeView 查找宿主资源/主题异常\n- FeaturePluginHostView 增加插件 createView 异常隔离捕获，任何插件启动异常均在页内展示诊断信息，不再带崩主程序\n- 同步发布 AURORA KTV 插件 v1.0.1（关闭 R8 混淆、对齐宿主 Compose BOM 2025.11.01、预加载 libc++_shared.so）",
+    "versionName":  "1.3.11",
+    "versionCode":  48,
+    "tag":  "v1.3.11",
+    "publishedAt":  "2026-12-28T23:07:30+08:00",
+    "changelog":  "### v1.3.11 更新说明\n- 插件冷启动优化：将外部功能插件扫描迁移至后台 IO 线程，彻底消除安装大型插件（如 28MB KTV 插件）后的冷启动 ANR\n- 修复插件上下文递归崩溃：覆写 PluginContextWrapper 的 registerComponentCallbacks / unregisterComponentCallbacks 委托给真实宿主 ApplicationContext，消除 Compose/Coil/ExoPlayer 触发的 StackOverflowError\n- 修复插件资源 ID 碰撞：隔离插件独立 AssetManager，避免宿主与插件 APK 的 0x7f 资源 ID 冲突（已在 N1 盒子实测 KTV v1.0.3 零崩溃完整渲染）\n- 同步修复虚拟导航安全区背景与宿主 Palette.Ink 保持沉浸同色",
     "apks":  {
                  "arm64-v8a":  {
-                                   "file":  "app_v1.3.10_arm64-v8a.apk",
-                                   "url":  "https://github.com/debby97cheer/aiotvlauncher/releases/download/v1.3.10/app_v1.3.10_arm64-v8a.apk",
-                                   "size":  36489560,
-                                   "sha256":  "eb1509f8b52bceefd022f66e8bb47eda3dc250e571ec60f170f49a4095e66656"
+                                   "file":  "app_v1.3.11_arm64-v8a.apk",
+                                   "url":  "https://github.com/debby97cheer/aiotvlauncher/releases/download/v1.3.11/app_v1.3.11_arm64-v8a.apk",
+                                   "size":  36489510,
+                                   "sha256":  "981cc568dde422485ce7ecbf11e3bdcf8a883a8050b44438a1a3d3396a9e0ff7"
                                },
                  "armeabi-v7a":  {
-                                     "file":  "app_v1.3.10_armeabi-v7a.apk",
-                                     "url":  "https://github.com/debby97cheer/aiotvlauncher/releases/download/v1.3.10/app_v1.3.10_armeabi-v7a.apk",
-                                     "size":  35850477,
-                                     "sha256":  "874801ecea41c800470d7e1517500521ae31c28aa5dd2a6705e9d7a0bfe896f6"
+                                     "file":  "app_v1.3.11_armeabi-v7a.apk",
+                                     "url":  "https://github.com/debby97cheer/aiotvlauncher/releases/download/v1.3.11/app_v1.3.11_armeabi-v7a.apk",
+                                     "size":  35850438,
+                                     "sha256":  "87db6aad6e80b7471fe401d3e4207bfa8cdc7bd5b1244bcb7b447bec316015ac"
                                  },
                  "universal":  {
-                                   "file":  "app_v1.3.10_universal.apk",
-                                   "url":  "https://github.com/debby97cheer/aiotvlauncher/releases/download/v1.3.10/app_v1.3.10_universal.apk",
-                                   "size":  48710808,
-                                   "sha256":  "dea8a3b19f7635aa10bf4c8feaadae6464e5b62fc3f8778de50d31d972d79f18"
+                                   "file":  "app_v1.3.11_universal.apk",
+                                   "url":  "https://github.com/debby97cheer/aiotvlauncher/releases/download/v1.3.11/app_v1.3.11_universal.apk",
+                                   "size":  48710770,
+                                   "sha256":  "398c8d48c2059d79cf93c3c40dbcbb7c48e0c2b0f23429701424f15636c2114b"
                                }
              }
 }
