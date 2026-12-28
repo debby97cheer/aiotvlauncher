@@ -152,7 +152,7 @@ fun FeaturePluginHostView(
     Box(
         modifier = modifier
             .fillMaxSize()
-            .background(if (selfManagedImmersive) Color.Transparent else Color(0xFF0A0D14))
+            .background(if (selfManagedImmersive) Color.Transparent else com.aiotvlauncher.ui.theme.Palette.Ink)
             .padding(top = safeTop, bottom = safeBottom),
     ) {
         key(plugin.id) {

@@ -15,7 +15,10 @@ import com.aiotvlauncher.plugin.sdk.AioFeaturePlugin
 import com.aiotvlauncher.plugin.sdk.AioPluginManifest
 import com.aiotvlauncher.ui.shell.HomeTab
 import dalvik.system.DexClassLoader
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import okhttp3.Request
 import org.json.JSONArray
@@ -127,6 +130,8 @@ object FeaturePluginManager {
     @Volatile
     private var inited = false
 
+    private val pluginIoScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+
     fun init(context: Context) {
         if (inited) return
         synchronized(this) {
@@ -137,6 +142,10 @@ object FeaturePluginManager {
             registryUrl = sp.getString(K_REGISTRY_URL, DEFAULT_REGISTRY_URL)
                 ?.trim()?.ifBlank { DEFAULT_REGISTRY_URL } ?: DEFAULT_REGISTRY_URL
             inited = true
+        }
+        // 后台 IO 线程异步扫描、解压 .so 与 DexClassLoader 实例化，绝不阻塞主线程引发重型插件冷启动 ANR
+        val app = context.applicationContext
+        pluginIoScope.launch {
             runCatching { scanExternalPlugins(app) }
         }
     }
@@ -506,8 +515,8 @@ object FeaturePluginManager {
             pluginResourcesCache[pluginId] ?: runCatching {
                 val am = AssetManager::class.java.getDeclaredConstructor().newInstance()
                 val addAssetPath = AssetManager::class.java.getMethod("addAssetPath", String::class.java)
-                // 同时挂载宿主与插件 APK 路径，保证 ComposeView / 宿主主题属性与插件自有 assets/res 均可正常解析
-                runCatching { addAssetPath.invoke(am, base.applicationInfo.sourceDir) }
+                // 仅挂载插件 APK 路径，避免与宿主 APK 的 0x7f 资源 ID 发生碰撞
+                // （系统 framework-res.apk 的 0x01 资源已由 AssetManager 默认内置）
                 addAssetPath.invoke(am, apkPath)
                 @Suppress("DEPRECATION")
                 val res = Resources(am, base.resources.displayMetrics, base.resources.configuration)
@@ -521,10 +530,15 @@ object FeaturePluginManager {
             override fun getResources(): Resources = pluginRes
             override fun getClassLoader(): ClassLoader = loader
             override fun getApplicationContext(): Context = this
+            override fun registerComponentCallbacks(callback: android.content.ComponentCallbacks?) {
+                if (callback != null) base.applicationContext.registerComponentCallbacks(callback)
+            }
+            override fun unregisterComponentCallbacks(callback: android.content.ComponentCallbacks?) {
+                if (callback != null) base.applicationContext.unregisterComponentCallbacks(callback)
+            }
             override fun getTheme(): Resources.Theme {
-                return pluginTheme ?: pluginRes.newTheme().apply {
-                    setTo(base.theme)
-                    pluginTheme = this
+                return pluginTheme ?: pluginRes.newTheme().also {
+                    pluginTheme = it
                 }
             }
         }
