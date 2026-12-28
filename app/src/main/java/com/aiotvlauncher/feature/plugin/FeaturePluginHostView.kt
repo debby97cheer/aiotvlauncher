@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.key
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -113,9 +114,11 @@ fun FeaturePluginHostView(
             .background(Color(0xFF0A0D14))
             .padding(top = topInset, bottom = bottomInset),
     ) {
-        AndroidView(
-            modifier = Modifier.fillMaxSize(),
-            factory = { ctx -> plugin.createView(ctx, hostContext) },
-        )
+        key(plugin.id) {
+            AndroidView(
+                modifier = Modifier.fillMaxSize(),
+                factory = { ctx -> plugin.createView(ctx, hostContext) },
+            )
+        }
     }
 }
