@@ -1,27 +1,27 @@
 {
-    "versionName":  "1.1.24",
-    "versionCode":  35,
-    "tag":  "v1.1.24",
-    "publishedAt":  "2026-12-26T17:11:51+08:00",
-    "changelog":  "修复影视页向下翻再按上键无法回到 Hero 与导航栏；修复首次进入动漫页 Hero 露半截与右侧主海报上下透明空边",
+    "versionName":  "1.2.0",
+    "versionCode":  36,
+    "tag":  "v1.2.0",
+    "publishedAt":  "2026-12-28T12:48:39+08:00",
+    "changelog":  "v1.2.0 插件化架构一期：\n- 默认极简核心仅保留「应用、影视、我的、商店、设置」\n- 新增「设置 → 界面与桌面 → 功能插件」中心，9 大官方模块（动漫/直播/音乐/B站/A站/抖音/红果/短剧/阅读）按需一键安装与卸载\n- 开放独立 :plugin-sdk 模块（纯 View 契约，零 Compose ABI 耦合）与 DexClassLoader 动态加载器，支持扫描与 URL 安装第三方 .apk / .aiotv-plug 功能 Tab 插件\n- 附完整开发者接入文档 docs/PLUGIN_DEV.md",
     "apks":  {
                  "arm64-v8a":  {
-                                   "file":  "app_v1.1.24_arm64-v8a.apk",
-                                   "url":  "https://github.com/debby97cheer/aiotvlauncher/releases/download/v1.1.24/app_v1.1.24_arm64-v8a.apk",
-                                   "size":  27204540,
-                                   "sha256":  "ca1c0b8a41ad1bebaffe5ff09874109f978fcee90609b81421891fb7a02e6217"
+                                   "file":  "app_v1.2.0_arm64-v8a.apk",
+                                   "url":  "https://github.com/debby97cheer/aiotvlauncher/releases/download/v1.2.0/app_v1.2.0_arm64-v8a.apk",
+                                   "size":  27222162,
+                                   "sha256":  "d5776a91c32534941077dbec390a75aefa0f9f24e39f32e6ffad6edad8b60965"
                                },
                  "armeabi-v7a":  {
-                                     "file":  "app_v1.1.24_armeabi-v7a.apk",
-                                     "url":  "https://github.com/debby97cheer/aiotvlauncher/releases/download/v1.1.24/app_v1.1.24_armeabi-v7a.apk",
-                                     "size":  26565444,
-                                     "sha256":  "ca8783a6cac08114c92dc18ab48174a9aabeaeabf66a0aa5404387602422bf81"
+                                     "file":  "app_v1.2.0_armeabi-v7a.apk",
+                                     "url":  "https://github.com/debby97cheer/aiotvlauncher/releases/download/v1.2.0/app_v1.2.0_armeabi-v7a.apk",
+                                     "size":  26583080,
+                                     "sha256":  "b0f0a12e3a858223446e62c9981b0e806cd6a479beb389acabb8e17971a6116c"
                                  },
                  "universal":  {
-                                   "file":  "app_v1.1.24_universal.apk",
-                                   "url":  "https://github.com/debby97cheer/aiotvlauncher/releases/download/v1.1.24/app_v1.1.24_universal.apk",
-                                   "size":  39425793,
-                                   "sha256":  "bc0e4f5b01e677907948505e9226f70fc15acd2d678feae4925e4686b177aabe"
+                                   "file":  "app_v1.2.0_universal.apk",
+                                   "url":  "https://github.com/debby97cheer/aiotvlauncher/releases/download/v1.2.0/app_v1.2.0_universal.apk",
+                                   "size":  39443426,
+                                   "sha256":  "c26f924848833bdf7789e47fb6ca263291cc4d4928d969d7becb833f854ca2db"
                                }
              }
 }
