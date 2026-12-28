@@ -35,3 +35,4 @@ include(":aerial-home")
 // 与原「短剧」Tab 完全隔离并存。
 include(":hongguo-core")
 include(":hongguo-tv")
+include(":plugin-sdk")

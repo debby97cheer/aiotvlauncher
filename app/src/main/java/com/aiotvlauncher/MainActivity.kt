@@ -58,6 +58,7 @@ class MainActivity : ComponentActivity() {
         // 否则平板/电视冷启动首帧会先画在默认位置，随后再跳到用户保存的位置。
         com.aiotvlauncher.data.prefs.SystemBarPrefs.init(this)
         com.aiotvlauncher.data.prefs.DevicePerf.init(this)
+        com.aiotvlauncher.data.plugin.FeaturePluginManager.init(this)
         com.aiotvlauncher.data.net.PlaybackHttp.loadMode(this)
         com.aiotvlauncher.ui.shell.TopNavPrefs.init(this)
         com.aiotvlauncher.data.desktop.DesktopMusicPrefs.init(this)

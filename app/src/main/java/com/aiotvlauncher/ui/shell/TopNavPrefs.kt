@@ -232,6 +232,7 @@ object TopNavPrefs {
      */
     val visible: List<HomeTab>
         get() = order
+            .filter { com.aiotvlauncher.data.plugin.FeaturePluginManager.isTabInstalled(it) }
             .filterNot { it in hidden && it !in pinned }
             .ifEmpty { listOf(HomeTab.APPS) }
 

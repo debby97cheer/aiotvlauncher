@@ -127,6 +127,11 @@ fun TopTabBar(
     atBottom: Boolean = false,
     /** **本项目定制**：横向微调（dp），在组件内部按剩余可视空间严格裁剪，绝不把胶囊推出屏幕外。 */
     offsetX: Float = 0f,
+    /** 已启用的外部第三方功能插件 Tab 列表（id -> label）。 */
+    externalTabs: List<Pair<String, String>> = emptyList(),
+    /** 当前选中的外部插件 ID（非空时表示正停留在外部插件 Tab）。 */
+    selectedExternalId: String? = null,
+    onSelectExternal: (String) -> Unit = {},
 ) {
     // 顶栏只在可见时才在组合里（外壳用 AnimatedVisibility），
     // 所以这里用 Unit 作为 key：每次唤出恰好请求一次焦点，之后不再抢
@@ -337,14 +342,28 @@ fun TopTabBar(
                     items(tabs, key = { it.name }) { tab ->
                         TabPill(
                             label = tab.label,
-                            selected = tab == selected,
+                            selected = selectedExternalId == null && tab == selected,
                             focusable = focusable,
                             horizontalPad = pillHorizontalPad,
                             compact = true,
-                            requester = if (tab == selected) barFocus else null,
+                            requester = if (selectedExternalId == null && tab == selected) barFocus else null,
                             onClick = { onSelect(tab) },
                             onFocused = { focused ->
-                                if (focused && TopNavPrefs.focusSwitch && tab != selected) onSelect(tab)
+                                if (focused && TopNavPrefs.focusSwitch && (selectedExternalId != null || tab != selected)) onSelect(tab)
+                            },
+                        )
+                    }
+                    items(externalTabs, key = { "ext_${it.first}" }) { (extId, extLabel) ->
+                        TabPill(
+                            label = extLabel,
+                            selected = selectedExternalId == extId,
+                            focusable = focusable,
+                            horizontalPad = pillHorizontalPad,
+                            compact = true,
+                            requester = if (selectedExternalId == extId) barFocus else null,
+                            onClick = { onSelectExternal(extId) },
+                            onFocused = { focused ->
+                                if (focused && TopNavPrefs.focusSwitch && selectedExternalId != extId) onSelectExternal(extId)
                             },
                         )
                     }
@@ -356,16 +375,29 @@ fun TopTabBar(
                     primary.forEach { tab ->
                         TabPill(
                             label = tab.label,
-                            selected = tab == selected,
+                            selected = selectedExternalId == null && tab == selected,
                             focusable = focusable,
                             horizontalPad = pillHorizontalPad,
                             // 进顶栏后直接落在这个胶囊上，遥控器不用再左右找
-                            requester = if (tab == selected) barFocus else null,
+                            requester = if (selectedExternalId == null && tab == selected) barFocus else null,
                             onClick = { onSelect(tab) },
                             // 无缝模式：焦点移到胶囊就切页；手动模式保持「按确认才切」。
                             // 判断 tab != selected 避免已经在该页时重复触发重组。
                             onFocused = { focused ->
-                                if (focused && TopNavPrefs.focusSwitch && tab != selected) onSelect(tab)
+                                if (focused && TopNavPrefs.focusSwitch && (selectedExternalId != null || tab != selected)) onSelect(tab)
+                            },
+                        )
+                    }
+                    externalTabs.forEach { (extId, extLabel) ->
+                        TabPill(
+                            label = extLabel,
+                            selected = selectedExternalId == extId,
+                            focusable = focusable,
+                            horizontalPad = pillHorizontalPad,
+                            requester = if (selectedExternalId == extId) barFocus else null,
+                            onClick = { onSelectExternal(extId) },
+                            onFocused = { focused ->
+                                if (focused && TopNavPrefs.focusSwitch && selectedExternalId != extId) onSelectExternal(extId)
                             },
                         )
                     }

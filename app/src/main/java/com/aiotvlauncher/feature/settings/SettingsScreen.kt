@@ -93,6 +93,7 @@ internal object SettingsRouting {
                 SettingsSubTab("translate", "实时翻译"),
             )
             SettingsPage.APPEARANCE -> listOf(
+                SettingsSubTab("plugins", "功能插件"),
                 SettingsSubTab("interface", "界面模式"),
                 SettingsSubTab("topnav", "导航与组件"),
                 SettingsSubTab("guard", "桌面守护"),
@@ -124,6 +125,7 @@ internal object SettingsRouting {
             "轻小说扩展", "轻小说" -> SettingsPage.READER_MUSIC to "lnreader"
             "播放", "播放与翻译" -> SettingsPage.PLAYBACK to "playback"
             "实时翻译" -> SettingsPage.PLAYBACK to "translate"
+            "功能插件", "插件中心" -> SettingsPage.APPEARANCE to "plugins"
             "界面模式", "界面与桌面" -> SettingsPage.APPEARANCE to "interface"
             "顶部导航", "导航与组件" -> SettingsPage.APPEARANCE to "topnav"
             "桌面守护" -> SettingsPage.APPEARANCE to "guard"
@@ -356,6 +358,7 @@ fun SettingsScreen(modifier: Modifier = Modifier) {
                             else -> PlaybackPage()
                         }
                         SettingsPage.APPEARANCE -> when (activeSubId) {
+                            "plugins" -> FeaturePluginPage()
                             "topnav" -> TopNavPage()
                             "guard" -> DesktopGuardPage()
                             else -> InterfaceModePage()

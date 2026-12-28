@@ -111,6 +111,18 @@ object AppNav {
 @Composable
 fun NextTvApp() {
     var selected by remember { mutableStateOf(HomeTab.APPS) }
+    /** 当前选中的外部第三方功能插件 ID（null 表示停留在内置 HomeTab）。 */
+    var activeExternalPluginId by remember { mutableStateOf<String?>(null) }
+    val externalPlugins = com.aiotvlauncher.data.plugin.FeaturePluginManager.externalPlugins
+    val activeExternalTabs = remember(externalPlugins) {
+        com.aiotvlauncher.data.plugin.FeaturePluginManager.activeExternalPlugins().map { it.id to it.tabLabel }
+    }
+    LaunchedEffect(activeExternalTabs) {
+        val cur = activeExternalPluginId
+        if (cur != null && activeExternalTabs.none { it.first == cur }) {
+            activeExternalPluginId = null
+        }
+    }
     // 搜索不再是 Tab：它是左上角放大镜打开的一层。
     // 独立成布尔状态而不是塞进 HomeTab，是为了「从搜索点开影片后回到影视页」这条路径
     // 不用维护伪 Tab。
@@ -718,7 +730,16 @@ fun NextTvApp() {
         }
 
         val renderTabContent: @Composable (HomeTab, Boolean) -> Unit = { tab, searching ->
-            if (searching) {
+            val extPlug = if (!searching) {
+                activeExternalPluginId?.let { com.aiotvlauncher.data.plugin.FeaturePluginManager.externalPluginById(it) }
+            } else null
+            if (extPlug != null) {
+                com.aiotvlauncher.feature.plugin.FeaturePluginHostView(
+                    plugin = extPlug,
+                    onReturnToNav = { focusTopNav() },
+                    modifier = Modifier.fillMaxSize(),
+                )
+            } else if (searching) {
                 SearchScreen(
                     // 沉浸式：内容自己铺满，不再给顶栏留 74dp
                     modifier = Modifier.fillMaxSize(),
@@ -1067,9 +1088,13 @@ fun NextTvApp() {
                 alignEnd = navPos.atEnd,
                 atBottom = navPos.atBottom,
                 offsetX = navOffsetX,
-                // 电视/横屏：右侧留白固定 132dp 给 Aerial 右上角状态胶囊让位，所有页面保持一致不横移；
-                // 竖屏手机（compact）：屏幕宽仅 360~412dp，若仍扣 132dp 会挤掉 1/3 屏幕导致导航栏只露 1~2 个 Tab，
-                // 因此竖屏收回为 12dp，把完整宽度留给可横滑的 Tab 栏。
+                externalTabs = activeExternalTabs,
+                selectedExternalId = activeExternalPluginId,
+                onSelectExternal = { extId ->
+                    searchOpen = false
+                    activeExternalPluginId = extId
+                    tabSwitchTick++
+                },
                 endPad = if (compact) 12.dp else END_PAD,
                 tabs = TopNavPrefs.visible,
                 selected = selected,
@@ -1086,6 +1111,7 @@ fun NextTvApp() {
                     val targetTab = it
                     runCatching {
                         searchOpen = false
+                        activeExternalPluginId = null
                         dramaOpenSeries = null
                         readerOpenBook = null
                         com.aiotvlauncher.feature.search.SearchReturnHub.clear()
