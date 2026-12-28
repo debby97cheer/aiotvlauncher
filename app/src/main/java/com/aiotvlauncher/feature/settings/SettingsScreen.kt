@@ -81,7 +81,7 @@ internal object SettingsRouting {
                 SettingsSubTab("live", "直播源", advanced = true),
                 SettingsSubTab("drama", "短剧源", advanced = true),
                 SettingsSubTab("providers", "片源接入", advanced = true),
-                SettingsSubTab("extensions", "扩展插件", advanced = true),
+                SettingsSubTab("extensions", "片源扩展", advanced = true),
             )
             SettingsPage.READER_MUSIC -> listOf(
                 SettingsSubTab("reader", "书源"),
@@ -119,7 +119,7 @@ internal object SettingsRouting {
             "直播源" -> SettingsPage.MEDIA_SOURCES to "live"
             "短剧源" -> SettingsPage.MEDIA_SOURCES to "drama"
             "片源接入" -> SettingsPage.MEDIA_SOURCES to "providers"
-            "扩展插件" -> SettingsPage.MEDIA_SOURCES to "extensions"
+            "扩展插件", "片源扩展" -> SettingsPage.MEDIA_SOURCES to "extensions"
             "书源", "阅读与音乐" -> SettingsPage.READER_MUSIC to "reader"
             "音乐源" -> SettingsPage.READER_MUSIC to "music"
             "轻小说扩展", "轻小说" -> SettingsPage.READER_MUSIC to "lnreader"

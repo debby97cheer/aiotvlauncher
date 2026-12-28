@@ -2,12 +2,16 @@ package com.aiotvlauncher.feature.plugin
 
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.snap
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
@@ -103,10 +107,38 @@ fun FeaturePluginHostView(
         }
     }
 
+    // 导航栏虚拟安全区：
+    // - 动漫 / 音乐 / B站 / 红果 自身已按沉浸式全屏 Hero 预留顶部留白，宿主不再重复垫高；
+    // - 商店 / 直播 / A站 / 抖音 / 阅读 / 短剧 以及所有第三方社区插件一律强制受宿主虚拟安全区保护，
+    //   内容区严格限制在导航栏安全区以内，绝不与导航栏重叠；顶栏隐藏时自动收缩为 0dp 还原全屏。
+    val selfManagedImmersive = plugin.id in SELF_MANAGED_IMMERSIVE_PLUGINS
+    val navPos = TopNavPrefs.navPos
+    val navCfg = androidx.compose.ui.platform.LocalConfiguration.current
+    val navUsePortrait = compact || (navCfg.screenHeightDp > navCfg.screenWidthDp)
+    val rawOffsetY = TopNavPrefs.offsetY(navUsePortrait)
+    val navPushInset = if (navPos.atBottom) {
+        (-rawOffsetY).coerceAtLeast(0f).dp
+    } else {
+        rawOffsetY.coerceAtLeast(0f).dp
+    }
+    val baseSafeZone = if (compact) 54.dp else 72.dp
+    val virtualSafeZone by animateDpAsState(
+        targetValue = if (!selfManagedImmersive && ShellChrome.topBarVisible) {
+            baseSafeZone + navPushInset
+        } else {
+            0.dp
+        },
+        animationSpec = if (lowEnd) snap() else tween(180),
+        label = "pluginNavSafeZone",
+    )
+    val safeTop = if (navPos.atBottom) 0.dp else virtualSafeZone
+    val safeBottom = if (navPos.atBottom) virtualSafeZone else 0.dp
+
     Box(
         modifier = modifier
             .fillMaxSize()
-            .background(Color.Transparent),
+            .background(if (selfManagedImmersive) Color.Transparent else Color(0xFF0A0D14))
+            .padding(top = safeTop, bottom = safeBottom),
     ) {
         key(plugin.id) {
             AndroidView(
@@ -116,3 +148,10 @@ fun FeaturePluginHostView(
         }
     }
 }
+
+private val SELF_MANAGED_IMMERSIVE_PLUGINS = setOf(
+    "official.anime",
+    "official.music",
+    "official.bili",
+    "official.hongguo",
+)
