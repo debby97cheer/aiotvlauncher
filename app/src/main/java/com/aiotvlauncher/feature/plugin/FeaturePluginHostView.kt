@@ -233,25 +233,43 @@ private class PluginFocusHostLayout(
     }
 
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
-        if (event.action == KeyEvent.ACTION_DOWN && event.keyCode == KeyEvent.KEYCODE_DPAD_UP) {
-            val prevFocus = findFocus()
-            val handled = super.dispatchKeyEvent(event)
-            if (!handled) {
-                clearFocus()
-                onReturnToNav()
-                return true
+        if (event.action == KeyEvent.ACTION_DOWN) {
+            val dir = when (event.keyCode) {
+                KeyEvent.KEYCODE_DPAD_UP -> View.FOCUS_UP
+                KeyEvent.KEYCODE_DPAD_DOWN -> View.FOCUS_DOWN
+                KeyEvent.KEYCODE_DPAD_LEFT -> View.FOCUS_LEFT
+                KeyEvent.KEYCODE_DPAD_RIGHT -> View.FOCUS_RIGHT
+                else -> 0
             }
-            // 若嵌套 ComposeView 返回 handled=true 但焦点完全未发生变化（已到顶部）且不是输入法，交给插件自行处理；
-            // 若 prevFocus 为空且事件未被消费已由上面兜底返回顶栏。
-            if (prevFocus != null && prevFocus === findFocus() && super.focusSearch(prevFocus, View.FOCUS_UP) == null) {
-                // 仅当原生 View 树无更上方节点时（纯 View 插件），直接交回顶栏
-                if (prevFocus.javaClass.name.startsWith("android.widget.")) {
+            if (dir != 0) {
+                val prevFocus = findFocus()
+                // 若当前焦点在纯原生 View（如壁纸等 SDK v1 纯 View 插件，非嵌套 ComposeView），
+                // 由容器亲自执行一次精准 focusSearch 并消费事件返回 true，彻底杜绝 Compose 与 View 双重移焦导致按一次跳两格！
+                val isNativeViewLeaf = prevFocus != null &&
+                    !prevFocus.javaClass.name.contains("ComposeView", ignoreCase = true)
+                if (isNativeViewLeaf) {
+                    val next = super.focusSearch(prevFocus, dir)
+                    if (next != null && isDescendant(next) && next !== prevFocus) {
+                        if (next.requestFocus()) return true
+                    }
+                    if (dir == View.FOCUS_UP && (next == null || !isDescendant(next))) {
+                        clearFocus()
+                        onReturnToNav()
+                        return true
+                    }
+                    // 边界处直接消费，避免冒泡给外层 Compose 乱跳焦点
+                    return true
+                }
+
+                // 嵌套 ComposeView 插件（动漫 / B站 / 红果 / 资源库等）
+                val handled = super.dispatchKeyEvent(event)
+                if (!handled && dir == View.FOCUS_UP) {
                     clearFocus()
                     onReturnToNav()
                     return true
                 }
+                return handled
             }
-            return true
         }
         return super.dispatchKeyEvent(event)
     }
