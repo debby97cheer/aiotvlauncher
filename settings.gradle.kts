@@ -30,9 +30,5 @@ include(":app")
 // 上游 Aerial 的 launcher 主体，作为库模块编进来（源码直接指向 aerial-upstream）。
 // 应用 Tab 渲染的就是它：app.orchard.tv.ui.home.HomeScreen。
 include(":aerial-home")
-// 上游 jycao2/hongguoTV 原生红果 TV 独立模块（源码指向 hongguo-upstream/kotlin-tv）。
-// 独立「红果」Tab 承载其完整界面、独立搜索、独立设置、弹幕、账号同步、自由刷剧与三方源，
-// 与原「短剧」Tab 完全隔离并存。
-include(":hongguo-core")
-include(":hongguo-tv")
+// AioTVLauncher 开放功能插件 SDK（所有官方与第三方扩展插件均外置在独立仓库，按需在线下载加载）
 include(":plugin-sdk")

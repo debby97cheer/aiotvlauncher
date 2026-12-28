@@ -35,6 +35,8 @@ object Douban {
 
     /** 只缓存"查到了"的结果；null（超时/风控/源失效）不写，避免一次失败就把一部片子判死。 */
     private val cache = HashMap<String, Info>()
+    /** Hero 高清横版剧照缓存：subjectId -> backdropUrl。 */
+    private val backdropCache = HashMap<String, String>()
 
     data class Info(
         val title: String,
@@ -407,8 +409,9 @@ object Douban {
                 val o = arr.optJSONObject(i) ?: return@mapNotNull null
                 val title = o.optString("title").takeIf { it.isNotBlank() }
                     ?: return@mapNotNull null
-                val cover = o.optString("cover").takeIf { it.startsWith("http") }
+                val rawCover = o.optString("cover").takeIf { it.startsWith("http") }
                     ?: return@mapNotNull null
+                val cover = upgradePosterUrl(rawCover) ?: rawCover
                 CmsApi.Item(
                     id = "douban:" + o.optString("id"),
                     name = title,
@@ -449,7 +452,7 @@ object Douban {
                 CmsApi.Item(
                     id = "douban:" + m.id,
                     name = m.title,
-                    pic = m.poster,
+                    pic = upgradePosterUrl(m.poster) ?: m.poster,
                     remarks = m.rating.takeIf { it > 0 }?.let { "%.1f".format(it) },
                     year = m.year.takeIf { it > 0 }?.toString(),
                     area = m.regions.firstOrNull(),
@@ -484,6 +487,102 @@ object Douban {
             async(Dispatchers.IO) { runCatching { enrich(items[idx]) }.getOrDefault(items[idx]) }
         }.mapValues { it.value.await() }
         items.mapIndexed { idx, item -> patched[idx] ?: item }
+    }
+
+    /**
+     * 将豆瓣低清缩略图（`s_ratio_poster` / `sqxs` / `m`）升级为官方高清大图（`l`）；
+     * `Images.kt` 拦截器在 `/view/photo/l/` 偶发 404/403 时会自动回落原 `s_ratio_poster` 兜底。
+     */
+    fun upgradePosterUrl(url: String?): String? {
+        if (url.isNullOrBlank()) return url
+        if (!url.contains("doubanio.com", ignoreCase = true)) return url
+        return url
+            .replace("/view/photo/s_ratio_poster/", "/view/photo/l/")
+            .replace("/view/photo/sqxs/", "/view/photo/l/")
+            .replace("/view/photo/m/", "/view/photo/l/")
+    }
+
+    /**
+     * 无 TMDB API Key 时为影视首页 Hero 获取官方高清横版剧照（Still）：
+     * 1. 优先查豆瓣官方 Rexxar 剧照接口，筛选 `width > height` 的横版高清剧照（1080p+）；
+     * 2. 次选解析豆瓣剧照页 HTML 提取官方剧照并升级 `/view/photo/l/`；
+     * 3. 以上均不可用时回退官方高清海报（`/view/photo/l/`），原豆瓣缩略图做最终冗余兜底。
+     */
+    suspend fun fetchHeroBackdrop(item: CmsApi.Item): CmsApi.Item = withContext(Dispatchers.IO) {
+        if (!item.backdrop.isNullOrBlank()) return@withContext item
+        val upgradedPic = upgradePosterUrl(item.pic) ?: item.pic
+        val subjectId = resolveSubjectId(item)
+        if (subjectId.isNullOrBlank()) {
+            return@withContext if (upgradedPic != item.pic) item.copy(pic = upgradedPic) else item
+        }
+        backdropCache[subjectId]?.let { cached ->
+            return@withContext item.copy(pic = upgradedPic, backdrop = cached)
+        }
+        val isTv = item.typeName?.contains("剧") == true
+        val still = fetchRexxarStill(subjectId, isTv)
+            ?: fetchRexxarStill(subjectId, !isTv)
+            ?: fetchPhotosHtmlStill(subjectId)
+        val bestBackdrop = still ?: upgradedPic
+        if (!still.isNullOrBlank()) {
+            backdropCache[subjectId] = still
+        }
+        item.copy(pic = upgradedPic, backdrop = bestBackdrop)
+    }
+
+    private suspend fun resolveSubjectId(item: CmsApi.Item): String? {
+        if (item.id.startsWith("douban:")) {
+            val id = item.id.removePrefix("douban:").trim()
+            if (id.all { it.isDigit() } && id.isNotEmpty()) return id
+        }
+        val q = cleanTitle(item.name).ifBlank { item.name.trim() }
+        if (q.isBlank()) return null
+        val url = BUILTIN_SUGGEST.replace("{q}", URLEncoder.encode(q, "UTF-8"))
+        val text = DoubanCatalog.get(url) ?: return null
+        val arr = runCatching { JSONArray(text) }.getOrNull() ?: return null
+        for (i in 0 until arr.length()) {
+            val o = arr.optJSONObject(i) ?: continue
+            val id = o.optString("id").trim()
+            if (id.all { it.isDigit() } && id.isNotEmpty()) return id
+        }
+        return null
+    }
+
+    private suspend fun fetchRexxarStill(subjectId: String, isTv: Boolean): String? {
+        val kind = if (isTv) "tv" else "movie"
+        val url = "https://m.douban.com/rexxar/api/v2/$kind/$subjectId/photos?type=S&start=0&count=8"
+        val headers = mapOf(
+            "User-Agent" to "Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/15E148",
+            "Referer" to "https://m.douban.com/movie/subject/$subjectId/",
+            "Accept" to "application/json, text/plain, */*",
+        )
+        val text = runCatching { Http.getText(url, headers = headers) }.getOrNull() ?: return null
+        val photos = runCatching { JSONObject(text).optJSONArray("photos") }.getOrNull() ?: return null
+        var bestLandscape: Pair<Int, String>? = null
+        var firstAny: String? = null
+        for (i in 0 until photos.length()) {
+            val p = photos.optJSONObject(i) ?: continue
+            val img = p.optJSONObject("image") ?: continue
+            val large = img.optJSONObject("large") ?: img.optJSONObject("normal") ?: continue
+            val rawUrl = large.optString("url").takeIf { it.startsWith("http") } ?: continue
+            val hiUrl = upgradePosterUrl(rawUrl) ?: rawUrl
+            if (firstAny == null) firstAny = hiUrl
+            val w = large.optInt("width", 0)
+            val h = large.optInt("height", 0)
+            if (w > h && w >= 600) {
+                if (bestLandscape == null || w > bestLandscape.first) {
+                    bestLandscape = w to hiUrl
+                }
+            }
+        }
+        return bestLandscape?.second ?: firstAny
+    }
+
+    private fun fetchPhotosHtmlStill(subjectId: String): String? {
+        val url = "https://movie.douban.com/subject/$subjectId/photos?type=S"
+        val html = DoubanCatalog.get(url) ?: return null
+        val m = Regex("""https?://img\d\.doubanio\.com/view/photo/[a-z_]+/public/(p\d+\.(?:jpg|webp))""", RegexOption.IGNORE_CASE)
+            .find(html) ?: return null
+        return "https://img9.doubanio.com/view/photo/l/public/${m.groupValues[1]}"
     }
 
     fun log(message: String) = Log.d(TAG, message)

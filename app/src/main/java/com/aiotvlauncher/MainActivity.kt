@@ -255,55 +255,7 @@ class MainActivity : ComponentActivity() {
             com.aiotvlauncher.ui.shell.AppNav.goHome()
             return true
         }
-        val hg = com.hongguotv.nativeapp.HongguoEmbeddedBridge.activeHost
-        if (hg != null && hg.handleHostKeyEvent(event)) {
-            return true
-        }
         return super.dispatchKeyEvent(event)
-    }
-
-    override fun dispatchTouchEvent(ev: android.view.MotionEvent): Boolean {
-        val hg = com.hongguotv.nativeapp.HongguoEmbeddedBridge.activeHost
-        if (hg != null && hg.handleHostTouchEvent(ev)) {
-            return true
-        }
-        return super.dispatchTouchEvent(ev)
-    }
-
-    override fun dispatchGenericMotionEvent(ev: android.view.MotionEvent): Boolean {
-        val hg = com.hongguotv.nativeapp.HongguoEmbeddedBridge.activeHost
-        if (hg != null && hg.handleHostGenericMotionEvent(ev)) {
-            return true
-        }
-        return super.dispatchGenericMotionEvent(ev)
-    }
-
-    @Deprecated("Forward SAF result to embedded Hongguo tab host")
-    @Suppress("DEPRECATION")
-    override fun onActivityResult(requestCode: Int, resultCode: Int, data: android.content.Intent?) {
-        super.onActivityResult(requestCode, resultCode, data)
-        com.hongguotv.nativeapp.HongguoEmbeddedBridge.activeHost?.activityResult(requestCode, resultCode, data)
-    }
-
-    @Deprecated("Forward permission result to embedded Hongguo tab host")
-    @Suppress("DEPRECATION")
-    override fun onRequestPermissionsResult(
-        requestCode: Int,
-        permissions: Array<String>,
-        grantResults: IntArray,
-    ) {
-        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
-        com.hongguotv.nativeapp.HongguoEmbeddedBridge.activeHost?.permissionsResult(requestCode, permissions, grantResults)
-    }
-
-    override fun onTrimMemory(level: Int) {
-        super.onTrimMemory(level)
-        com.hongguotv.nativeapp.HongguoEmbeddedBridge.activeHost?.trimMemory(level)
-    }
-
-    override fun onConfigurationChanged(newConfig: android.content.res.Configuration) {
-        super.onConfigurationChanged(newConfig)
-        com.hongguotv.nativeapp.HongguoEmbeddedBridge.activeHost?.configurationChanged(newConfig)
     }
 
     /**

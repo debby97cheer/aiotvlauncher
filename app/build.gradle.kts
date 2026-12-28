@@ -17,8 +17,8 @@ plugins {
  * 「包名是 5.7.19、文件名是 5.7.18」这种对不上的情况。
  * 之所以保留 ABI 后缀：一次构建出三个 ABI 包，同名会把前一个覆盖掉。
  */
-val appVersionName = "1.2.0"
-val appVersionCode = 36
+val appVersionName = "1.3.0"
+val appVersionCode = 37
 
 android {
     namespace = "com.aiotvlauncher"
@@ -144,9 +144,7 @@ dependencies {
     implementation("androidx.lifecycle:lifecycle-viewmodel-compose:2.9.2")
     // 上游 Aerial 桌面主体（库模块，源码直接指向 aerial-upstream）
     implementation(project(":aerial-home"))
-    // 上游 jycao2/hongguoTV 原生红果 TV 完整独立模块（独立「红果」Tab）
-    implementation(project(":hongguo-tv"))
-    // AioTVLauncher 开放功能插件 SDK（纯 Kotlin + Android View 契约，零 Compose ABI 耦合）
+    // AioTVLauncher 开放功能插件 SDK（官方可选功能模块已全部剥离至独立 GitHub 插件仓库在线按需安装）
     implementation(project(":plugin-sdk"))
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.11.0")
     implementation("io.coil-kt:coil-compose:2.6.0")

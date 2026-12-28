@@ -349,7 +349,14 @@ fun SettingsScreen(modifier: Modifier = Modifier) {
                             else -> SourcesPage()
                         }
                         SettingsPage.READER_MUSIC -> when (activeSubId) {
-                            "music" -> com.aiotvlauncher.feature.music.MusicSourcePage(embeddedInScroll = true)
+                            "music" -> {
+                                Text(
+                                    text = "音乐模块已独立为官方在线扩展插件。请前往「界面与桌面 → 功能插件」在线安装「音乐」插件后使用。",
+                                    color = Palette.TextSecondary,
+                                    fontSize = 13.sp,
+                                    modifier = Modifier.padding(16.dp),
+                                )
+                            }
                             "lnreader" -> LnRepoPage()
                             else -> ReaderSourcePage()
                         }

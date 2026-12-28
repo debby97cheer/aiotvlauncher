@@ -467,7 +467,14 @@ fun HomeScreen(
                         tv.takeIf { it.isNotEmpty() }?.let { HomeRail("豆瓣热门剧集", it) },
                     )
                     rails = doubanRails
-                    hero = doubanRails.firstOrNull()?.items?.firstOrNull()
+                    val picks = doubanRails.firstOrNull()?.items.orEmpty().take(8)
+                    if (picks.isNotEmpty()) {
+                        dailyPicks = picks
+                        dailyIndex = 0
+                        hero = picks.first()
+                    } else {
+                        hero = doubanRails.firstOrNull()?.items?.firstOrNull()
+                    }
                 }
                 // 海报到手就先出图，不必等超时窗口里剩下的请求。
                 if (rails.isNotEmpty()) loading = false
@@ -508,17 +515,26 @@ fun HomeScreen(
         }
     }
 
-    // hero 单独补一次元数据：有 key 用 TMDB，没 key 用豆瓣（补海报 + 中文评分）
+    // hero 单独补一次元数据与高清剧照：
+    // - 有 TMDB key：走 TMDB 补 backdrop + 评分；
+    // - 无 TMDB key：先补豆瓣元数据，再抓取官方横版高清剧照（豆瓣缩略图作兜底冗余）。
     LaunchedEffect(hero?.id, Tmdb.apiKey, cacheRevision) {
         val current = hero ?: return@LaunchedEffect
-        // 快照里的 hero 是上次已经补过元数据的版本（补完会写回快照），不必再请求一次，
-        // 否则「返回首页」又会发一次豆瓣/TMDB 请求，白等一个 RTT。
-        if (restored != null) return@LaunchedEffect
-        if (current.rating != null && !current.pic.isNullOrBlank()) return@LaunchedEffect
-        val enriched = runCatching {
-            if (Tmdb.hasKey()) Tmdb.enrich(current) else Douban.enrich(current)
-        }.getOrNull()
-        if (enriched != null && enriched !== current) hero = enriched
+        val needMeta = restored == null && (current.rating == null || current.pic.isNullOrBlank())
+        val needBackdrop = !Tmdb.hasKey() && current.backdrop.isNullOrBlank()
+        if (!needMeta && !needBackdrop) return@LaunchedEffect
+        var updated = current
+        if (needMeta) {
+            val enriched = runCatching {
+                if (Tmdb.hasKey()) Tmdb.enrich(updated) else Douban.enrich(updated)
+            }.getOrNull()
+            if (enriched != null) updated = enriched
+        }
+        if (!Tmdb.hasKey() && updated.backdrop.isNullOrBlank()) {
+            val withStill = runCatching { Douban.fetchHeroBackdrop(updated) }.getOrNull()
+            if (withStill != null) updated = withStill
+        }
+        if (updated !== current && updated != current) hero = updated
     }
 
     when {

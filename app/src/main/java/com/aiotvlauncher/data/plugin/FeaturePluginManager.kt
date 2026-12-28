@@ -14,59 +14,64 @@ import dalvik.system.DexClassLoader
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import okhttp3.Request
+import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
+import java.security.MessageDigest
 import java.util.concurrent.TimeUnit
 import java.util.zip.ZipFile
 
 /**
- * 功能插件统一管理器（开源版插件化基座核心）。
+ * 功能插件统一管理器（v1.3.0 真·外置插件化引擎）。
  *
- * 统一管理两类功能扩展：
- * 1. **官方可选功能模块**（动漫、音乐、B站、A站、抖音、短剧、红果、阅读、直播）：
- *    主包核心默认只开启「应用、影视、我的、商店、设置」，其余模块按需在「插件中心」一键安装（启用）或卸载（禁用）；
- *    未安装的模块不出现在顶栏、也不占用运行内存。
- * 2. **外部第三方功能插件（`.apk` / `.dex`）**：
- *    从 `/sdcard/NextTV/plugins/` 或 `filesDir/feature_plugins/` 自动扫描，读取包内 `assets/aiotv-plugin.json`，
- *    通过 `DexClassLoader` 动态实例化实现了 [AioFeaturePlugin] 的入口类，并直接挂载为独立顶栏 Tab。
+ * - **主壳极简底座**：仅保留 `应用 / 影视 / 设置` 3 个核心 Tab；商店、动漫、直播、音乐、B站、A站、
+ *   抖音、红果、短剧、阅读全部剥离至独立 GitHub 插件仓库（`debby97cheer/aiotv-plugins`），
+ *   本地 APK 不再内置这些功能代码。
+ * - **在线安装与网络自适应**：拉取 `registry.json` 与下载 `.apk` 插件包时，自动在「GitHub 直连」与
+ *   多条国内加速镜像（`gh-proxy.com` / `ghfast.top` / `mirror.ghproxy.com`）间探测并记住最快可用线路。
+ * - **动态加载与真实卸载**：校验 SHA-256 与 `assets/aiotv-plugin.json` 后落盘至私有目录，
+ *   在 Android 14+ 以只读副本交给 `DexClassLoader` 实例化 [AioFeaturePlugin] 并动态挂载顶栏 Tab；
+ *   卸载时直接删除磁盘 `.apk` 与 dex 缓存。
  */
 object FeaturePluginManager {
 
     private const val TAG = "FeaturePlugins"
     private const val PREF = "aiotv_feature_plugins"
-    private const val K_INITIALIZED = "initialized_v1"
-    private const val K_ENABLED_MODULES = "enabled_modules"
     private const val K_DISABLED_EXTERNAL = "disabled_external"
+    private const val K_REGISTRY_URL = "registry_url"
     private const val MANIFEST_ENTRY = "assets/aiotv-plugin.json"
 
-    /** 核心底座常驻 Tab（不可卸载）。 */
+    const val DEFAULT_REGISTRY_URL =
+        "https://raw.githubusercontent.com/debby97cheer/aiotv-plugins/main/registry.json"
+
+    /** 网络路由候选前缀：优先国内常用镜像，直连自动兜底；命中后记住当前最优通道。 */
+    private val MIRROR_PREFIXES = listOf(
+        "https://gh-proxy.com/",
+        "https://ghfast.top/",
+        "https://mirror.ghproxy.com/",
+        "", // GitHub 直连
+    )
+
+    /** 核心底座常驻 Tab（极简默认仅保留：应用、影视、设置）。 */
     val CORE_TABS: Set<HomeTab> = setOf(
         HomeTab.APPS,
         HomeTab.MEDIA,
-        HomeTab.LIBRARY,
-        HomeTab.STORE,
         HomeTab.SETTINGS,
     )
 
-    /** 官方可选功能模块目录（均支持按需安装/卸载）。 */
-    data class OfficialModule(
-        val tab: HomeTab,
+    /** 远程在线插件目录条目（来自 GitHub 插件仓库 `registry.json`）。 */
+    data class RemotePluginInfo(
         val id: String,
         val name: String,
-        val summary: String,
+        val tabLabel: String,
         val category: String,
-    )
-
-    val OFFICIAL_MODULES: List<OfficialModule> = listOf(
-        OfficialModule(HomeTab.ANIME, "official.anime", "动漫", "Bangumi 番剧目录、追番时间表与多源看番", "影音"),
-        OfficialModule(HomeTab.LIVE, "official.live", "直播", "M3U/TXT 电视直播源、自定义 UA 与后台测速", "影音"),
-        OfficialModule(HomeTab.MUSIC, "official.music", "音乐", "沉浸歌词、动态封面、多音源与锁屏播放", "影音"),
-        OfficialModule(HomeTab.BILI, "official.bili", "B站", "哔哩哔哩热门分区、弹幕与高清直连播放", "社区"),
-        OfficialModule(HomeTab.ACFUN, "official.acfun", "A站", "AcFun 热门稿件与弹幕播放", "社区"),
-        OfficialModule(HomeTab.DOUYIN, "official.douyin", "抖音", "竖屏/大屏短视频刷流与预加载", "社区"),
-        OfficialModule(HomeTab.HONGGUO, "official.hongguo", "红果", "红果短剧榜单、多维筛选与全集连播", "短剧"),
-        OfficialModule(HomeTab.DRAMA, "official.drama", "短剧", "自定义苹果CMS / JSON 短剧站源聚合", "短剧"),
-        OfficialModule(HomeTab.READER, "official.reader", "阅读", "Legado 书源、本地 TXT / EPUB / CBZ 漫画阅读", "阅读"),
+        val version: String,
+        val description: String,
+        val author: String,
+        val downloadUrl: String,
+        val sizeBytes: Long,
+        val sha256: String,
+        val minApiVersion: Int = 1,
     )
 
     data class ExternalPluginEntry(
@@ -76,15 +81,36 @@ object FeaturePluginManager {
         val loadError: String? = null,
     )
 
-    /** 当前已安装（启用）的官方可选功能模块集合。 */
-    var enabledModules by mutableStateOf<Set<HomeTab>>(emptySet())
-        private set
-
-    /** 当前已扫描到的外部第三方功能插件列表。 */
+    /** 本地已安装并扫描到的功能插件列表（含官方在线安装与第三方侧载）。 */
     var externalPlugins by mutableStateOf<List<ExternalPluginEntry>>(emptyList())
         private set
 
-    /** 已实例化的外部插件对象表（id -> AioFeaturePlugin）。 */
+    /** 从在线 GitHub 插件仓库拉取的官方/社区插件市场清单。 */
+    var remoteCatalog by mutableStateOf<List<RemotePluginInfo>>(emptyList())
+        private set
+
+    /** 当前生效的网络通道名称（如「国内镜像 gh-proxy.com」或「GitHub 直连」）。 */
+    var activeChannelLabel by mutableStateOf("未连接")
+        private set
+
+    /** 最近一次拉取在线仓库的状态或错误信息。 */
+    var registryError by mutableStateOf<String?>(null)
+        private set
+
+    /** 当前正在下载安装的插件 ID 与进度（0..100，-1 表示未知长度）。 */
+    var downloadingPluginId by mutableStateOf<String?>(null)
+        private set
+    var downloadProgress by mutableStateOf(0)
+        private set
+
+    /** 当前配置的插件仓库地址。 */
+    var registryUrl by mutableStateOf(DEFAULT_REGISTRY_URL)
+        private set
+
+    @Volatile
+    private var preferredPrefix: String = MIRROR_PREFIXES.first()
+
+    /** 已实例化的插件对象表（id -> AioFeaturePlugin）。 */
     private val instances = LinkedHashMap<String, AioFeaturePlugin>()
 
     @Volatile
@@ -100,77 +126,195 @@ object FeaturePluginManager {
             val app = context.applicationContext
             appCtx = app
             val sp = app.getSharedPreferences(PREF, Context.MODE_PRIVATE)
-            if (!sp.getBoolean(K_INITIALIZED, false)) {
-                // 新装默认保持极简核心（应用 + 影视 + 我的 + 商店 + 设置），其他功能按需在插件中心安装
-                enabledModules = emptySet()
-                sp.edit()
-                    .putBoolean(K_INITIALIZED, true)
-                    .putString(K_ENABLED_MODULES, "")
-                    .apply()
-            } else {
-                val raw = sp.getString(K_ENABLED_MODULES, "").orEmpty()
-                enabledModules = raw.split(',')
-                    .mapNotNull { name -> HomeTab.entries.firstOrNull { it.name == name.trim() } }
-                    .filterNot { it in CORE_TABS }
-                    .toSet()
-            }
+            registryUrl = sp.getString(K_REGISTRY_URL, DEFAULT_REGISTRY_URL)
+                ?.trim()?.ifBlank { DEFAULT_REGISTRY_URL } ?: DEFAULT_REGISTRY_URL
             inited = true
             runCatching { scanExternalPlugins(app) }
         }
     }
 
-    /** 某内置 Tab 当前是否已安装（核心 Tab 恒为 true）。 */
-    fun isTabInstalled(tab: HomeTab): Boolean = tab in CORE_TABS || tab in enabledModules
+    /** 仅核心底座 Tab（应用、影视、设置）常驻内置顶栏；其余全部由外置在线插件动态挂载。 */
+    fun isTabInstalled(tab: HomeTab): Boolean = tab in CORE_TABS
 
-    /** 一键安装（启用）或卸载（禁用）官方可选功能模块。 */
-    fun setModuleInstalled(context: Context, tab: HomeTab, installed: Boolean) {
-        if (tab in CORE_TABS) return
-        init(context)
-        val next = if (installed) enabledModules + tab else enabledModules - tab
-        enabledModules = next
+    /** 历史 Tab 枚举到官方外置插件 ID 的映射（供全局搜索/旧深链兼容跳转）。 */
+    fun pluginIdForLegacyTab(tab: HomeTab): String? = when (tab) {
+        HomeTab.STORE -> "official.store"
+        HomeTab.ANIME -> "official.anime"
+        HomeTab.LIVE -> "official.live"
+        HomeTab.MUSIC -> "official.music"
+        HomeTab.BILI -> "official.bili"
+        HomeTab.ACFUN -> "official.acfun"
+        HomeTab.DOUYIN -> "official.douyin"
+        HomeTab.HONGGUO -> "official.hongguo"
+        HomeTab.DRAMA -> "official.drama"
+        HomeTab.READER -> "official.reader"
+        else -> null
+    }
+
+    fun setRegistryUrl(context: Context, url: String) {
+        val clean = url.trim().ifBlank { DEFAULT_REGISTRY_URL }
+        registryUrl = clean
         context.applicationContext.getSharedPreferences(PREF, Context.MODE_PRIVATE)
-            .edit()
-            .putString(K_ENABLED_MODULES, next.joinToString(",") { it.name })
-            .apply()
+            .edit().putString(K_REGISTRY_URL, clean).apply()
     }
 
-    /** 一键全部安装或恢复极简核心。 */
-    fun setAllOfficialModules(context: Context, installed: Boolean) {
-        init(context)
-        val next = if (installed) OFFICIAL_MODULES.map { it.tab }.toSet() else emptySet()
-        enabledModules = next
-        context.applicationContext.getSharedPreferences(PREF, Context.MODE_PRIVATE)
-            .edit()
-            .putString(K_ENABLED_MODULES, next.joinToString(",") { it.name })
-            .apply()
-    }
+    /** 外部插件存放目录：优先应用私有 `filesDir/feature_plugins`（免存储权限、卸载干净），同时兼容扫描 `/sdcard/NextTV/plugins`。 */
+    fun internalPluginDir(context: Context): File =
+        File(context.applicationContext.filesDir, "feature_plugins").also { it.mkdirs() }
 
-    /** 外部插件存放目录：优先 `/sdcard/NextTV/plugins`，不可写时退回 `filesDir/feature_plugins`。 */
-    fun pluginDir(context: Context): File {
-        val ext = runCatching {
-            @Suppress("DEPRECATION")
-            File(Environment.getExternalStorageDirectory(), "NextTV/plugins")
-        }.getOrNull()
-        if (ext != null && (ext.isDirectory || ext.mkdirs() || ext.canWrite())) return ext
-        return File(context.applicationContext.filesDir, "feature_plugins").also { it.mkdirs() }
-    }
+    fun externalSdcardPluginDir(): File? = runCatching {
+        @Suppress("DEPRECATION")
+        File(Environment.getExternalStorageDirectory(), "NextTV/plugins")
+    }.getOrNull()
 
-    /** 获取当前已启用且加载成功的外部插件实例列表（用于动态挂载顶栏 Tab）。 */
     fun activeExternalPlugins(): List<AioFeaturePlugin> = synchronized(instances) {
         externalPlugins.filter { it.enabled && it.loadError == null }.mapNotNull { instances[it.manifest.id] }
     }
 
     fun externalPluginById(id: String): AioFeaturePlugin? = synchronized(instances) { instances[id] }
 
-    /** 扫描本地插件目录并动态加载符合 SDK v1 契约的 `.apk` 插件包。 */
+    /**
+     * 拉取在线插件仓库清单（自动在直连 GitHub 与多个国内镜像间按网络情况切换）。
+     */
+    suspend fun fetchRemoteCatalog(context: Context): Result<List<RemotePluginInfo>> = withContext(Dispatchers.IO) {
+        init(context)
+        val rawUrl = registryUrl.ifBlank { DEFAULT_REGISTRY_URL }
+        val candidates = buildCandidateUrls(rawUrl)
+        val client = buildHttpClient(connectSec = 8, readSec = 15)
+        var lastErr = "无法连接插件仓库"
+        for ((prefix, targetUrl) in candidates) {
+            try {
+                val req = Request.Builder()
+                    .url(targetUrl)
+                    .header("User-Agent", "AioTVLauncher-PluginClient/1.3")
+                    .header("Cache-Control", "no-cache")
+                    .get()
+                    .build()
+                client.newCall(req).execute().use { resp ->
+                    if (!resp.isSuccessful) {
+                        lastErr = "HTTP ${resp.code} ($targetUrl)"
+                        return@use
+                    }
+                    val body = resp.body?.string().orEmpty()
+                    val list = parseRegistryJson(body)
+                    if (list.isNotEmpty()) {
+                        preferredPrefix = prefix
+                        activeChannelLabel = labelForPrefix(prefix)
+                        remoteCatalog = list
+                        registryError = null
+                        Log.i(TAG, "拉取在线插件仓库成功：${list.size} 个插件（通道：$activeChannelLabel）")
+                        return@withContext Result.success(list)
+                    } else {
+                        lastErr = "插件清单为空"
+                    }
+                }
+            } catch (t: Throwable) {
+                lastErr = "${t.javaClass.simpleName}: ${t.message}"
+                Log.w(TAG, "拉取插件清单失败 [$targetUrl]：$lastErr")
+            }
+        }
+        registryError = lastErr
+        Result.failure(IllegalStateException(lastErr))
+    }
+
+    /**
+     * 从在线插件仓库下载并安装指定插件（自动走直连/镜像，校验 SHA-256 与清单，实时加载挂载到顶栏）。
+     */
+    suspend fun installRemotePlugin(
+        context: Context,
+        info: RemotePluginInfo,
+    ): Result<AioPluginManifest> = withContext(Dispatchers.IO) {
+        downloadingPluginId = info.id
+        downloadProgress = 0
+        try {
+            val app = context.applicationContext
+            val candidates = buildCandidateUrls(info.downloadUrl)
+            val client = buildHttpClient(connectSec = 12, readSec = 60)
+            var lastErr = "所有镜像与直连均下载失败"
+            for ((prefix, url) in candidates) {
+                val tmp = File(app.cacheDir, "plug_dl_${info.id.hashCode()}_${System.currentTimeMillis()}.apk")
+                try {
+                    val req = Request.Builder()
+                        .url(url)
+                        .header("User-Agent", "AioTVLauncher-PluginClient/1.3")
+                        .get()
+                        .build()
+                    client.newCall(req).execute().use { resp ->
+                        if (!resp.isSuccessful) {
+                            lastErr = "HTTP ${resp.code} (${labelForPrefix(prefix)})"
+                            return@use
+                        }
+                        val body = resp.body ?: run {
+                            lastErr = "空响应体"
+                            return@use
+                        }
+                        val total = body.contentLength().takeIf { it > 0 } ?: info.sizeBytes
+                        val digest = MessageDigest.getInstance("SHA-256")
+                        var copied = 0L
+                        body.byteStream().use { input ->
+                            tmp.outputStream().use { out ->
+                                val buf = ByteArray(16 * 1024)
+                                while (true) {
+                                    val n = input.read(buf)
+                                    if (n < 0) break
+                                    out.write(buf, 0, n)
+                                    digest.update(buf, 0, n)
+                                    copied += n
+                                    downloadProgress = if (total > 0) {
+                                        ((copied * 100L) / total).toInt().coerceIn(0, 99)
+                                    } else {
+                                        -1
+                                    }
+                                }
+                            }
+                        }
+                        if (info.sha256.isNotBlank()) {
+                            val actual = digest.digest().joinToString("") { "%02x".format(it) }
+                            if (!actual.equals(info.sha256, ignoreCase = true)) {
+                                lastErr = "SHA-256 校验不匹配"
+                                return@use
+                            }
+                        }
+                        val manifest = readManifest(tmp)
+                            ?: run {
+                                lastErr = "无效的插件包（缺少 assets/aiotv-plugin.json）"
+                                return@use
+                            }
+                        val safeName = manifest.id.replace(Regex("[^a-zA-Z0-9._-]"), "_") + ".apk"
+                        val dest = File(internalPluginDir(app), safeName)
+                        tmp.copyTo(dest, overwrite = true)
+                        preferredPrefix = prefix
+                        activeChannelLabel = labelForPrefix(prefix)
+                        downloadProgress = 100
+                        // 确保新装插件处于启用状态
+                        removeDisabledFlag(app, manifest.id)
+                        scanExternalPlugins(app)
+                        Log.i(TAG, "在线安装插件成功：${manifest.id} v${manifest.version}（通道：$activeChannelLabel）")
+                        return@withContext Result.success(manifest)
+                    }
+                } catch (t: Throwable) {
+                    lastErr = "${labelForPrefix(prefix)}: ${t.message ?: t.javaClass.simpleName}"
+                    Log.w(TAG, "下载插件 ${info.id} 失败 [$url]：$lastErr")
+                } finally {
+                    runCatching { tmp.delete() }
+                }
+            }
+            Result.failure(IllegalStateException(lastErr))
+        } finally {
+            downloadingPluginId = null
+            downloadProgress = 0
+        }
+    }
+
+    /** 扫描本地私有目录与 `/sdcard/NextTV/plugins` 并动态加载符合 SDK v1 契约的 `.apk` 插件包。 */
     fun scanExternalPlugins(context: Context): List<ExternalPluginEntry> {
         val app = context.applicationContext
         val sp = app.getSharedPreferences(PREF, Context.MODE_PRIVATE)
         val disabled = sp.getString(K_DISABLED_EXTERNAL, "").orEmpty()
             .split(',').map { it.trim() }.filter { it.isNotEmpty() }.toSet()
         val dirs = listOfNotNull(
-            runCatching { pluginDir(app) }.getOrNull(),
-            File(app.filesDir, "feature_plugins").also { it.mkdirs() },
+            internalPluginDir(app),
+            externalSdcardPluginDir()?.takeIf { it.isDirectory },
         ).distinctBy { it.absolutePath }
 
         val files = dirs.flatMap { d ->
@@ -195,7 +339,7 @@ object FeaturePluginManager {
                 entries += ExternalPluginEntry(manifest, file.absolutePath, enabled = true, loadError = null)
             } else {
                 val err = instanceRes.exceptionOrNull()?.message ?: "加载失败"
-                Log.w(TAG, "加载外部功能插件 ${manifest.id} 失败：$err")
+                Log.w(TAG, "加载功能插件 ${manifest.id} 失败：$err")
                 entries += ExternalPluginEntry(manifest, file.absolutePath, enabled = true, loadError = err)
             }
         }
@@ -206,7 +350,7 @@ object FeaturePluginManager {
             instances.putAll(loaded)
         }
         externalPlugins = entries
-        Log.i(TAG, "扫描外部功能插件完成：共 ${entries.size} 个，已激活 ${loaded.size} 个")
+        Log.i(TAG, "扫描功能插件完成：共 ${entries.size} 个，已激活 ${loaded.size} 个")
         return entries
     }
 
@@ -221,44 +365,100 @@ object FeaturePluginManager {
     }
 
     fun uninstallExternal(context: Context, pluginId: String): Boolean {
+        val app = context.applicationContext
         val target = externalPlugins.firstOrNull { it.manifest.id == pluginId } ?: return false
         runCatching { File(target.filePath).delete() }
-        scanExternalPlugins(context)
+        // 清理只读 dex 缓存
+        val safeDir = File(app.codeCacheDir, "feature_plug_dex")
+        safeDir.listFiles { f -> f.name.startsWith("${pluginId.hashCode()}_") }?.forEach {
+            runCatching {
+                it.setWritable(true)
+                it.delete()
+            }
+        }
+        scanExternalPlugins(app)
         return true
     }
 
-    /** 从直链 URL 下载安装外部功能插件 APK，校验 `assets/aiotv-plugin.json` 后立即激活。 */
-    suspend fun installFromUrl(context: Context, url: String): Result<AioPluginManifest> = withContext(Dispatchers.IO) {
-        runCatching {
-            val clean = url.trim()
-            require(clean.startsWith("http://", true) || clean.startsWith("https://", true)) {
-                "请输入以 http:// 或 https:// 开头的插件包地址"
-            }
-            val app = context.applicationContext
-            val client = TlsCompat.builder()
-                .connectTimeout(15, TimeUnit.SECONDS)
-                .readTimeout(30, TimeUnit.SECONDS)
-                .followRedirects(true)
-                .build()
-            val tmp = File(app.cacheDir, "plugin_dl_${System.currentTimeMillis()}.apk")
-            try {
-                val req = Request.Builder().url(clean).get().build()
-                client.newCall(req).execute().use { resp ->
-                    if (!resp.isSuccessful) error("下载失败（HTTP ${resp.code}）")
-                    val body = resp.body ?: error("响应体为空")
-                    tmp.outputStream().use { out -> body.byteStream().copyTo(out) }
-                }
-                val manifest = readManifest(tmp)
-                    ?: error("该文件不是有效的 AioTV 功能插件（缺少 assets/aiotv-plugin.json）")
-                val safeName = manifest.id.replace(Regex("[^a-zA-Z0-9._-]"), "_") + ".apk"
-                val dest = File(pluginDir(app), safeName)
-                tmp.copyTo(dest, overwrite = true)
-                scanExternalPlugins(app)
-                manifest
-            } finally {
-                runCatching { tmp.delete() }
-            }
+    /** 从任意直链 URL 下载安装第三方功能插件 APK（同样自动适配 GitHub 镜像/直连）。 */
+    suspend fun installFromUrl(context: Context, url: String): Result<AioPluginManifest> {
+        val clean = url.trim()
+        if (!clean.startsWith("http://", true) && !clean.startsWith("https://", true)) {
+            return Result.failure(IllegalArgumentException("请输入以 http:// 或 https:// 开头的插件包地址"))
         }
+        val dummy = RemotePluginInfo(
+            id = "custom_${clean.hashCode()}",
+            name = "自定义插件",
+            tabLabel = "插件",
+            category = "第三方",
+            version = "",
+            description = "",
+            author = "Community",
+            downloadUrl = clean,
+            sizeBytes = 0L,
+            sha256 = "",
+        )
+        return installRemotePlugin(context, dummy)
+    }
+
+    private fun removeDisabledFlag(app: Context, pluginId: String) {
+        val sp = app.getSharedPreferences(PREF, Context.MODE_PRIVATE)
+        val current = sp.getString(K_DISABLED_EXTERNAL, "").orEmpty()
+            .split(',').map { it.trim() }.filter { it.isNotEmpty() }.toMutableSet()
+        if (current.remove(pluginId)) {
+            sp.edit().putString(K_DISABLED_EXTERNAL, current.joinToString(",")).apply()
+        }
+    }
+
+    private fun buildCandidateUrls(rawUrl: String): List<Pair<String, String>> {
+        val isGithub = rawUrl.startsWith("https://github.com/", true) ||
+            rawUrl.startsWith("https://raw.githubusercontent.com/", true)
+        if (!isGithub) return listOf("" to rawUrl)
+        val ordered = buildList {
+            add(preferredPrefix)
+            MIRROR_PREFIXES.forEach { if (it != preferredPrefix) add(it) }
+        }
+        return ordered.map { prefix -> prefix to (if (prefix.isEmpty()) rawUrl else prefix + rawUrl) }
+    }
+
+    private fun labelForPrefix(prefix: String): String = when {
+        prefix.isEmpty() -> "GitHub 直连"
+        prefix.contains("gh-proxy.com") -> "镜像 gh-proxy.com"
+        prefix.contains("ghfast.top") -> "镜像 ghfast.top"
+        prefix.contains("mirror.ghproxy.com") -> "镜像 ghproxy"
+        else -> prefix
+    }
+
+    private fun buildHttpClient(connectSec: Long, readSec: Long) = TlsCompat.builder()
+        .connectTimeout(connectSec, TimeUnit.SECONDS)
+        .readTimeout(readSec, TimeUnit.SECONDS)
+        .followRedirects(true)
+        .build()
+
+    private fun parseRegistryJson(text: String): List<RemotePluginInfo> {
+        val root = JSONObject(text)
+        val arr: JSONArray = root.optJSONArray("plugins") ?: return emptyList()
+        val out = ArrayList<RemotePluginInfo>(arr.length())
+        for (i in 0 until arr.length()) {
+            val o = arr.optJSONObject(i) ?: continue
+            val id = o.optString("id").trim()
+            val url = o.optString("downloadUrl").trim()
+            if (id.isEmpty() || url.isEmpty()) continue
+            out += RemotePluginInfo(
+                id = id,
+                name = o.optString("name").ifBlank { o.optString("tabLabel", id) },
+                tabLabel = o.optString("tabLabel").ifBlank { o.optString("name", id) },
+                category = o.optString("category", "扩展"),
+                version = o.optString("version", "1.0.0"),
+                description = o.optString("description", ""),
+                author = o.optString("author", "AioTV Official"),
+                downloadUrl = url,
+                sizeBytes = o.optLong("sizeBytes", 0L),
+                sha256 = o.optString("sha256", "").trim(),
+                minApiVersion = o.optInt("minApiVersion", 1),
+            )
+        }
+        return out
     }
 
     private fun readManifest(file: File): AioPluginManifest? = runCatching {
@@ -287,7 +487,6 @@ object FeaturePluginManager {
         file: File,
         manifest: AioPluginManifest,
     ): AioFeaturePlugin {
-        // Android 14+ 要求动态加载的 DEX/APK 必须为只读文件，先拷到私有只读缓存目录再加载
         val safeDir = File(app.codeCacheDir, "feature_plug_dex").apply { mkdirs() }
         val safeCopy = File(safeDir, "${manifest.id.hashCode()}_${file.lastModified()}.apk")
         if (!safeCopy.exists() || safeCopy.length() != file.length()) {

@@ -163,3 +163,22 @@
 # ── Media3 DASH / HLS Factory（DefaultMediaSourceFactory 反射构造）─────────
 -keep class androidx.media3.exoplayer.dash.DashMediaSource$Factory { <init>(...); }
 -keep class androidx.media3.exoplayer.hls.HlsMediaSource$Factory { <init>(...); }
+
+# ── 8. 官方/第三方外置功能插件（DexClassLoader 动态加载）宿主 ABI ─────────
+# 10 个官方功能插件已剥离到独立 GitHub 仓库（debby97cheer/aiotv-plugins）在线安装，
+# 运行时复用宿主的 Compose / Coil / Media3 / 公共 UI 组件与数据层。
+-keep class com.aiotvlauncher.plugin.sdk.** { *; }
+-keep interface com.aiotvlauncher.plugin.sdk.** { *; }
+-keep class com.aiotvlauncher.ui.theme.** { *; }
+-keep class com.aiotvlauncher.ui.components.** { *; }
+-keep class com.aiotvlauncher.ui.shell.** { *; }
+-keep class com.aiotvlauncher.feature.player.** { *; }
+-keep class com.aiotvlauncher.feature.media.** { *; }
+-keep class com.aiotvlauncher.data.** { *; }
+-keep class androidx.compose.** { *; }
+-dontwarn androidx.compose.**
+-keep class androidx.activity.compose.** { *; }
+-keep class coil.** { *; }
+-dontwarn coil.**
+-keep class androidx.media3.** { *; }
+-dontwarn androidx.media3.**

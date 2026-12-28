@@ -34,33 +34,49 @@ import com.aiotvlauncher.ui.theme.Palette
 import kotlinx.coroutines.launch
 
 /**
- * 设置 → 功能插件中心：
- * - 官方可选功能模块（动漫/直播/音乐/B站/A站/抖音/红果/短剧/阅读）按需一键安装或卸载；
- * - 外部第三方功能插件（基于 `plugin-sdk` 开发的 `.apk` / `.aiotv-plug`）扫描、URL 下载安装、启停与卸载。
+ * 设置 → 功能插件中心（真·外置在线插件市场）：
+ * - 主壳默认仅保留「应用、影视、设置」，商店/动漫/直播/音乐/B站/A站/抖音/红果/短剧/阅读均托管于独立 GitHub 插件仓库；
+ * - 按网络自动在「GitHub 直连」与国内多镜像源间切换拉取清单和下载 `.apk` 插件包；
+ * - 支持一键在线安装、更新、启停、真卸载（删除本地 `.apk`）、自定义插件仓库 URL 与第三方直链安装。
  */
 @Composable
 internal fun FeaturePluginPage() {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var urlDialogOpen by remember { mutableStateOf(false) }
+    var repoDialogOpen by remember { mutableStateOf(false) }
+    var loadingCatalog by remember { mutableStateOf(false) }
     var busyHint by remember { mutableStateOf<String?>(null) }
 
     LaunchedEffect(Unit) {
         FeaturePluginManager.init(context)
+        if (FeaturePluginManager.remoteCatalog.isEmpty()) {
+            loadingCatalog = true
+            FeaturePluginManager.fetchRemoteCatalog(context)
+            loadingCatalog = false
+        }
     }
 
-    val enabledSet = FeaturePluginManager.enabledModules
-    val externals = FeaturePluginManager.externalPlugins
-    val pluginDirPath = remember(context) { FeaturePluginManager.pluginDir(context).absolutePath }
+    val remoteList = FeaturePluginManager.remoteCatalog
+    val installedList = FeaturePluginManager.externalPlugins
+    val installedMap = remember(installedList) { installedList.associateBy { it.manifest.id } }
+    val downloadingId = FeaturePluginManager.downloadingPluginId
+    val dlProgress = FeaturePluginManager.downloadProgress
 
     Column(Modifier.fillMaxWidth()) {
-        SectionLabel("核心模式说明")
+        SectionLabel("极简核心 + 在线插件仓库")
         Text(
-            text = "默认极简底座仅保留「应用、影视、我的、商店、设置」。以下功能均可按需安装或卸载，未安装模块不会出现在顶栏也不占用内存。",
+            text = "主程序仅保留「应用、影视、设置」，所有扩展插件均独立托管在 GitHub 插件仓库按需在线下载（自动适配直连 / 国内镜像），本地不预装多余模块。",
             color = Palette.TextMuted,
             fontSize = 12.sp,
             lineHeight = 18.sp,
             modifier = Modifier.padding(horizontal = 4.dp, vertical = 4.dp),
+        )
+        Text(
+            text = "当前网络通道：${FeaturePluginManager.activeChannelLabel}   ·   已装插件：${installedList.size} 个",
+            color = Palette.Accent,
+            fontSize = 12.sp,
+            modifier = Modifier.padding(horizontal = 4.dp, vertical = 2.dp),
         )
         Spacer(Modifier.height(8.dp))
 
@@ -68,53 +84,95 @@ internal fun FeaturePluginPage() {
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            SmallButton(label = "全部安装（${FeaturePluginManager.OFFICIAL_MODULES.size}个）") {
-                FeaturePluginManager.setAllOfficialModules(context, true)
-                Toast.makeText(context, "已启用全部官方功能插件", Toast.LENGTH_SHORT).show()
+            SmallButton(label = if (loadingCatalog) "刷新中…" else "刷新在线插件库") {
+                if (loadingCatalog) return@SmallButton
+                scope.launch {
+                    loadingCatalog = true
+                    val res = FeaturePluginManager.fetchRemoteCatalog(context)
+                    loadingCatalog = false
+                    res.onSuccess {
+                        Toast.makeText(context, "已同步 ${it.size} 个在线插件（${FeaturePluginManager.activeChannelLabel}）", Toast.LENGTH_SHORT).show()
+                    }.onFailure {
+                        Toast.makeText(context, "拉取失败：${it.message}", Toast.LENGTH_LONG).show()
+                    }
+                }
             }
-            SmallButton(label = "恢复极简核心") {
-                FeaturePluginManager.setAllOfficialModules(context, false)
-                Toast.makeText(context, "已卸载全部可选模块，恢复极简核心", Toast.LENGTH_SHORT).show()
+            SmallButton(label = "从 URL 安装插件") { urlDialogOpen = true }
+            SmallButton(label = "插件仓库地址") { repoDialogOpen = true }
+            SmallButton(label = "扫描本地") {
+                val list = FeaturePluginManager.scanExternalPlugins(context)
+                Toast.makeText(context, "扫描完成：已识别 ${list.size} 个本地插件", Toast.LENGTH_SHORT).show()
             }
         }
 
+        busyHint?.let { msg ->
+            Spacer(Modifier.height(6.dp))
+            Text(msg, color = Palette.Accent, fontSize = 12.sp)
+        }
+        FeaturePluginManager.registryError?.let { err ->
+            Spacer(Modifier.height(6.dp))
+            Text("在线仓库拉取异常：$err", color = Palette.Warn, fontSize = 12.sp)
+        }
+
         Spacer(Modifier.height(16.dp))
-        SectionLabel("官方可选功能插件（已装 ${enabledSet.size} / ${FeaturePluginManager.OFFICIAL_MODULES.size}）")
+        SectionLabel("官方在线扩展插件（${remoteList.size} 个可用）")
         Spacer(Modifier.height(6.dp))
 
-        FeaturePluginManager.OFFICIAL_MODULES.forEach { mod ->
-            val installed = mod.tab in enabledSet
-            FocusableTile(
-                modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp),
-                corner = 14.dp,
-                focusedScale = 1.0f,
-                baseColor = if (installed) Palette.Accent.copy(alpha = 0.14f) else Palette.Glass,
-                focusedColor = Palette.GlassStrong,
-                borderColor = if (installed) Palette.Accent.copy(alpha = 0.50f) else Color.Transparent,
-                focusedBorderColor = Palette.FocusRing,
-                onClick = {
-                    FeaturePluginManager.setModuleInstalled(context, mod.tab, !installed)
-                    Toast.makeText(
-                        context,
-                        if (!installed) "已安装「${mod.name}」插件，已加入顶栏" else "已卸载「${mod.name}」插件",
-                        Toast.LENGTH_SHORT,
-                    ).show()
-                },
-            ) {
+        if (loadingCatalog && remoteList.isEmpty()) {
+            Text(
+                text = "正在通过直连 / 国内镜像拉取官方插件清单…",
+                color = Palette.TextMuted,
+                fontSize = 12.5.sp,
+                modifier = Modifier.padding(horizontal = 4.dp, vertical = 8.dp),
+            )
+        } else if (remoteList.isEmpty()) {
+            Text(
+                text = "暂未获取到在线插件清单，请点击上方「刷新在线插件库」重试，或检查网络连接。",
+                color = Palette.TextMuted,
+                fontSize = 12.sp,
+                modifier = Modifier.padding(horizontal = 4.dp, vertical = 8.dp),
+            )
+        } else {
+            remoteList.forEach { remote ->
+                val local = installedMap[remote.id]
+                val isDownloading = downloadingId == remote.id
+                val hasUpdate = local != null && local.manifest.version != remote.version
+                val sizeMb = if (remote.sizeBytes > 0) {
+                    if (remote.sizeBytes >= 1024 * 1024) {
+                        "%.2f MB".format(remote.sizeBytes / (1024.0 * 1024.0))
+                    } else {
+                        "${(remote.sizeBytes / 1024).coerceAtLeast(1)} KB"
+                    }
+                } else ""
+
                 Row(
-                    Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(bottom = 8.dp)
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(
+                            if (local != null && local.enabled && local.loadError == null) {
+                                Palette.Accent.copy(alpha = 0.14f)
+                            } else {
+                                Palette.Glass
+                            },
+                        )
+                        .padding(horizontal = 16.dp, vertical = 12.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Column(Modifier.weight(1f)) {
-                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
                             Text(
-                                mod.name,
-                                color = if (installed) Palette.Accent else Palette.TextPrimary,
+                                text = remote.name,
+                                color = if (local != null) Palette.Accent else Palette.TextPrimary,
                                 fontSize = 15.sp,
                                 fontWeight = FontWeight.SemiBold,
                             )
                             Text(
-                                mod.category,
+                                text = remote.category,
                                 color = Palette.TextMuted,
                                 fontSize = 10.5.sp,
                                 modifier = Modifier
@@ -122,63 +180,91 @@ internal fun FeaturePluginPage() {
                                     .background(Color(0x1FFFFFFF))
                                     .padding(horizontal = 6.dp, vertical = 2.dp),
                             )
+                            Text(
+                                text = buildString {
+                                    append("v${remote.version}")
+                                    if (sizeMb.isNotEmpty()) append(" · $sizeMb")
+                                },
+                                color = Palette.TextMuted,
+                                fontSize = 11.sp,
+                            )
                         }
                         Spacer(Modifier.height(3.dp))
-                        Text(mod.summary, color = Palette.TextMuted, fontSize = 12.sp)
+                        Text(
+                            text = when {
+                                local?.loadError != null -> "加载异常：${local.loadError}"
+                                else -> remote.description
+                            },
+                            color = if (local?.loadError != null) Palette.Warn else Palette.TextMuted,
+                            fontSize = 12.sp,
+                        )
                     }
-                    Spacer(Modifier.width(12.dp))
-                    Text(
-                        text = if (installed) "已安装 · 点此卸载" else "未安装 · 点此安装",
-                        color = if (installed) Palette.Accent else Palette.TextSecondary,
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.Medium,
-                    )
+                    Spacer(Modifier.width(10.dp))
+                    if (isDownloading) {
+                        Text(
+                            text = if (dlProgress >= 0) "下载中 $dlProgress%" else "下载中…",
+                            color = Palette.Accent,
+                            fontSize = 12.5.sp,
+                            fontWeight = FontWeight.Medium,
+                        )
+                    } else if (local == null) {
+                        SmallButton(label = "在线安装") {
+                            if (downloadingId != null) return@SmallButton
+                            scope.launch {
+                                busyHint = "正在在线下载「${remote.name}」…"
+                                val res = FeaturePluginManager.installRemotePlugin(context, remote)
+                                busyHint = null
+                                res.onSuccess { m ->
+                                    Toast.makeText(context, "已安装「${m.tabLabel}」v${m.version}，已加入顶栏", Toast.LENGTH_SHORT).show()
+                                }.onFailure { err ->
+                                    Toast.makeText(context, "安装失败：${err.message}", Toast.LENGTH_LONG).show()
+                                }
+                            }
+                        }
+                    } else {
+                        if (hasUpdate) {
+                            SmallButton(label = "更新") {
+                                if (downloadingId != null) return@SmallButton
+                                scope.launch {
+                                    busyHint = "正在更新「${remote.name}」…"
+                                    val res = FeaturePluginManager.installRemotePlugin(context, remote)
+                                    busyHint = null
+                                    res.onSuccess { m ->
+                                        Toast.makeText(context, "已更新「${m.tabLabel}」至 v${m.version}", Toast.LENGTH_SHORT).show()
+                                    }.onFailure { err ->
+                                        Toast.makeText(context, "更新失败：${err.message}", Toast.LENGTH_LONG).show()
+                                    }
+                                }
+                            }
+                            Spacer(Modifier.width(6.dp))
+                        }
+                        SmallButton(label = if (local.enabled) "停用" else "启用") {
+                            FeaturePluginManager.setExternalEnabled(context, local.manifest.id, !local.enabled)
+                        }
+                        Spacer(Modifier.width(6.dp))
+                        SmallButton(label = "卸载") {
+                            FeaturePluginManager.uninstallExternal(context, local.manifest.id)
+                            Toast.makeText(context, "已卸载并删除「${remote.name}」插件包", Toast.LENGTH_SHORT).show()
+                        }
+                    }
                 }
             }
         }
 
-        Spacer(Modifier.height(16.dp))
-        SectionLabel("第三方扩展插件（AioTV Plugin SDK v1）")
-        Text(
-            text = "外部插件目录：$pluginDirPath（放入含 assets/aiotv-plugin.json 的 .apk / .aiotv-plug 即可自动扩展新 Tab）",
-            color = Palette.TextMuted,
-            fontSize = 11.5.sp,
-            lineHeight = 17.sp,
-            modifier = Modifier.padding(horizontal = 4.dp, vertical = 4.dp),
-        )
-        Spacer(Modifier.height(8.dp))
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
-        ) {
-            SmallButton(label = "从 URL 安装插件") { urlDialogOpen = true }
-            SmallButton(label = "重新扫描目录") {
-                val list = FeaturePluginManager.scanExternalPlugins(context)
-                Toast.makeText(context, "扫描完成：发现 ${list.size} 个外部功能插件", Toast.LENGTH_SHORT).show()
-            }
-        }
-        busyHint?.let { msg ->
+        val remoteIds = remember(remoteList) { remoteList.map { it.id }.toSet() }
+        val thirdParty = remember(installedList, remoteIds) { installedList.filter { it.manifest.id !in remoteIds } }
+        if (thirdParty.isNotEmpty()) {
+            Spacer(Modifier.height(16.dp))
+            SectionLabel("已安装的第三方扩展插件（${thirdParty.size} 个）")
             Spacer(Modifier.height(6.dp))
-            Text(msg, color = Palette.Accent, fontSize = 12.sp)
-        }
-        Spacer(Modifier.height(10.dp))
-
-        if (externals.isEmpty()) {
-            Text(
-                text = "当前未安装第三方外部插件。开发者可参考仓库 docs/PLUGIN_DEV.md 基于 plugin-sdk 编写新 Tab 插件。",
-                color = Palette.TextMuted,
-                fontSize = 12.sp,
-                modifier = Modifier.padding(horizontal = 4.dp, vertical = 6.dp),
-            )
-        } else {
-            externals.forEach { ext ->
+            thirdParty.forEach { ext ->
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(bottom = 8.dp)
                         .clip(RoundedCornerShape(14.dp))
                         .background(
-                            if (ext.enabled && ext.loadError == null) Palette.Accent.copy(alpha = 0.14f) else Palette.Glass
+                            if (ext.enabled && ext.loadError == null) Palette.Accent.copy(alpha = 0.14f) else Palette.Glass,
                         )
                         .padding(horizontal = 16.dp, vertical = 12.dp),
                     verticalAlignment = Alignment.CenterVertically,
@@ -203,9 +289,9 @@ internal fun FeaturePluginPage() {
                         FeaturePluginManager.setExternalEnabled(context, ext.manifest.id, !ext.enabled)
                     }
                     Spacer(Modifier.width(6.dp))
-                    SmallButton(label = "删除") {
+                    SmallButton(label = "卸载") {
                         FeaturePluginManager.uninstallExternal(context, ext.manifest.id)
-                        Toast.makeText(context, "已删除「${ext.manifest.tabLabel}」", Toast.LENGTH_SHORT).show()
+                        Toast.makeText(context, "已卸载「${ext.manifest.tabLabel}」", Toast.LENGTH_SHORT).show()
                     }
                 }
             }
@@ -215,7 +301,7 @@ internal fun FeaturePluginPage() {
     if (urlDialogOpen) {
         TextInputPanel(
             title = "从 URL 下载安装功能插件",
-            hint = "输入符合 AioTV Plugin SDK v1 规范的 .apk 或 .aiotv-plug 直链地址",
+            hint = "输入符合 AioTV Plugin SDK v1 规范的 .apk 或 .aiotv-plug 直链地址（支持 GitHub 自动镜像加速）",
             label = "插件下载地址",
             initial = "",
             onDismiss = { urlDialogOpen = false },
@@ -230,6 +316,30 @@ internal fun FeaturePluginPage() {
                         Toast.makeText(context, "已安装「${m.tabLabel}」v${m.version}，已加入顶栏", Toast.LENGTH_LONG).show()
                     }.onFailure { err ->
                         Toast.makeText(context, "安装失败：${err.message}", Toast.LENGTH_LONG).show()
+                    }
+                }
+            },
+        )
+    }
+
+    if (repoDialogOpen) {
+        TextInputPanel(
+            title = "自定义在线插件仓库地址",
+            hint = "输入 registry.json 地址，留空恢复默认官方仓库（debby97cheer/aiotv-plugins）",
+            label = "仓库 registry.json URL",
+            initial = FeaturePluginManager.registryUrl,
+            onDismiss = { repoDialogOpen = false },
+            onSubmit = { raw ->
+                repoDialogOpen = false
+                FeaturePluginManager.setRegistryUrl(context, raw)
+                scope.launch {
+                    loadingCatalog = true
+                    val res = FeaturePluginManager.fetchRemoteCatalog(context)
+                    loadingCatalog = false
+                    res.onSuccess {
+                        Toast.makeText(context, "已切换并拉取 ${it.size} 个插件", Toast.LENGTH_SHORT).show()
+                    }.onFailure { err ->
+                        Toast.makeText(context, "拉取失败：${err.message}", Toast.LENGTH_LONG).show()
                     }
                 }
             },

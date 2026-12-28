@@ -50,7 +50,6 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import com.aiotvlauncher.data.tvbox.TvBoxStore
-import com.aiotvlauncher.feature.live.LiveScreen
 import com.aiotvlauncher.feature.media.MediaScreen
 import com.aiotvlauncher.feature.media.SubscribeHub
 import com.aiotvlauncher.feature.media.SubscribePanel
@@ -61,8 +60,6 @@ import com.aiotvlauncher.feature.search.SearchScreen
 import com.aiotvlauncher.feature.settings.SettingsScreen
 import kotlinx.coroutines.launch
 import com.aiotvlauncher.feature.library.LibraryScreen
-import com.aiotvlauncher.feature.drama.DramaScreen
-import com.aiotvlauncher.feature.reader.ReaderScreen
 
 /** 滚动联动（NavMode.SCROLL）累计多少像素才收起顶栏：太小会随微抖闪烁。 */
 private const val NAV_SCROLL_STEP = 28f
@@ -300,23 +297,6 @@ fun NextTvApp() {
                     )
                 }.onFailure {
                     com.aiotvlauncher.data.diag.LogFacade.w("JarSelfCheck", "自检失败：${it.message}")
-                }
-                // 阅读链路自检：TXT（编码/分章/正文/进度）+ 内置书源（发现/详情/目录/正文）
-                // 每条结论一行 logcat，避免在电视上靠点击去猜哪一步坏了。
-                runCatching {
-                    // 没有任何 TXT 源时，自动扫描并导入一本 —— 电视上没法用遥控器点，
-                    // 而"本地导入能不能用"正是要验证的东西。走的是和 UI 完全相同的代码路径。
-                    val hasTxt = com.aiotvlauncher.data.reader.ReaderHub.sources
-                        .any { it.origin == com.aiotvlauncher.data.reader.ReaderHub.Origin.TXT && it.location.isNotBlank() }
-                    if (!hasTxt) {
-                        val report = com.aiotvlauncher.data.reader.ReaderSelfCheck.runLocalImport(appContext)
-                        report.lineSequence().forEach {
-                            com.aiotvlauncher.data.diag.LogFacade.i("ReaderSelfCheck", it)
-                        }
-                    }
-                    com.aiotvlauncher.data.reader.ReaderSelfCheck.runAll(appContext)
-                }.onFailure {
-                    com.aiotvlauncher.data.diag.LogFacade.w("ReaderSelfCheck", "阅读自检异常：${it.message}")
                 }
             }
         }
@@ -805,82 +785,12 @@ fun NextTvApp() {
             } else {
                 when (tab) {
                     // 4.1：应用 Tab 直接渲染上游 Aerial 的 HomeScreen（不是仿写）。
-                    // 旧的自绘桌面 AppsScreen 保留在代码里做回退，但不再挂在这里。
                     HomeTab.APPS -> com.aiotvlauncher.feature.desktop.AerialHomeHost(Modifier.fillMaxSize())
                     HomeTab.MEDIA -> MediaScreen(Modifier.fillMaxSize())
-                    HomeTab.ANIME -> com.aiotvlauncher.feature.anime.AnimeScreen(Modifier.fillMaxSize())
-                    HomeTab.LIVE -> LiveScreen(
-                        // 沉浸式：内容自己铺满，不再给顶栏留 74dp
-                        modifier = Modifier.fillMaxSize(),
-                        onOpenSettings = { AppNav.goSettings("片源接入") },
-                    )
-                    HomeTab.MUSIC -> com.aiotvlauncher.feature.music.MusicScreen(
-                        modifier = Modifier.fillMaxSize(),
-                    )
-                    HomeTab.BILI -> com.aiotvlauncher.feature.bili.BiliScreen(
-                        modifier = Modifier.fillMaxSize(),
-                    )
-                    HomeTab.ACFUN -> com.aiotvlauncher.feature.acfun.AcFunScreen(
-                        modifier = Modifier.fillMaxSize(),
-                    )
-                    HomeTab.DOUYIN -> com.aiotvlauncher.feature.douyin.DouyinScreen(
-                        modifier = Modifier.fillMaxSize(),
-                    )
-                    HomeTab.DRAMA -> DramaScreen(
-                        // 沉浸式：内容自己铺满，不再给顶栏留 74dp
-                        modifier = Modifier.fillMaxSize(),
-                        openSeriesId = dramaOpenSeries,
-                        onOpenSeriesConsumed = { dramaOpenSeries = null },
-                    )
-                    HomeTab.HONGGUO -> com.aiotvlauncher.feature.hongguo.HongguoTabScreen(
-                        modifier = Modifier.fillMaxSize(),
-                        onReturnToNav = { focusTopNav() },
-                    )
-                    HomeTab.READER -> ReaderScreen(
-                        // 不在这里留顶栏高度：阅读页会自己判断——
-                        // 列表页留 74dp 给顶栏，阅读/详情沉浸时留 0，
-                        // 否则收起顶栏后正文上方会空出一条死区（实测很明显）。
-                        modifier = Modifier.fillMaxSize(),
-                        openBookId = readerOpenBook,
-                        // 「我的」页点小说/漫画：直接进阅读器正文，不停在书籍详情页
-                        openBookDirect = true,
-                        onOpenBookConsumed = { readerOpenBook = null },
-                    )
                     HomeTab.LIBRARY -> LibraryScreen(
-                        // 沉浸式：内容自己铺满，不再给顶栏留 74dp
                         modifier = Modifier.fillMaxSize(),
                         onOpenItem = { item ->
-                            // 「我的」页的收藏 / 继续观看 / 最近播放：一律跳过详情页直接起播。
                             when {
-                                // 短剧收藏存的是 drama:<series_id>，采集站里根本没有这些剧，
-                                // 让它走影视页的「按标题搜片源」只会空转卡在加载层。
-                                // 这里直接解析分集 + 取流，播放器自带连播队列。
-                                item.id.startsWith("hongguo:") -> {
-                                    val sid = item.id.removePrefix("hongguo:")
-                                    directPlayScope.launch {
-                                        val hist = runCatching {
-                                            com.aiotvlauncher.data.db.LibraryStore.progress(item.id)
-                                        }.getOrNull()
-                                        val epIdx = (hist?.episodeIndex ?: 0).coerceAtLeast(0)
-                                        val r = com.aiotvlauncher.feature.hongguo.HongguoEngine.playFromLibrary(
-                                            context = appContext,
-                                            seriesId = sid,
-                                            title = item.name,
-                                            cover = item.pic,
-                                            episodeIndex = epIdx,
-                                            resumeMs = hist?.positionMs ?: 0L,
-                                        )
-                                        r.exceptionOrNull()?.let { e ->
-                                            kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) {
-                                                android.widget.Toast.makeText(
-                                                    appContext,
-                                                    "直接播放失败：${e.message ?: "未知原因"}",
-                                                    android.widget.Toast.LENGTH_LONG,
-                                                ).show()
-                                            }
-                                        }
-                                    }
-                                }
                                 item.id.startsWith("drama:") -> {
                                     val sid = item.id.removePrefix("drama:")
                                     directPlayScope.launch {
@@ -898,8 +808,6 @@ fun NextTvApp() {
                                         }
                                     }
                                 }
-                                // 影视 / 电影：带上上次播成功的线路，DetailScreen 会直接起播；
-                                // 线路缓存缺失时才回退搜片源（那一层现在有返回键和超时）。
                                 else -> {
                                     SearchHub.open(item, playDirect = true)
                                     selected = HomeTab.MEDIA
@@ -907,23 +815,37 @@ fun NextTvApp() {
                             }
                         },
                         onOpenSeries = { seriesId ->
-                            // 下载页的「去详情」：切到短剧 Tab 并让它直开这部剧
                             dramaOpenSeries = seriesId
-                            selected = HomeTab.DRAMA
+                            val dramaPlug = com.aiotvlauncher.data.plugin.FeaturePluginManager.externalPluginById("official.drama")
+                            if (dramaPlug != null) activeExternalPluginId = dramaPlug.id
+                            else AppNav.goSettings("功能插件")
                         },
                         onOpenBook = { bookId ->
-                            // 漫画收藏点开：切到阅读 Tab 并直开详情（阅读页承载章节与进度）
                             readerOpenBook = bookId
-                            selected = HomeTab.READER
+                            val readerPlug = com.aiotvlauncher.data.plugin.FeaturePluginManager.externalPluginById("official.reader")
+                            if (readerPlug != null) activeExternalPluginId = readerPlug.id
+                            else AppNav.goSettings("功能插件")
                         },
                         onOpenProviderEntry = { providerKey, entry ->
-                            // 扩展源 / 脚本源收藏点开：切到影视 Tab 直开对应扩展源条目
                             SearchHub.openProviderEntry(providerKey, entry)
                             selected = HomeTab.MEDIA
                         },
                     )
-                    HomeTab.STORE -> com.aiotvlauncher.feature.store.StoreScreen(Modifier.fillMaxSize())
                     HomeTab.SETTINGS -> SettingsScreen(Modifier.fillMaxSize())
+                    else -> {
+                        // 所有扩展功能模块已外置到 GitHub 插件仓库：若已安装对应插件则直达，否则引导安装
+                        val expectedId = com.aiotvlauncher.data.plugin.FeaturePluginManager.pluginIdForLegacyTab(tab)
+                        val installed = expectedId?.let { com.aiotvlauncher.data.plugin.FeaturePluginManager.externalPluginById(it) }
+                        if (installed != null) {
+                            com.aiotvlauncher.feature.plugin.FeaturePluginHostView(
+                                plugin = installed,
+                                onReturnToNav = { focusTopNav() },
+                                modifier = Modifier.fillMaxSize(),
+                            )
+                        } else {
+                            com.aiotvlauncher.feature.desktop.AerialHomeHost(Modifier.fillMaxSize())
+                        }
+                    }
                 }
             }
         }

@@ -173,6 +173,22 @@ object Images {
                         }
                         alt?.close()
                     }
+                    // 豆瓣高清大图 /view/photo/l/ 偶发 404/403 时，自动无感回落原 s_ratio_poster 缩略图兜底，确保绝不黑块
+                    if (!resp.isSuccessful &&
+                        req.url.host.endsWith("doubanio.com", ignoreCase = true) &&
+                        req.url.encodedPath.contains("/view/photo/l/")
+                    ) {
+                        val fallbackPath = req.url.encodedPath.replace("/view/photo/l/", "/view/photo/s_ratio_poster/")
+                        val fallbackReq = req.newBuilder()
+                            .url(req.url.newBuilder().encodedPath(fallbackPath).build())
+                            .build()
+                        val alt = runCatching { chain.proceed(fallbackReq) }.getOrNull()
+                        if (alt != null && alt.isSuccessful) {
+                            resp.close()
+                            return@addInterceptor withImageContentType(alt)
+                        }
+                        alt?.close()
+                    }
                     // 部分短剧图床（黄果 AI / 笔盒 / 帝果等）拒收跨站或同源 Referer 返回 403/404/418，剥离 Referer 再试一次
                     if ((resp.code == 403 || resp.code == 404 || resp.code == 418) && req.header("Referer") != null) {
                         val noRefReq = req.newBuilder().removeHeader("Referer").build()
