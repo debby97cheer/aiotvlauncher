@@ -162,7 +162,8 @@ fun FeaturePluginHostView(
                     val wrapper = PluginFocusHostLayout(ctx) {
                         onReturnToNav()
                     }
-                    val child = plugin.createView(ctx, hostContext)
+                    val pluginCtx = com.aiotvlauncher.data.plugin.FeaturePluginManager.createPluginContext(ctx, plugin.id)
+                    val child = plugin.createView(pluginCtx, hostContext)
                     wrapper.addView(
                         child,
                         FrameLayout.LayoutParams(

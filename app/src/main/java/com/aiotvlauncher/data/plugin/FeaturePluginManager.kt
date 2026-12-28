@@ -1,6 +1,10 @@
 package com.aiotvlauncher.data.plugin
 
 import android.content.Context
+import android.content.ContextWrapper
+import android.content.res.AssetManager
+import android.content.res.Resources
+import android.os.Build
 import android.os.Environment
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -111,8 +115,11 @@ object FeaturePluginManager {
     @Volatile
     private var preferredPrefix: String = MIRROR_PREFIXES.first()
 
-    /** 已实例化的插件对象表（id -> AioFeaturePlugin）。 */
+    /** 已实例化的插件对象表（id -> AioFeaturePlugin）及其 APK 路径 / 类加载器，供挂载独立资源与 .so 使用。 */
     private val instances = LinkedHashMap<String, AioFeaturePlugin>()
+    private val pluginApkPaths = LinkedHashMap<String, String>()
+    private val pluginClassLoaders = LinkedHashMap<String, ClassLoader>()
+    private val pluginResourcesCache = LinkedHashMap<String, Pair<AssetManager, Resources>>()
 
     @Volatile
     private var appCtx: Context? = null
@@ -349,6 +356,9 @@ object FeaturePluginManager {
             instances.values.forEach { old -> if (old.id !in loaded) runCatching { old.onDestroy() } }
             instances.clear()
             instances.putAll(loaded)
+            pluginApkPaths.keys.retainAll(loaded.keys)
+            pluginClassLoaders.keys.retainAll(loaded.keys)
+            pluginResourcesCache.keys.retainAll(loaded.keys)
         }
         externalPlugins = entries
         Log.i(TAG, "扫描功能插件完成：共 ${entries.size} 个，已激活 ${loaded.size} 个")
@@ -483,23 +493,98 @@ object FeaturePluginManager {
         }
     }.getOrNull()
 
+    /**
+     * 为需要读取自身 `assets/`、`res/` 与 `.so` 原生库的重型插件构造隔离的 [ContextWrapper]。
+     * - `assets` / `resources` 合并了插件 APK 路径，插件内部 `assets.open(...)` 与 `R.drawable.*` 均原生生效；
+     * - `applicationContext` 返回自身，防止插件通过 `context.applicationContext.assets` 读错到宿主资产；
+     * - 系统服务、数据库路径、文件目录与 Theme 全部安全委托给宿主。
+     */
+    fun createPluginContext(base: Context, pluginId: String): Context {
+        val apkPath = synchronized(instances) { pluginApkPaths[pluginId] } ?: return base
+        val loader = synchronized(instances) { pluginClassLoaders[pluginId] } ?: base.classLoader
+        val pair = synchronized(instances) {
+            pluginResourcesCache[pluginId] ?: runCatching {
+                val am = AssetManager::class.java.getDeclaredConstructor().newInstance()
+                val addAssetPath = AssetManager::class.java.getMethod("addAssetPath", String::class.java)
+                addAssetPath.invoke(am, apkPath)
+                @Suppress("DEPRECATION")
+                val res = Resources(am, base.resources.displayMetrics, base.resources.configuration)
+                (am to res).also { pluginResourcesCache[pluginId] = it }
+            }.getOrNull()
+        } ?: return base
+        val (pluginAssets, pluginRes) = pair
+        return object : ContextWrapper(base) {
+            private var pluginTheme: Resources.Theme? = null
+            override fun getAssets(): AssetManager = pluginAssets
+            override fun getResources(): Resources = pluginRes
+            override fun getClassLoader(): ClassLoader = loader
+            override fun getApplicationContext(): Context = this
+            override fun getTheme(): Resources.Theme {
+                return pluginTheme ?: pluginRes.newTheme().apply {
+                    setTo(base.theme)
+                    pluginTheme = this
+                }
+            }
+        }
+    }
+
+    private fun extractNativeLibs(app: Context, apkFile: File, cacheKey: String): String? {
+        val libDir = File(app.codeCacheDir, "feature_plug_lib/$cacheKey")
+        var extracted = false
+        runCatching {
+            ZipFile(apkFile).use { zip ->
+                val abis = Build.SUPPORTED_ABIS.toList()
+                val matchedAbi = abis.firstOrNull { abi ->
+                    val prefix = "lib/$abi/"
+                    zip.entries().asSequence().any { !it.isDirectory && it.name.startsWith(prefix) && it.name.endsWith(".so") }
+                } ?: return@use
+                libDir.mkdirs()
+                val prefix = "lib/$matchedAbi/"
+                val entries = zip.entries()
+                while (entries.hasMoreElements()) {
+                    val e = entries.nextElement()
+                    if (e.isDirectory || !e.name.startsWith(prefix) || !e.name.endsWith(".so")) continue
+                    val soName = e.name.substringAfterLast('/')
+                    val outFile = File(libDir, soName)
+                    if (!outFile.exists() || outFile.length() != e.size) {
+                        zip.getInputStream(e).use { input ->
+                            outFile.outputStream().use { out -> input.copyTo(out) }
+                        }
+                        outFile.setReadable(true, false)
+                        outFile.setExecutable(true, false)
+                    }
+                    extracted = true
+                }
+            }
+        }
+        return if (extracted) libDir.absolutePath else null
+    }
+
     private fun instantiatePlugin(
         app: Context,
         file: File,
         manifest: AioPluginManifest,
     ): AioFeaturePlugin {
+        val cacheKey = "${manifest.id.hashCode()}_${file.lastModified()}"
         val safeDir = File(app.codeCacheDir, "feature_plug_dex").apply { mkdirs() }
-        val safeCopy = File(safeDir, "${manifest.id.hashCode()}_${file.lastModified()}.apk")
+        val safeCopy = File(safeDir, "$cacheKey.apk")
         if (!safeCopy.exists() || safeCopy.length() != file.length()) {
             safeCopy.setWritable(true)
             file.copyTo(safeCopy, overwrite = true)
         }
         safeCopy.setReadOnly()
         val optDir = File(app.codeCacheDir, "feature_plug_opt").apply { mkdirs() }
-        val loader = DexClassLoader(safeCopy.absolutePath, optDir.absolutePath, null, app.classLoader)
+        val nativeLibDir = extractNativeLibs(app, safeCopy, cacheKey)
+        val loader = DexClassLoader(safeCopy.absolutePath, optDir.absolutePath, nativeLibDir, app.classLoader)
         val clazz = loader.loadClass(manifest.entryClass)
         val obj = clazz.getDeclaredConstructor().newInstance()
-        return obj as? AioFeaturePlugin
+        val plugin = obj as? AioFeaturePlugin
             ?: error("${manifest.entryClass} 未实现 AioFeaturePlugin 接口")
+        synchronized(instances) {
+            pluginApkPaths[manifest.id] = safeCopy.absolutePath
+            pluginClassLoaders[manifest.id] = loader
+            pluginResourcesCache.remove(manifest.id)
+        }
+        return plugin
     }
 }

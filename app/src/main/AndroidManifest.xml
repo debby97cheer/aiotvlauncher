@@ -3,8 +3,9 @@
     xmlns:tools="http://schemas.android.com/tools">
 
     <uses-permission android:name="android.permission.INTERNET" />
-    <!-- 实时语音字幕：麦克风收音 -->
+    <!-- 实时语音字幕与 KTV 插件：麦克风收音与音频通道调节 -->
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
+    <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <uses-permission android:name="android.permission.ACCESS_WIFI_STATE" />
     <!-- 静态壁纸模式下同步更新系统 ImageWallpaper，配合 windowShowWallpaper 消除 QuickStep 全面屏手势闪黑 -->
