@@ -103,16 +103,10 @@ fun FeaturePluginHostView(
         }
     }
 
-    val topInset = if (ShellChrome.topBarVisible && !TopNavPrefs.navPos.atBottom) {
-        if (compact) 58.dp else 76.dp
-    } else 0.dp
-    val bottomInset = if (ShellChrome.topBarVisible && TopNavPrefs.navPos.atBottom) 76.dp else 0.dp
-
     Box(
         modifier = modifier
             .fillMaxSize()
-            .background(Color(0xFF0A0D14))
-            .padding(top = topInset, bottom = bottomInset),
+            .background(Color.Transparent),
     ) {
         key(plugin.id) {
             AndroidView(

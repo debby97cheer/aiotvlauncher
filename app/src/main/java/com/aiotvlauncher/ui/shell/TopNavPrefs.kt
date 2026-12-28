@@ -80,7 +80,7 @@ object TopNavPrefs {
     /** 微调步长可选项（dp）与默认值。**本项目定制**。 */
     val NAV_STEPS = listOf(8, 16, 32, 48)
     private const val NAV_STEP_DEFAULT = 16
-    private const val NAV_OFFSET_MAX_X = 640f
+    private const val NAV_OFFSET_MAX_X = 1280f
     private const val NAV_OFFSET_MAX_Y = 500f
 
     /** 出厂顺序：应用 → 影视 → 短剧 → 我的 → 直播 → 设置。 */

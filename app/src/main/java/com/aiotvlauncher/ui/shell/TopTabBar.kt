@@ -90,8 +90,8 @@ fun TopTabBar(
     selected: HomeTab,
     onSelect: (HomeTab) -> Unit,
     modifier: Modifier = Modifier,
-    /** 直接显示在顶栏的 Tab 数量，其余折叠进「更多」。默认 15 个，超出才折叠。 */
-    primaryCount: Int = 15,
+    /** 直接显示在顶栏的 Tab 上限（核心 + 扩展插件合计），超出自动折叠进「更多 ▾」下拉菜单。 */
+    primaryCount: Int = 10,
     /** 左上角放大镜。搜索不再占一个 Tab，改成图标入口。 */
     onSearch: () -> Unit = {},
     /** 当前是否停在搜索页（用于给放大镜描边）。 */
@@ -155,7 +155,13 @@ fun TopTabBar(
 
     val measurer = rememberTextMeasurer()
     val density = LocalDensity.current
-    val denseTabs = tabs.size > 10
+    val allItems = remember(tabs, externalTabs) {
+        buildList<NavBarItem> {
+            tabs.forEach { add(NavBarItem.Core(it)) }
+            externalTabs.forEach { (id, label) -> add(NavBarItem.Ext(id, label)) }
+        }
+    }
+    val denseTabs = allItems.size > 9
     val pillPad = if (denseTabs) 14.dp else 20.dp
     val pillGap = if (denseTabs) 3.dp else 4.dp
     // 用 SemiBold 量：偏宽一点算，宁可少放一个也不要挤到折行
@@ -203,18 +209,18 @@ fun TopTabBar(
         val chrome = effectiveStartPad + effectiveEndPad + 42.dp +
             if (scrollableBar) 8.dp else 36.dp
         val avail = (screenWidth - chrome).coerceAtLeast(120.dp)
-        val visibleCount = remember(tabs, avail, primaryCount, density) {
-            val allWidth = tabs.fold(0.dp) { acc, t -> acc + pillWidth(t.label) + pillGap }
-            if (allWidth <= avail) {
-                tabs.size
+        // 统一计算核心 Tab + 扩展插件 Tab 的可见数量：超过 primaryCount（默认 10）或超出宽度自动收进「更多 ▾」
+        val visibleCount = remember(allItems, avail, primaryCount, density) {
+            val allWidth = allItems.fold(0.dp) { acc, item -> acc + pillWidth(item.label) + pillGap }
+            if (allItems.size <= primaryCount && allWidth <= avail) {
+                allItems.size
             } else {
-                // 折叠时必须先把「更多」的位置预留出来，
-                // 否则算出来的数量会把最后一项连同「更多」一起挤出屏幕
                 val moreWidth = pillWidth("更多 ▾") + pillGap
                 var used = 0.dp
                 var n = 0
-                for (t in tabs) {
-                    val w = pillWidth(t.label) + pillGap
+                for (item in allItems) {
+                    if (n >= primaryCount) break
+                    val w = pillWidth(item.label) + pillGap
                     if (used + w + moreWidth <= avail) {
                         used += w
                         n++
@@ -223,13 +229,11 @@ fun TopTabBar(
                     }
                 }
                 n.coerceAtLeast(1)
-            }.coerceAtMost(primaryCount)
+            }
         }
-        // 竖屏手机/竖屏平板：使用全宽可左右滑动的 LazyRow 完整展示全部 Tab，绝不截断出界；
-        // 横屏电视/平板保持原折叠行为。
-        val primary = if (scrollableBar) tabs else tabs.take(visibleCount)
-        val overflow = if (scrollableBar) emptyList() else tabs.drop(visibleCount)
-        // 横竖屏各自独立保存偏移并已在外层按屏幕尺寸保底裁剪，此处直接生效，不再锁死左右微调
+        val primaryItems = if (scrollableBar) allItems else allItems.take(visibleCount)
+        val overflowItems = if (scrollableBar) emptyList() else allItems.drop(visibleCount)
+        // 横竖屏各自独立保存偏移，允许一直左移到屏幕边缘（8dp 安全边界）且绝不超出屏幕
         val safeOffsetX = offsetX
 
         val renderMoreDropdown: @Composable () -> Unit = {
@@ -238,7 +242,7 @@ fun TopTabBar(
                 Modifier.fillMaxWidth().padding(
                     top = if (atBottom) 0.dp else 4.dp,
                     bottom = if (atBottom) 4.dp else 0.dp,
-                    start = if (alignEnd) 0.dp else com.aiotvlauncher.ui.theme.Metrics.pagePad(),
+                    start = if (alignEnd) 0.dp else 16.dp,
                     end = if (alignEnd) endPad else 0.dp,
                 ),
                 contentAlignment = if (atBottom) {
@@ -249,18 +253,19 @@ fun TopTabBar(
             ) {
                 Column(
                     modifier = Modifier
-                        // 固定宽度，别用 widthIn + Text.fillMaxWidth：
-                        // 那样 Text 会把列撑到整屏宽，下拉看着像一块全屏黑布
                         .width(220.dp)
                         .heightIn(max = panelMaxHeight)
                         .clip(RoundedCornerShape(16.dp))
-                        .background(Color(0xFF1A1A1E))
+                        .background(Color(0xF01A1A1E))
                         .verticalScroll(rememberScrollState())
                         .padding(8.dp),
                     verticalArrangement = Arrangement.spacedBy(4.dp),
                 ) {
-                    overflow.forEach { tab ->
-                        val isSelected = tab == selected
+                    overflowItems.forEach { item ->
+                        val isSelected = when (item) {
+                            is NavBarItem.Core -> selectedExternalId == null && item.tab == selected
+                            is NavBarItem.Ext -> selectedExternalId == item.id
+                        }
                         FocusableTile(
                             modifier = Modifier.fillMaxWidth(),
                             corner = 12.dp,
@@ -270,12 +275,15 @@ fun TopTabBar(
                             borderColor = Color.Transparent,
                             focusedBorderColor = Palette.FocusRing,
                             onClick = {
-                                onSelect(tab)
+                                when (item) {
+                                    is NavBarItem.Core -> onSelect(item.tab)
+                                    is NavBarItem.Ext -> onSelectExternal(item.id)
+                                }
                                 moreOpen = false
                             },
                         ) {
                             Text(
-                                text = tab.label,
+                                text = item.label,
                                 color = if (isSelected) Palette.TextPrimary else Palette.TextSecondary,
                                 fontSize = 14.sp,
                                 fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal,
@@ -306,29 +314,30 @@ fun TopTabBar(
                 .let { if (scrollableBar) it.heightIn(min = 52.dp) else it.height(barHeight) }
                 .let { if (scrollableBar) it.offset(x = safeOffsetX.dp) else it }
                 .padding(
-                    start = effectiveStartPad,
+                    start = if (scrollableBar) effectiveStartPad else 0.dp,
                     end = effectiveEndPad,
                     top = if (scrollableBar) 8.dp
-                    else if (atBottom) 12.dp else 24.dp,
+                    else if (atBottom) 12.dp else 20.dp,
                     bottom = if (scrollableBar) 6.dp
-                    else if (atBottom) 24.dp else 12.dp,
+                    else if (atBottom) 20.dp else 10.dp,
                 ),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             // 电视横屏：直接将用户自定义偏移 safeOffsetX 融合进搜索框左侧锚点宽度，
-            // 搜索框像素位置完全由「核心 Tab 基准 + 用户微调」锁定，不随外置插件增删而偏移；
-            // 后方 Tab 行使用 weight(1f) 占据搜索框右侧的全部剩余可视宽度，确保新装插件完整显示不裁切。
+            // 允许左移到屏幕最左安全边（8dp）且绝不超出屏幕；锚点仅按核心 Tab 基准计算，
+            // 安装或卸载扩展插件绝不挤跑搜索框基准位置。
             if (!scrollableBar) {
-                val coreTabsWidth = primary.fold(0.dp) { acc, t -> acc + pillWidth(t.label) + pillGap } +
-                    (if (overflow.isNotEmpty()) pillWidth("更多 ▾") + pillGap else 0.dp)
+                val coreTabsWidth = tabs.fold(0.dp) { acc, t -> acc + pillWidth(t.label) + pillGap }
                 val baseGroupWidth = 42.dp + 36.dp + coreTabsWidth
-                val contentWidth = (screenWidth - effectiveStartPad - effectiveEndPad).coerceAtLeast(160.dp)
-                val defaultAnchor = if (alignEnd) (contentWidth - baseGroupWidth).coerceAtLeast(0.dp) else 0.dp
-                val maxAnchor = (contentWidth - 160.dp).coerceAtLeast(0.dp)
-                val anchorX = (defaultAnchor + safeOffsetX.dp).coerceIn(0.dp, maxAnchor)
-                if (anchorX > 0.dp) {
-                    Spacer(Modifier.width(anchorX))
+                val contentWidth = (screenWidth - effectiveEndPad).coerceAtLeast(160.dp)
+                val defaultAnchor = if (alignEnd) {
+                    (contentWidth - baseGroupWidth).coerceAtLeast(effectiveStartPad)
+                } else {
+                    effectiveStartPad
                 }
+                val maxAnchor = (contentWidth - 160.dp).coerceAtLeast(8.dp)
+                val anchorX = (defaultAnchor + safeOffsetX.dp).coerceIn(8.dp, maxAnchor)
+                Spacer(Modifier.width(anchorX))
             }
 
             Box(Modifier.focusProperties { canFocus = focusable }) {
@@ -388,45 +397,50 @@ fun TopTabBar(
                     horizontalArrangement = Arrangement.spacedBy(pillGap),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    primary.forEach { tab ->
-                        TabPill(
-                            label = tab.label,
-                            selected = selectedExternalId == null && tab == selected,
-                            focusable = focusable,
-                            horizontalPad = pillHorizontalPad,
-                            // 进顶栏后直接落在这个胶囊上，遥控器不用再左右找
-                            requester = if (selectedExternalId == null && tab == selected) barFocus else null,
-                            onClick = { onSelect(tab) },
-                            // 无缝模式：焦点移到胶囊就切页；手动模式保持「按确认才切」。
-                            // 判断 tab != selected 避免已经在该页时重复触发重组。
-                            onFocused = { focused ->
-                                if (focused && TopNavPrefs.focusSwitch && (selectedExternalId != null || tab != selected)) onSelect(tab)
-                            },
-                        )
+                    primaryItems.forEach { item ->
+                        when (item) {
+                            is NavBarItem.Core -> {
+                                val tab = item.tab
+                                TabPill(
+                                    label = tab.label,
+                                    selected = selectedExternalId == null && tab == selected,
+                                    focusable = focusable,
+                                    horizontalPad = pillHorizontalPad,
+                                    requester = if (selectedExternalId == null && tab == selected) barFocus else null,
+                                    onClick = { onSelect(tab) },
+                                    onFocused = { focused ->
+                                        if (focused && TopNavPrefs.focusSwitch && (selectedExternalId != null || tab != selected)) onSelect(tab)
+                                    },
+                                )
+                            }
+                            is NavBarItem.Ext -> {
+                                TabPill(
+                                    label = item.label,
+                                    selected = selectedExternalId == item.id,
+                                    focusable = focusable,
+                                    horizontalPad = pillHorizontalPad,
+                                    requester = if (selectedExternalId == item.id) barFocus else null,
+                                    onClick = { onSelectExternal(item.id) },
+                                    onFocused = { focused ->
+                                        if (focused && TopNavPrefs.focusSwitch && selectedExternalId != item.id) onSelectExternal(item.id)
+                                    },
+                                )
+                            }
+                        }
                     }
-                    externalTabs.forEach { (extId, extLabel) ->
-                        TabPill(
-                            label = extLabel,
-                            selected = selectedExternalId == extId,
-                            focusable = focusable,
-                            horizontalPad = pillHorizontalPad,
-                            requester = if (selectedExternalId == extId) barFocus else null,
-                            onClick = { onSelectExternal(extId) },
-                            onFocused = { focused ->
-                                if (focused && TopNavPrefs.focusSwitch && selectedExternalId != extId) onSelectExternal(extId)
-                            },
-                        )
-                    }
-                    if (overflow.isNotEmpty()) {
-                        // 固定显示「更多」：以前这里会显示当前选中项的名字（在设置页就是「设置 ▾」），
-                        // 用户以为点它会进设置页，实际弹出的是下拉菜单 —— 语义误导。
-                        // 选中态仍然保留，下拉里也会高亮当前项。
+                    if (overflowItems.isNotEmpty()) {
+                        val overflowSelected = overflowItems.any { item ->
+                            when (item) {
+                                is NavBarItem.Core -> selectedExternalId == null && item.tab == selected
+                                is NavBarItem.Ext -> selectedExternalId == item.id
+                            }
+                        }
                         TabPill(
                             label = "更多",
-                            selected = overflow.contains(selected),
+                            selected = overflowSelected,
                             focusable = focusable,
                             horizontalPad = pillHorizontalPad,
-                            requester = if (overflow.contains(selected)) barFocus else null,
+                            requester = if (overflowSelected) barFocus else null,
                             onClick = { moreOpen = !moreOpen },
                             hasMore = true,
                         )
@@ -441,6 +455,14 @@ fun TopTabBar(
 }
 
 /** 单个顶栏胶囊。 */
+private sealed interface NavBarItem {
+    val label: String
+    data class Core(val tab: HomeTab) : NavBarItem {
+        override val label: String get() = tab.label
+    }
+    data class Ext(val id: String, override val label: String) : NavBarItem
+}
+
 @Composable
 private fun TabPill(
     label: String,

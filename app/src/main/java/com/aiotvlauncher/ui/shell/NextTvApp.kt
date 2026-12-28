@@ -391,7 +391,7 @@ fun NextTvApp() {
     val navPortrait = navCfg.screenHeightDp > navCfg.screenWidthDp
     val navUsePortrait = navCompact || navPortrait
     val maxVertShift = (navCfg.screenHeightDp - 48f).coerceAtLeast(0f)
-    val maxHorizShift = (navCfg.screenWidthDp * 0.55f).coerceAtLeast(0f)
+    val maxHorizShift = navCfg.screenWidthDp.toFloat().coerceAtLeast(0f)
     // 横屏与竖屏/手机模式各自独立保存偏移，允许四向自由微调，同时保留底线安全边界防彻底失踪
     val rawOffsetX = TopNavPrefs.offsetX(navUsePortrait)
     val rawOffsetY = TopNavPrefs.offsetY(navUsePortrait)
@@ -657,6 +657,7 @@ fun NextTvApp() {
         // 彻底消除从非沉浸 Tab 切到影视/动漫/音乐/B站时海报整体向上跳动 74dp 的现象。
         fun isImmersiveTab(tab: HomeTab, searching: Boolean): Boolean =
             searching ||
+                activeExternalPluginId != null ||
                 tab == HomeTab.APPS ||
                 tab == HomeTab.MEDIA ||
                 tab == HomeTab.ANIME ||
