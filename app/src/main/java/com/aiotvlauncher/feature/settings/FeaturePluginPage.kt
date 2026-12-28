@@ -66,7 +66,7 @@ internal fun FeaturePluginPage() {
     Column(Modifier.fillMaxWidth()) {
         SectionLabel("极简核心 + 在线插件仓库")
         Text(
-            text = "主程序仅保留「应用、影视、设置」，所有扩展插件均独立托管在 GitHub 插件仓库按需在线下载（自动适配直连 / 国内镜像），本地不预装多余模块。",
+            text = "主程序仅保留「应用、影视、我的、设置」，所有扩展插件均独立托管在 GitHub 插件仓库按需在线下载（自动适配直连 / 国内镜像），本地不预装多余模块。",
             color = Palette.TextMuted,
             fontSize = 12.sp,
             lineHeight = 18.sp,

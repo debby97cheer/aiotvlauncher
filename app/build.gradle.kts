@@ -17,8 +17,8 @@ plugins {
  * 「包名是 5.7.19、文件名是 5.7.18」这种对不上的情况。
  * 之所以保留 ABI 后缀：一次构建出三个 ABI 包，同名会把前一个覆盖掉。
  */
-val appVersionName = "1.3.0"
-val appVersionCode = 37
+val appVersionName = "1.3.1"
+val appVersionCode = 38
 
 android {
     namespace = "com.aiotvlauncher"
@@ -54,11 +54,11 @@ android {
              * 书源 JS 桥。对应的 keep 规则全部写在 `proguard-rules.pro` 里，
              * 每组都标了「为什么不能动」。
              */
-            isMinifyEnabled = true
-            isShrinkResources = true
-            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
-            // 侧载到电视/盒子，没有 Google Play 的签名托管；沿用仓库一直以来的
-            // debug keystore（旧包也是它签的），否则覆盖安装会 INSTALL_FAILED_UPDATE_INCOMPATIBLE。
+            // v1.3.1：主壳已剥离 10 大官方功能模块（28,000+ 行），关闭 R8 裁切以完整保留
+            // androidx.compose.* / kotlin.* 全部接口默认方法脱糖合成类（$-CC），彻底根治外置插件
+            // 通过 DexClassLoader 动态加载时出现 NoClassDefFoundError / NoSuchMethodError。
+            isMinifyEnabled = false
+            isShrinkResources = false
             signingConfig = signingConfigs.getByName("debug")
         }
     }

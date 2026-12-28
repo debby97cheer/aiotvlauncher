@@ -52,10 +52,11 @@ object FeaturePluginManager {
         "", // GitHub 直连
     )
 
-    /** 核心底座常驻 Tab（极简默认仅保留：应用、影视、设置）。 */
+    /** 核心底座常驻 Tab（极简默认保留：应用、影视、我的、设置）。 */
     val CORE_TABS: Set<HomeTab> = setOf(
         HomeTab.APPS,
         HomeTab.MEDIA,
+        HomeTab.LIBRARY,
         HomeTab.SETTINGS,
     )
 

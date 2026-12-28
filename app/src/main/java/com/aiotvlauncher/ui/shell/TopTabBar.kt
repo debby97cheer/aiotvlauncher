@@ -315,9 +315,19 @@ fun TopTabBar(
                 ),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            // 电视横屏：左侧占位把「搜索 + Tab」整组推到右侧，与 Aerial 时钟并排。
-            // 手机/竖屏：不要这段占位（会再把标签挤出屏幕），搜索后紧跟标签、左对齐。
-            if (!scrollableBar && alignEnd) Spacer(Modifier.weight(1f))
+            // 电视横屏：锚点仅按「核心 Tab」宽度计算基准起点，不把动态安装的 externalTabs 算进左推距离。
+            // 这样用户在自定义搜索框/导航栏位置后，无论安装或卸载多少个扩展插件，
+            // 搜索框和已有导航栏的基准位置纹丝不动，新插件只追加在导航栏右侧后面。
+            if (!scrollableBar && alignEnd) {
+                val coreTabsWidth = primary.fold(0.dp) { acc, t -> acc + pillWidth(t.label) + pillGap } +
+                    (if (overflow.isNotEmpty()) pillWidth("更多 ▾") + pillGap else 0.dp)
+                val baseGroupWidth = 42.dp + 36.dp + coreTabsWidth
+                val contentWidth = (screenWidth - effectiveStartPad - effectiveEndPad).coerceAtLeast(120.dp)
+                val anchorSpacer = (contentWidth - baseGroupWidth).coerceAtLeast(0.dp)
+                if (anchorSpacer > 0.dp) {
+                    Spacer(Modifier.width(anchorSpacer))
+                }
+            }
 
             Box(Modifier.focusProperties { canFocus = focusable }) {
                 SearchGlyph(active = searchActive, onClick = onSearch)
@@ -370,6 +380,7 @@ fun TopTabBar(
                 }
             } else {
                 Row(
+                    modifier = Modifier.horizontalScroll(rememberScrollState()),
                     horizontalArrangement = Arrangement.spacedBy(pillGap),
                 ) {
                     primary.forEach { tab ->
