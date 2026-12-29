@@ -114,8 +114,154 @@ internal fun FeaturePluginPage() {
             Text("在线仓库拉取异常：$err", color = Palette.Warn, fontSize = 12.sp)
         }
 
+        val remoteMap = remember(remoteList) { remoteList.associateBy { it.id } }
+        val installedIds = remember(installedList) { installedList.map { it.manifest.id }.toSet() }
+        // 已安装列表：有新版本的插件自动置顶排序，方便一眼一键更新
+        val sortedInstalled = remember(installedList, remoteMap) {
+            installedList.sortedByDescending { local ->
+                val remote = remoteMap[local.manifest.id]
+                remote != null && remote.version != local.manifest.version
+            }
+        }
+        val availableList = remember(remoteList, installedIds) {
+            remoteList.filter { it.id !in installedIds }
+        }
+        val updateCount = remember(sortedInstalled, remoteMap) {
+            sortedInstalled.count { local ->
+                val remote = remoteMap[local.manifest.id]
+                remote != null && remote.version != local.manifest.version
+            }
+        }
+
+        // ── 分区 1：已安装扩展插件（官方 + 第三方统一管理，有新版自动高亮置顶）──
         Spacer(Modifier.height(16.dp))
-        SectionLabel("官方在线扩展插件（${remoteList.size} 个可用）")
+        SectionLabel(
+            if (updateCount > 0) {
+                "已安装扩展插件（${sortedInstalled.size} 个 · $updateCount 个可更新）"
+            } else {
+                "已安装扩展插件（${sortedInstalled.size} 个）"
+            },
+        )
+        Spacer(Modifier.height(6.dp))
+
+        if (sortedInstalled.isEmpty()) {
+            Text(
+                text = "尚未安装任何扩展插件，可在下方「未安装的官方插件」中按需一键安装。",
+                color = Palette.TextMuted,
+                fontSize = 12.sp,
+                modifier = Modifier.padding(horizontal = 4.dp, vertical = 6.dp),
+            )
+        } else {
+            sortedInstalled.forEach { local ->
+                val remote = remoteMap[local.manifest.id]
+                val isDownloading = downloadingId == local.manifest.id
+                val hasUpdate = remote != null && local.manifest.version != remote.version
+                val displayName = remote?.name ?: local.manifest.tabLabel
+
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(bottom = 8.dp)
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(
+                            when {
+                                hasUpdate -> Palette.Warn.copy(alpha = 0.14f)
+                                local.enabled && local.loadError == null -> Palette.Accent.copy(alpha = 0.14f)
+                                else -> Palette.Glass
+                            },
+                        )
+                        .padding(horizontal = 16.dp, vertical = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Column(Modifier.weight(1f)) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Text(
+                                text = displayName,
+                                color = if (hasUpdate) Palette.Warn else Palette.Accent,
+                                fontSize = 15.sp,
+                                fontWeight = FontWeight.SemiBold,
+                            )
+                            Text(
+                                text = remote?.category ?: "第三方",
+                                color = Palette.TextMuted,
+                                fontSize = 10.5.sp,
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(6.dp))
+                                    .background(Color(0x1FFFFFFF))
+                                    .padding(horizontal = 6.dp, vertical = 2.dp),
+                            )
+                            Text(
+                                text = "当前 v${local.manifest.version}",
+                                color = Palette.TextMuted,
+                                fontSize = 11.sp,
+                            )
+                            if (hasUpdate && remote != null) {
+                                Text(
+                                    text = "有新版 v${remote.version}",
+                                    color = Color(0xFF0A0A0C),
+                                    fontSize = 10.5.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(6.dp))
+                                        .background(Palette.Warn)
+                                        .padding(horizontal = 6.dp, vertical = 2.dp),
+                                )
+                            }
+                        }
+                        Spacer(Modifier.height(3.dp))
+                        Text(
+                            text = when {
+                                local.loadError != null -> "加载异常：${local.loadError}"
+                                else -> remote?.description ?: local.manifest.description.ifBlank { local.manifest.id }
+                            },
+                            color = if (local.loadError != null) Palette.Warn else Palette.TextMuted,
+                            fontSize = 12.sp,
+                        )
+                    }
+                    Spacer(Modifier.width(10.dp))
+                    if (isDownloading) {
+                        Text(
+                            text = if (dlProgress >= 0) "更新中 $dlProgress%" else "更新中…",
+                            color = Palette.Accent,
+                            fontSize = 12.5.sp,
+                            fontWeight = FontWeight.Medium,
+                        )
+                    } else {
+                        if (hasUpdate && remote != null) {
+                            SmallButton(label = "一键更新") {
+                                if (downloadingId != null) return@SmallButton
+                                scope.launch {
+                                    busyHint = "正在更新「${remote.name}」至 v${remote.version}…"
+                                    val res = FeaturePluginManager.installRemotePlugin(context, remote)
+                                    busyHint = null
+                                    res.onSuccess { m ->
+                                        Toast.makeText(context, "已更新「${m.tabLabel}」至 v${m.version}", Toast.LENGTH_SHORT).show()
+                                    }.onFailure { err ->
+                                        Toast.makeText(context, "更新失败：${err.message}", Toast.LENGTH_LONG).show()
+                                    }
+                                }
+                            }
+                            Spacer(Modifier.width(6.dp))
+                        }
+                        SmallButton(label = if (local.enabled) "停用" else "启用") {
+                            FeaturePluginManager.setExternalEnabled(context, local.manifest.id, !local.enabled)
+                        }
+                        Spacer(Modifier.width(6.dp))
+                        SmallButton(label = "卸载") {
+                            FeaturePluginManager.uninstallExternal(context, local.manifest.id)
+                            Toast.makeText(context, "已卸载并删除「$displayName」插件包", Toast.LENGTH_SHORT).show()
+                        }
+                    }
+                }
+            }
+        }
+
+        // ── 分区 2：未安装的官方在线插件 ──
+        Spacer(Modifier.height(16.dp))
+        SectionLabel("未安装的官方插件（${availableList.size} 个可用）")
         Spacer(Modifier.height(6.dp))
 
         if (loadingCatalog && remoteList.isEmpty()) {
@@ -132,11 +278,16 @@ internal fun FeaturePluginPage() {
                 fontSize = 12.sp,
                 modifier = Modifier.padding(horizontal = 4.dp, vertical = 8.dp),
             )
+        } else if (availableList.isEmpty()) {
+            Text(
+                text = "所有官方在线扩展插件均已安装。",
+                color = Palette.TextMuted,
+                fontSize = 12.sp,
+                modifier = Modifier.padding(horizontal = 4.dp, vertical = 8.dp),
+            )
         } else {
-            remoteList.forEach { remote ->
-                val local = installedMap[remote.id]
+            availableList.forEach { remote ->
                 val isDownloading = downloadingId == remote.id
-                val hasUpdate = local != null && local.manifest.version != remote.version
                 val sizeMb = if (remote.sizeBytes > 0) {
                     if (remote.sizeBytes >= 1024 * 1024) {
                         "%.2f MB".format(remote.sizeBytes / (1024.0 * 1024.0))
@@ -150,13 +301,7 @@ internal fun FeaturePluginPage() {
                         .fillMaxWidth()
                         .padding(bottom = 8.dp)
                         .clip(RoundedCornerShape(14.dp))
-                        .background(
-                            if (local != null && local.enabled && local.loadError == null) {
-                                Palette.Accent.copy(alpha = 0.14f)
-                            } else {
-                                Palette.Glass
-                            },
-                        )
+                        .background(Palette.Glass)
                         .padding(horizontal = 16.dp, vertical = 12.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
@@ -167,7 +312,7 @@ internal fun FeaturePluginPage() {
                         ) {
                             Text(
                                 text = remote.name,
-                                color = if (local != null) Palette.Accent else Palette.TextPrimary,
+                                color = Palette.TextPrimary,
                                 fontSize = 15.sp,
                                 fontWeight = FontWeight.SemiBold,
                             )
@@ -191,11 +336,8 @@ internal fun FeaturePluginPage() {
                         }
                         Spacer(Modifier.height(3.dp))
                         Text(
-                            text = when {
-                                local?.loadError != null -> "加载异常：${local.loadError}"
-                                else -> remote.description
-                            },
-                            color = if (local?.loadError != null) Palette.Warn else Palette.TextMuted,
+                            text = remote.description,
+                            color = Palette.TextMuted,
                             fontSize = 12.sp,
                         )
                     }
@@ -207,7 +349,7 @@ internal fun FeaturePluginPage() {
                             fontSize = 12.5.sp,
                             fontWeight = FontWeight.Medium,
                         )
-                    } else if (local == null) {
+                    } else {
                         SmallButton(label = "在线安装") {
                             if (downloadingId != null) return@SmallButton
                             scope.launch {
@@ -221,77 +363,6 @@ internal fun FeaturePluginPage() {
                                 }
                             }
                         }
-                    } else {
-                        if (hasUpdate) {
-                            SmallButton(label = "更新") {
-                                if (downloadingId != null) return@SmallButton
-                                scope.launch {
-                                    busyHint = "正在更新「${remote.name}」…"
-                                    val res = FeaturePluginManager.installRemotePlugin(context, remote)
-                                    busyHint = null
-                                    res.onSuccess { m ->
-                                        Toast.makeText(context, "已更新「${m.tabLabel}」至 v${m.version}", Toast.LENGTH_SHORT).show()
-                                    }.onFailure { err ->
-                                        Toast.makeText(context, "更新失败：${err.message}", Toast.LENGTH_LONG).show()
-                                    }
-                                }
-                            }
-                            Spacer(Modifier.width(6.dp))
-                        }
-                        SmallButton(label = if (local.enabled) "停用" else "启用") {
-                            FeaturePluginManager.setExternalEnabled(context, local.manifest.id, !local.enabled)
-                        }
-                        Spacer(Modifier.width(6.dp))
-                        SmallButton(label = "卸载") {
-                            FeaturePluginManager.uninstallExternal(context, local.manifest.id)
-                            Toast.makeText(context, "已卸载并删除「${remote.name}」插件包", Toast.LENGTH_SHORT).show()
-                        }
-                    }
-                }
-            }
-        }
-
-        val remoteIds = remember(remoteList) { remoteList.map { it.id }.toSet() }
-        val thirdParty = remember(installedList, remoteIds) { installedList.filter { it.manifest.id !in remoteIds } }
-        if (thirdParty.isNotEmpty()) {
-            Spacer(Modifier.height(16.dp))
-            SectionLabel("已安装的第三方扩展插件（${thirdParty.size} 个）")
-            Spacer(Modifier.height(6.dp))
-            thirdParty.forEach { ext ->
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(bottom = 8.dp)
-                        .clip(RoundedCornerShape(14.dp))
-                        .background(
-                            if (ext.enabled && ext.loadError == null) Palette.Accent.copy(alpha = 0.14f) else Palette.Glass,
-                        )
-                        .padding(horizontal = 16.dp, vertical = 12.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Column(Modifier.weight(1f)) {
-                        Text(
-                            "${ext.manifest.tabLabel}  v${ext.manifest.version} · ${ext.manifest.author}",
-                            color = Palette.TextPrimary,
-                            fontSize = 14.5.sp,
-                            fontWeight = FontWeight.SemiBold,
-                        )
-                        Spacer(Modifier.height(3.dp))
-                        Text(
-                            ext.loadError?.let { "加载失败：$it" }
-                                ?: ext.manifest.description.ifBlank { ext.manifest.id },
-                            color = if (ext.loadError != null) Palette.Warn else Palette.TextMuted,
-                            fontSize = 12.sp,
-                        )
-                    }
-                    Spacer(Modifier.width(10.dp))
-                    SmallButton(label = if (ext.enabled) "停用" else "启用") {
-                        FeaturePluginManager.setExternalEnabled(context, ext.manifest.id, !ext.enabled)
-                    }
-                    Spacer(Modifier.width(6.dp))
-                    SmallButton(label = "卸载") {
-                        FeaturePluginManager.uninstallExternal(context, ext.manifest.id)
-                        Toast.makeText(context, "已卸载「${ext.manifest.tabLabel}」", Toast.LENGTH_SHORT).show()
                     }
                 }
             }
