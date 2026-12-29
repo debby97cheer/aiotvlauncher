@@ -112,6 +112,18 @@ internal fun ReaderSourcePage() {
 
     // 全网搜源已移除：书源一律由用户自行粘贴 JSON / 填站点地址导入
 
+    Text(
+        text = "提示：导入小说或漫画书源后，需前往「设置 → 界面与桌面 → 功能插件」安装官方「阅读」扩展插件，顶栏才会显示阅读页面并可使用。",
+        color = Palette.Warn,
+        fontSize = 12.sp,
+        lineHeight = 18.sp,
+        modifier = Modifier
+            .fillMaxWidth()
+            .background(Palette.Warn.copy(alpha = 0.12f), RoundedCornerShape(10.dp))
+            .padding(horizontal = 12.dp, vertical = 8.dp),
+    )
+    Spacer(Modifier.height(10.dp))
+
     SectionLabel("书源")
     Caption(
         "阅读模块支持小说与漫画。本地 TXT 填文件地址即可（自动分章）；" +

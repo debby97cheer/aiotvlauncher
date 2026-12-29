@@ -51,6 +51,17 @@ internal fun LiveSourcePage() {
     var notice by remember { mutableStateOf<String?>(null) }
 
     Column(Modifier.fillMaxWidth()) {
+        Text(
+            text = "提示：导入直播源后，需前往「设置 → 界面与桌面 → 功能插件」安装官方「直播」或「电视」扩展插件，顶栏才会出现对应页面并可播放。",
+            color = Palette.Warn,
+            fontSize = 12.sp,
+            lineHeight = 18.sp,
+            modifier = Modifier
+                .fillMaxWidth()
+                .background(Palette.Warn.copy(alpha = 0.12f), androidx.compose.foundation.shape.RoundedCornerShape(10.dp))
+                .padding(horizontal = 12.dp, vertical = 8.dp),
+        )
+        Spacer(Modifier.height(10.dp))
         SectionLabel("自定义 M3U / M3U8 直播源（支持 User-Agent）")
         CustomLiveSourcesSection(onNotice = { notice = it })
         notice?.let {

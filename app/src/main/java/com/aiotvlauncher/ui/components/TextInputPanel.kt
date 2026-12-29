@@ -192,7 +192,10 @@ fun TextInputPanel(
 
     LaunchedEffect(showKeyboard, remoteOpen) {
         if (showKeyboard && !remoteOpen) {
-            delay(120)
+            // 首帧立抢 + 200ms 二次兜底，解决 Dialog 刚弹出时前几百毫秒遥控器焦点未就位的问题
+            androidx.compose.runtime.withFrameNanos {}
+            runCatching { firstKeyFocus.requestFocus() }
+            delay(200)
             runCatching { firstKeyFocus.requestFocus() }
         }
     }

@@ -75,6 +75,18 @@ internal fun DramaSourcePage() {
 
     LaunchedEffect(active.id) { testResult = null }
 
+    Text(
+        text = "提示：导入短剧源后，需前往「设置 → 界面与桌面 → 功能插件」安装官方「短剧」或「红果」扩展插件，顶栏才会显示对应频道并可观看。",
+        color = Palette.Warn,
+        fontSize = 12.sp,
+        lineHeight = 18.sp,
+        modifier = Modifier
+            .fillMaxWidth()
+            .background(Palette.Warn.copy(alpha = 0.12f), RoundedCornerShape(10.dp))
+            .padding(horizontal = 12.dp, vertical = 8.dp),
+    )
+    Spacer(Modifier.height(10.dp))
+
     SectionLabel("短剧站源")
     Spacer(Modifier.height(6.dp))
 
