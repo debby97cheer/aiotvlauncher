@@ -1,27 +1,27 @@
 {
-    "versionName":  "1.3.14",
-    "versionCode":  51,
-    "tag":  "v1.3.14",
-    "publishedAt":  "2026-12-29T16:29:51+08:00",
-    "changelog":  "### v1.3.14 更新说明\n- 设置 → 界面与桌面 → 功能插件全新分区：将「已安装扩展插件」与「未安装的官方插件」上下分开展示\n- 已安装插件中有新版本时自动置顶排序，高亮显示「有新版 vX.X.X」徽章与「一键更新」按钮，无需先卸载再重装\n- 配套更新：电视直播插件 v1.0.3（抽屉避让导航栏零重叠）、高清壁纸插件 v1.3.2（16路高并发 + 磁盘缩略图缓存秒开）",
+    "versionName":  "1.3.15",
+    "versionCode":  52,
+    "tag":  "v1.3.15",
+    "publishedAt":  "2026-12-29T16:57:03+08:00",
+    "changelog":  "### v1.3.15 更新说明\n- 新增「发现社区插件」：一键全 GitHub 搜索仓库名含 aiotv-plugin / aiotv-plugins 或带 aiotv-plugin 标签的第三方社区插件，自动识别最新 Release 并支持国内多镜像直连加速安装\n- 升级「从链接/GitHub安装」：支持直接粘贴 GitHub 项目主页（github.com/owner/repo）、releases/latest、releases/tag/vX.Y 或 owner/repo 简写，API 限流时自动降级解析 Release 网页提取附件\n- 支持第三方 GitHub 插件来源记忆与自动检测更新：在「已安装扩展插件」中与官方插件一样显示「有新版 + 一键更新」",
     "apks":  {
                  "arm64-v8a":  {
-                                   "file":  "app_v1.3.14_arm64-v8a.apk",
-                                   "url":  "https://github.com/debby97cheer/aiotvlauncher/releases/download/v1.3.14/app_v1.3.14_arm64-v8a.apk",
-                                   "size":  36490261,
-                                   "sha256":  "ce707196a23cb89362a44671be04630e0f084eb52d7b0b50373bdf6476f2540b"
+                                   "file":  "app_v1.3.15_arm64-v8a.apk",
+                                   "url":  "https://github.com/debby97cheer/aiotvlauncher/releases/download/v1.3.15/app_v1.3.15_arm64-v8a.apk",
+                                   "size":  36503382,
+                                   "sha256":  "d6343b49b44a2a3d5023db46ba77b356e892201c447516040d18189dc19ad48d"
                                },
                  "armeabi-v7a":  {
-                                     "file":  "app_v1.3.14_armeabi-v7a.apk",
-                                     "url":  "https://github.com/debby97cheer/aiotvlauncher/releases/download/v1.3.14/app_v1.3.14_armeabi-v7a.apk",
-                                     "size":  35851183,
-                                     "sha256":  "ea1de03598404e7e67ed57626aa45cdebd1a6da7a82f8eab5e930365b242bb1b"
+                                     "file":  "app_v1.3.15_armeabi-v7a.apk",
+                                     "url":  "https://github.com/debby97cheer/aiotvlauncher/releases/download/v1.3.15/app_v1.3.15_armeabi-v7a.apk",
+                                     "size":  35864312,
+                                     "sha256":  "865404c960ff23151eeef9ed9dd20c8e2a9c1139aa00f2526fe8d4d16d0217ad"
                                  },
                  "universal":  {
-                                   "file":  "app_v1.3.14_universal.apk",
-                                   "url":  "https://github.com/debby97cheer/aiotvlauncher/releases/download/v1.3.14/app_v1.3.14_universal.apk",
-                                   "size":  48711516,
-                                   "sha256":  "761bad62154b5bb6c86c6af9f979124591b8b38923686b116bc11576712ae7ab"
+                                   "file":  "app_v1.3.15_universal.apk",
+                                   "url":  "https://github.com/debby97cheer/aiotvlauncher/releases/download/v1.3.15/app_v1.3.15_universal.apk",
+                                   "size":  48724628,
+                                   "sha256":  "6ae703e2b6522d66b28ffcdd63009b67ad3b9f0427f4175bca85394a903a2994"
                                }
              }
 }
