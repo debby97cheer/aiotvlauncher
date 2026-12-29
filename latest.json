@@ -1,27 +1,27 @@
 {
-    "versionName":  "1.3.19",
-    "versionCode":  56,
-    "tag":  "v1.3.19",
-    "publishedAt":  "2026-12-29T22:44:23+08:00",
-    "changelog":  "### v1.3.19 更新说明\n- 修复顶部导航栏「更多 ▾」下拉菜单展开后遥控器焦点无法下移选择更多插件的问题：展开自动聚焦菜单第一项、按方向下键不再误收起顶栏、按返回关闭菜单并回焦「更多」按钮\n- 配套更新：红果插件 v1.0.2（修复下拉加载更多并新增顶部/底部翻页按钮）、商店插件 v1.0.1（内置 openshelf_catalog.json 修复目录加载失败）",
+    "versionName":  "1.3.20",
+    "versionCode":  57,
+    "tag":  "v1.3.20",
+    "publishedAt":  "2026-12-29T23:17:21+08:00",
+    "changelog":  "### v1.3.20 更新说明\n- 修复商店插件点击「更新目录」一直卡在「更新中…」无响应的问题：收紧单节点探测/下载超时并加总超时保护，finally 补充 NonCancellable 确保切页也不会永久锁死状态\n- 商店目录镜像新增 Open Shelf gh-pages 国内加速节点，点击「更新目录」即可秒更至最新目录（2026-12-28 · 5548 款开源 TV 应用）",
     "apks":  {
                  "arm64-v8a":  {
-                                   "file":  "app_v1.3.19_arm64-v8a.apk",
-                                   "url":  "https://github.com/debby97cheer/aiotvlauncher/releases/download/v1.3.19/app_v1.3.19_arm64-v8a.apk",
-                                   "size":  36510363,
-                                   "sha256":  "d69710708ac76fc84070063f65283dcc8b48397d540c0b3f4e5c4a746294e9f8"
+                                   "file":  "app_v1.3.20_arm64-v8a.apk",
+                                   "url":  "https://github.com/debby97cheer/aiotvlauncher/releases/download/v1.3.20/app_v1.3.20_arm64-v8a.apk",
+                                   "size":  36509782,
+                                   "sha256":  "364b3fd3a2fd771cc542d9aa6b4ab2ee3691cab1e8a4b4c3f2c1893545a344cf"
                                },
                  "armeabi-v7a":  {
-                                     "file":  "app_v1.3.19_armeabi-v7a.apk",
-                                     "url":  "https://github.com/debby97cheer/aiotvlauncher/releases/download/v1.3.19/app_v1.3.19_armeabi-v7a.apk",
-                                     "size":  35871287,
-                                     "sha256":  "d00c335cc975dee700061d27f0a849976b23539aa9f5fb28ec787ea49c027e88"
+                                     "file":  "app_v1.3.20_armeabi-v7a.apk",
+                                     "url":  "https://github.com/debby97cheer/aiotvlauncher/releases/download/v1.3.20/app_v1.3.20_armeabi-v7a.apk",
+                                     "size":  35870709,
+                                     "sha256":  "707421174664a86edab9f16b9157a54b8666f186c86636d30e4534e3b610ae47"
                                  },
                  "universal":  {
-                                   "file":  "app_v1.3.19_universal.apk",
-                                   "url":  "https://github.com/debby97cheer/aiotvlauncher/releases/download/v1.3.19/app_v1.3.19_universal.apk",
-                                   "size":  48731615,
-                                   "sha256":  "dfab62dc9293f682583ff2ad62f951490c116cea81d284b7a8429f9030657a7b"
+                                   "file":  "app_v1.3.20_universal.apk",
+                                   "url":  "https://github.com/debby97cheer/aiotvlauncher/releases/download/v1.3.20/app_v1.3.20_universal.apk",
+                                   "size":  48731033,
+                                   "sha256":  "412ea5a14ae0fc67c4b8bf86de3602ccf2e4e60ea0aec6ec7d80c4c065c518af"
                                }
              }
 }
