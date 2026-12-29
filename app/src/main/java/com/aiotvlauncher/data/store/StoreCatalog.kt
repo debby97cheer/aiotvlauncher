@@ -15,7 +15,9 @@ import com.google.gson.JsonParser
 import com.google.gson.stream.JsonReader
 import com.google.gson.stream.JsonToken
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import java.io.File
@@ -176,8 +178,18 @@ object StoreCatalog {
 
     private val httpClient: OkHttpClient by lazy {
         TlsCompat.builder()
-            .connectTimeout(12, TimeUnit.SECONDS)
-            .readTimeout(40, TimeUnit.SECONDS)
+            .connectTimeout(6, TimeUnit.SECONDS)
+            .readTimeout(15, TimeUnit.SECONDS)
+            .callTimeout(22, TimeUnit.SECONDS)
+            .followRedirects(true)
+            .build()
+    }
+
+    private val probeClient: OkHttpClient by lazy {
+        TlsCompat.builder()
+            .connectTimeout(4, TimeUnit.SECONDS)
+            .readTimeout(6, TimeUnit.SECONDS)
+            .callTimeout(8, TimeUnit.SECONDS)
             .followRedirects(true)
             .build()
     }
@@ -408,56 +420,60 @@ object StoreCatalog {
         updating = true
         return withContext(Dispatchers.IO) {
             try {
-                // 1. 先检查 version.json 看目录日期是否有变化
-                val remoteVersion = fetchTextCandidates(StoreMirrors.catalogUrls("version.json"))
-                    ?.let { raw ->
-                        runCatching {
-                            JsonParser.parseString(raw).asJsonObject.get("generated")?.asString.orEmpty()
-                        }.getOrNull()
-                    }.orEmpty()
-                if (remoteVersion.isNotBlank() && generated.isNotBlank() &&
-                    remoteVersion <= generated && apps.isNotEmpty()
-                ) {
-                    return@withContext Result.success("目录已是最新（$generated）")
-                }
-
-                // 2. 下载 catalog.json（官方站点 + 国内 CDN 镜像候选链）
-                val catalogFetch = fetchBytesCandidates(StoreMirrors.catalogUrls("catalog.json"))
-                    ?: return@withContext Result.failure(IllegalStateException("无法连接目录镜像，请检查网络或切换镜像"))
-                val (catalogBytes, usedMirror) = catalogFetch
-
-                // 3. 若命中官方站点，则校验 ECDSA 签名；若来自 GitHub Raw 国内镜像，则校验 JSON 结构完整度
-                if (usedMirror.url.contains("wingedpanther.github.io")) {
-                    val sigText = fetchTextCandidates(StoreMirrors.catalogUrls("catalog.sig"))
-                    if (sigText != null && !verifyCatalogSignature(catalogBytes, sigText)) {
-                        return@withContext Result.failure(IllegalStateException("目录签名校验未通过"))
+                val res = withTimeoutOrNull(45_000L) {
+                    // 1. 先检查 version.json（短超时 8s，避免卡住）
+                    val remoteVersion = fetchTextCandidates(StoreMirrors.catalogUrls("version.json"), useProbe = true)
+                        ?.let { raw ->
+                            runCatching {
+                                JsonParser.parseString(raw).asJsonObject.get("generated")?.asString.orEmpty()
+                            }.getOrNull()
+                        }.orEmpty()
+                    if (remoteVersion.isNotBlank() && generated.isNotBlank() &&
+                        remoteVersion <= generated && apps.isNotEmpty()
+                    ) {
+                        return@withTimeoutOrNull Result.success("目录已是最新（$generated）")
                     }
-                }
 
-                val parsed = parseCatalogJson(StringReader(String(catalogBytes, Charsets.UTF_8)))
-                if (parsed.apps.size < 10) {
-                    return@withContext Result.failure(IllegalStateException("在线目录内容异常（仅 ${parsed.apps.size} 项）"))
-                }
+                    // 2. 下载 catalog.json（官方站点 + 国内 CDN 镜像候选链，单节点 22s 超时）
+                    val catalogFetch = fetchBytesCandidates(StoreMirrors.catalogUrls("catalog.json"))
+                        ?: return@withTimeoutOrNull Result.failure(IllegalStateException("无法连接目录镜像，请检查网络或切换镜像"))
+                    val (catalogBytes, usedMirror) = catalogFetch
 
-                val dir = File(context.filesDir, CACHE_DIR).apply { mkdirs() }
-                val tmp = File(dir, "$CACHE_FILE.tmp")
-                val target = File(dir, CACHE_FILE)
-                tmp.writeBytes(catalogBytes)
-                if (!tmp.renameTo(target)) {
-                    target.writeBytes(catalogBytes)
-                    tmp.delete()
-                }
+                    // 3. 若命中官方站点，则校验 ECDSA 签名；若来自 GitHub Raw 国内镜像，则校验 JSON 结构完整度
+                    if (usedMirror.url.contains("wingedpanther.github.io")) {
+                        val sigText = fetchTextCandidates(StoreMirrors.catalogUrls("catalog.sig"), useProbe = true)
+                        if (sigText != null && !verifyCatalogSignature(catalogBytes, sigText)) {
+                            return@withTimeoutOrNull Result.failure(IllegalStateException("目录签名校验未通过"))
+                        }
+                    }
 
-                withContext(Dispatchers.Main) {
-                    generated = parsed.generated
-                    apps = parsed.apps
+                    val parsed = parseCatalogJson(StringReader(String(catalogBytes, Charsets.UTF_8)))
+                    if (parsed.apps.size < 10) {
+                        return@withTimeoutOrNull Result.failure(IllegalStateException("在线目录内容异常（仅 ${parsed.apps.size} 项）"))
+                    }
+
+                    val dir = File(context.filesDir, CACHE_DIR).apply { mkdirs() }
+                    val tmp = File(dir, "$CACHE_FILE.tmp")
+                    val target = File(dir, CACHE_FILE)
+                    tmp.writeBytes(catalogBytes)
+                    if (!tmp.renameTo(target)) {
+                        target.writeBytes(catalogBytes)
+                        tmp.delete()
+                    }
+
+                    withContext(Dispatchers.Main) {
+                        generated = parsed.generated
+                        apps = parsed.apps
+                    }
+                    Result.success("已更新至 ${parsed.generated}（共 ${parsed.apps.size} 款应用，节点：${usedMirror.label}）")
                 }
-                Result.success("已更新至 ${parsed.generated}（共 ${parsed.apps.size} 款应用，节点：${usedMirror.label}）")
+                res ?: Result.failure(IllegalStateException("目录更新超时（45秒），请切换镜像或稍后重试"))
             } catch (e: Throwable) {
                 Log.w(TAG, "在线更新目录失败: ${e.message}")
                 Result.failure(e)
             } finally {
-                withContext(Dispatchers.Main) {
+                // 使用 NonCancellable 确保切 Tab 取消协程时也必定重置 updating，绝不永久卡在「更新中…」
+                withContext(NonCancellable + Dispatchers.Main) {
                     updating = false
                 }
             }
@@ -482,11 +498,15 @@ object StoreCatalog {
         Result.failure(IllegalStateException("目录节点均不可达"))
     }
 
-    private fun fetchTextCandidates(candidates: List<StoreMirrors.MirrorCandidate>): String? {
+    private fun fetchTextCandidates(
+        candidates: List<StoreMirrors.MirrorCandidate>,
+        useProbe: Boolean = false,
+    ): String? {
+        val client = if (useProbe) probeClient else httpClient
         for (c in candidates) {
             val body = runCatching {
                 val req = Request.Builder().url(c.url).get().build()
-                httpClient.newCall(req).execute().use { resp ->
+                client.newCall(req).execute().use { resp ->
                     if (!resp.isSuccessful) null else resp.body?.string()
                 }
             }.getOrNull()

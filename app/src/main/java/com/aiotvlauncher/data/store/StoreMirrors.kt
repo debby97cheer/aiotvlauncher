@@ -213,9 +213,19 @@ object StoreMirrors {
         custom: String = customTemplate,
     ): List<MirrorCandidate> {
         val list = mutableListOf<MirrorCandidate>()
+        val ghPagesRaw = "https://raw.githubusercontent.com/wingedpanther/openshelf/gh-pages/$fileName"
+        // 优先走 gh-pages 国内镜像 + 官方 Pages，确保国内网络也能 2 秒秒拉最新目录
+        list += MirrorCandidate(
+            label = "gh-proxy (gh-pages)",
+            url = rewriteWithTemplate(ghPagesRaw, MirrorPreset.GH_PROXY_COM.prefix),
+        )
         list += MirrorCandidate(
             label = "Open Shelf 官方站点",
             url = "https://wingedpanther.github.io/openshelf/$fileName",
+        )
+        list += MirrorCandidate(
+            label = "jsDelivr (gh-pages)",
+            url = "https://gcore.jsdelivr.net/gh/wingedpanther/openshelf@gh-pages/$fileName",
         )
         if (fileName == "catalog.json") {
             val rawGitHub = "https://raw.githubusercontent.com/wingedpanther/openshelf/main/app/src/main/assets/catalog.json"
