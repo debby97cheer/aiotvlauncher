@@ -46,6 +46,7 @@ object FeaturePluginManager {
     private const val PREF = "aiotv_feature_plugins"
     private const val K_DISABLED_EXTERNAL = "disabled_external"
     private const val K_REGISTRY_URL = "registry_url"
+    private const val K_PLUGIN_SOURCES = "plugin_github_sources"
     private const val MANIFEST_ENTRY = "assets/aiotv-plugin.json"
 
     const val DEFAULT_REGISTRY_URL =
@@ -82,6 +83,18 @@ object FeaturePluginManager {
         val minApiVersion: Int = 1,
     )
 
+    /** 全 GitHub 搜索发现的第三方社区插件仓库信息。 */
+    data class CommunityRepoInfo(
+        val fullName: String,
+        val name: String,
+        val owner: String,
+        val description: String,
+        val stars: Int,
+        val defaultBranch: String,
+        val updatedAt: String,
+        val htmlUrl: String,
+    )
+
     data class ExternalPluginEntry(
         val manifest: AioPluginManifest,
         val filePath: String,
@@ -95,6 +108,18 @@ object FeaturePluginManager {
 
     /** 从在线 GitHub 插件仓库拉取的官方/社区插件市场清单。 */
     var remoteCatalog by mutableStateOf<List<RemotePluginInfo>>(emptyList())
+        private set
+
+    /** 全 GitHub 搜索发现的社区插件仓库列表。 */
+    var communityRepos by mutableStateOf<List<CommunityRepoInfo>>(emptyList())
+        private set
+
+    /** 第三方社区插件检测到的新版本映射（pluginId -> RemotePluginInfo）。 */
+    var communityUpdates by mutableStateOf<Map<String, RemotePluginInfo>>(emptyMap())
+        private set
+
+    /** 社区发现搜索状态/错误提示。 */
+    var communityError by mutableStateOf<String?>(null)
         private set
 
     /** 当前生效的网络通道名称（如「国内镜像 gh-proxy.com」或「GitHub 直连」）。 */
@@ -400,11 +425,25 @@ object FeaturePluginManager {
         return true
     }
 
-    /** 从任意直链 URL 下载安装第三方功能插件 APK（同样自动适配 GitHub 镜像/直连）。 */
-    suspend fun installFromUrl(context: Context, url: String): Result<AioPluginManifest> {
-        val clean = url.trim()
+    /**
+     * 从任意直链 URL、GitHub 仓库主页（`github.com/owner/repo`）、Release 页面（`releases/latest` 或
+     * `releases/tag/vX.Y.Z`）或 `owner/repo` 简写智能识别并安装功能插件 APK。
+     * 全程自动走国内多镜像 + GitHub 直连，API 限流时自动降级解析 Release 网页提取附件。
+     */
+    suspend fun installFromUrl(context: Context, rawInput: String): Result<AioPluginManifest> {
+        val clean = rawInput.trim()
+        if (clean.isEmpty()) {
+            return Result.failure(IllegalArgumentException("请输入插件包直链或 GitHub 仓库/Release 链接"))
+        }
+
+        // 1. 解析是否为 GitHub 仓库/Release 链接（或 owner/repo 简写）
+        val ghRef = parseGithubRepoOrRelease(clean)
+        if (ghRef != null) {
+            return installFromGithubRepo(context, ghRef.owner, ghRef.repo, ghRef.tag)
+        }
+
         if (!clean.startsWith("http://", true) && !clean.startsWith("https://", true)) {
-            return Result.failure(IllegalArgumentException("请输入以 http:// 或 https:// 开头的插件包地址"))
+            return Result.failure(IllegalArgumentException("请输入 http(s):// 直链，或 GitHub 仓库地址（如 owner/repo）"))
         }
         val dummy = RemotePluginInfo(
             id = "custom_${clean.hashCode()}",
@@ -421,6 +460,290 @@ object FeaturePluginManager {
         return installRemotePlugin(context, dummy)
     }
 
+    /** 全 GitHub 搜索仓库名含 `aiotv-plugin` / `aiotv-plugins` 或带 `aiotv-plugin` 标签的社区插件项目（支持国内直连与镜像自动回退）。 */
+    suspend fun discoverCommunityRepos(
+        context: Context,
+        keyword: String = "aiotv-plugin",
+    ): Result<List<CommunityRepoInfo>> = withContext(Dispatchers.IO) {
+        init(context)
+        communityError = null
+        val q = java.net.URLEncoder.encode("$keyword OR aiotv-plugins OR topic:aiotv-plugin archived:false", "UTF-8")
+        val rawApi = "https://api.github.com/search/repositories?q=$q&sort=updated&order=desc&per_page=30"
+        val bodyRes = fetchGithubText(rawApi)
+        val body = bodyRes.getOrElse { err ->
+            communityError = err.message ?: "搜索失败"
+            return@withContext Result.failure(err)
+        }
+        runCatching {
+            val root = JSONObject(body)
+            val arr = root.optJSONArray("items") ?: JSONArray()
+            val out = ArrayList<CommunityRepoInfo>(arr.length())
+            for (i in 0 until arr.length()) {
+                val o = arr.optJSONObject(i) ?: continue
+                val fullName = o.optString("full_name").trim()
+                if (fullName.isEmpty()) continue
+                // 排除官方底座与官方主插件库，避免重复
+                if (fullName.equals("debby97cheer/aiotv-plugins", ignoreCase = true) ||
+                    fullName.equals("debby97cheer/aiotvlauncher", ignoreCase = true)
+                ) continue
+                val ownerObj = o.optJSONObject("owner")
+                val owner = ownerObj?.optString("login").orEmpty().ifBlank { fullName.substringBefore('/') }
+                out += CommunityRepoInfo(
+                    fullName = fullName,
+                    name = o.optString("name").ifBlank { fullName.substringAfter('/') },
+                    owner = owner,
+                    description = o.optString("description").takeIf { it.isNotBlank() && it != "null" }
+                        ?: "社区开发者共享的 AioTVLauncher 插件项目",
+                    stars = o.optInt("stargazers_count", 0),
+                    defaultBranch = o.optString("default_branch").ifBlank { "main" },
+                    updatedAt = o.optString("updated_at").take(10),
+                    htmlUrl = o.optString("html_url").ifBlank { "https://github.com/$fullName" },
+                )
+            }
+            communityRepos = out
+            Log.i(TAG, "全 GitHub 社区插件搜索完成：共发现 ${out.size} 个项目（通道：$activeChannelLabel）")
+            out
+        }.onFailure { err ->
+            communityError = err.message ?: "解析社区仓库列表失败"
+        }
+    }
+
+    /** 从指定 GitHub 仓库（可选指定 tag）自动识别最新 Release 的插件 APK（或根目录 registry.json）并安装。 */
+    suspend fun installFromGithubRepo(
+        context: Context,
+        owner: String,
+        repo: String,
+        tag: String? = null,
+        defaultBranch: String = "main",
+    ): Result<AioPluginManifest> = withContext(Dispatchers.IO) {
+        init(context)
+        val fullName = "$owner/$repo"
+        val resolved = resolveGithubReleaseAsset(owner, repo, tag)
+        if (resolved != null) {
+            val dummy = RemotePluginInfo(
+                id = "gh_${fullName.lowercase()}",
+                name = repo,
+                tabLabel = repo.take(6),
+                category = "社区",
+                version = resolved.version,
+                description = "GitHub: $fullName",
+                author = owner,
+                downloadUrl = resolved.downloadUrl,
+                sizeBytes = resolved.sizeBytes,
+                sha256 = "",
+            )
+            val installRes = installRemotePlugin(context, dummy)
+            installRes.onSuccess { manifest ->
+                savePluginGithubSource(context, manifest.id, fullName)
+                communityUpdates = communityUpdates - manifest.id
+            }
+            return@withContext installRes
+        }
+
+        // 兜底：若仓库无 Release 附件，尝试探测根目录 registry.json（多插件合集库）
+        val regRaw = "https://raw.githubusercontent.com/$owner/$repo/$defaultBranch/registry.json"
+        val regBody = fetchGithubText(regRaw).getOrNull()
+        if (!regBody.isNullOrBlank()) {
+            val list = runCatching { parseRegistryJson(regBody) }.getOrDefault(emptyList())
+            val first = list.firstOrNull()
+            if (first != null) {
+                val res = installRemotePlugin(context, first)
+                res.onSuccess { manifest ->
+                    savePluginGithubSource(context, manifest.id, fullName)
+                }
+                return@withContext res
+            }
+        }
+        Result.failure(IllegalStateException("未在 $fullName 的 Release 中找到可安装的 .apk / .aiotv-plug 插件包"))
+    }
+
+    /** 检查本地已安装且记录了 GitHub 来源仓库的第三方插件是否有新 Release 版本。 */
+    suspend fun checkCommunityUpdates(context: Context): Map<String, RemotePluginInfo> = withContext(Dispatchers.IO) {
+        init(context)
+        val sources = loadPluginGithubSources(context)
+        if (sources.isEmpty()) return@withContext emptyMap()
+        val installedById = externalPlugins.associateBy { it.manifest.id }
+        val found = LinkedHashMap<String, RemotePluginInfo>()
+        for ((pluginId, fullName) in sources) {
+            val local = installedById[pluginId] ?: continue
+            val parts = fullName.split('/')
+            if (parts.size != 2) continue
+            val resolved = runCatching { resolveGithubReleaseAsset(parts[0], parts[1], null) }.getOrNull() ?: continue
+            val remoteVer = resolved.version.removePrefix("v").removePrefix("V").trim()
+            val localVer = local.manifest.version.removePrefix("v").removePrefix("V").trim()
+            if (remoteVer.isNotBlank() && !remoteVer.equals(localVer, ignoreCase = true)) {
+                found[pluginId] = RemotePluginInfo(
+                    id = pluginId,
+                    name = local.manifest.tabLabel,
+                    tabLabel = local.manifest.tabLabel,
+                    category = "社区",
+                    version = remoteVer,
+                    description = "来自 GitHub $fullName 最新 Release",
+                    author = parts[0],
+                    downloadUrl = resolved.downloadUrl,
+                    sizeBytes = resolved.sizeBytes,
+                    sha256 = "",
+                )
+            }
+        }
+        communityUpdates = found
+        found
+    }
+
+    private data class GithubRef(val owner: String, val repo: String, val tag: String?)
+    private data class ResolvedGithubAsset(val downloadUrl: String, val version: String, val sizeBytes: Long)
+
+    private fun parseGithubRepoOrRelease(input: String): GithubRef? {
+        val s = input.trim().removeSuffix("/")
+        // 已是 Release 附件直链（.apk / .aiotv-plug），直接走直链下载
+        if (s.contains("/releases/download/", ignoreCase = true) &&
+            (s.endsWith(".apk", true) || s.endsWith(".aiotv-plug", true))
+        ) return null
+        // 支持 owner/repo 简写
+        val shortMatch = Regex("^([A-Za-z0-9_.-]+)/([A-Za-z0-9_.-]+)$").matchEntire(s)
+        if (shortMatch != null) {
+            return GithubRef(shortMatch.groupValues[1], shortMatch.groupValues[2].removeSuffix(".git"), null)
+        }
+        // 支持完整 github.com 链接（含国内镜像前缀）
+        val cleaned = s
+            .replace(Regex("^https?://(?:gh-proxy\\.com|ghfast\\.top|mirror\\.ghproxy\\.com)/+"), "")
+        val tagMatch = Regex("^https?://github\\.com/([^/]+)/([^/]+)/releases/tag/([^/?#]+)").find(cleaned)
+        if (tagMatch != null) {
+            return GithubRef(tagMatch.groupValues[1], tagMatch.groupValues[2].removeSuffix(".git"), tagMatch.groupValues[3])
+        }
+        val repoMatch = Regex("^https?://github\\.com/([^/]+)/([^/?#]+)(?:/releases(?:/latest)?)?(?:[?#].*)?$").matchEntire(cleaned)
+        if (repoMatch != null) {
+            return GithubRef(repoMatch.groupValues[1], repoMatch.groupValues[2].removeSuffix(".git"), null)
+        }
+        return null
+    }
+
+    private fun resolveGithubReleaseAsset(owner: String, repo: String, tag: String?): ResolvedGithubAsset? {
+        // 路径 1：GitHub Releases API（直连 + 国内镜像自动轮询）
+        val apiUrl = if (tag.isNullOrBlank()) {
+            "https://api.github.com/repos/$owner/$repo/releases/latest"
+        } else {
+            "https://api.github.com/repos/$owner/$repo/releases/tags/$tag"
+        }
+        val apiBody = fetchGithubText(apiUrl).getOrNull()
+        if (!apiBody.isNullOrBlank()) {
+            val parsed = runCatching {
+                val obj = JSONObject(apiBody)
+                val tagName = obj.optString("tag_name").removePrefix("v").removePrefix("V").trim()
+                val assets = obj.optJSONArray("assets") ?: return@runCatching null
+                val candidates = ArrayList<Triple<String, String, Long>>()
+                for (i in 0 until assets.length()) {
+                    val a = assets.optJSONObject(i) ?: continue
+                    val name = a.optString("name")
+                    val dl = a.optString("browser_download_url")
+                    val sz = a.optLong("size", 0L)
+                    if (dl.isNotBlank() && (name.endsWith(".apk", true) || name.endsWith(".aiotv-plug", true))) {
+                        candidates += Triple(name, dl, sz)
+                    }
+                }
+                val best = pickBestPluginAsset(candidates) ?: return@runCatching null
+                ResolvedGithubAsset(best.second, tagName, best.third)
+            }.getOrNull()
+            if (parsed != null) return parsed
+        }
+
+        // 路径 2：API 被限流或不可达时，降级通过国内镜像解析 GitHub Release 网页 HTML 提取 .apk 附件直链
+        val pageUrl = if (tag.isNullOrBlank()) {
+            "https://github.com/$owner/$repo/releases/latest"
+        } else {
+            "https://github.com/$owner/$repo/releases/tag/$tag"
+        }
+        val html = fetchGithubText(pageUrl).getOrNull().orEmpty()
+        // 尝试从跳转后的 tag 拉取 expanded_assets 片段
+        val resolvedTag = tag ?: Regex("/$owner/$repo/releases/tag/([^\"'?#\\s<]+)", RegexOption.IGNORE_CASE)
+            .find(html)?.groupValues?.getOrNull(1)
+        val assetsHtml = if (!resolvedTag.isNullOrBlank()) {
+            fetchGithubText("https://github.com/$owner/$repo/releases/expanded_assets/$resolvedTag").getOrNull() ?: html
+        } else html
+
+        val apkRegex = Regex("href=\"(/$owner/$repo/releases/download/[^\"]+\\.(?:apk|aiotv-plug))\"", RegexOption.IGNORE_CASE)
+        val webCandidates = apkRegex.findAll(assetsHtml).map { m ->
+            val relPath = m.groupValues[1]
+            val name = relPath.substringAfterLast('/')
+            Triple(name, "https://github.com$relPath", 0L)
+        }.distinctBy { it.second }.toList()
+        val bestWeb = pickBestPluginAsset(webCandidates) ?: return null
+        val ver = resolvedTag?.removePrefix("v")?.removePrefix("V").orEmpty()
+        return ResolvedGithubAsset(bestWeb.second, ver, 0L)
+    }
+
+    private fun pickBestPluginAsset(candidates: List<Triple<String, String, Long>>): Triple<String, String, Long>? {
+        if (candidates.isEmpty()) return null
+        if (candidates.size == 1) return candidates.first()
+        val abi = Build.SUPPORTED_ABIS.firstOrNull().orEmpty()
+        return candidates.maxByOrNull { (name, _, _) ->
+            val low = name.lowercase()
+            var score = 0
+            if (low.contains("plugin") || low.endsWith(".aiotv-plug")) score += 50
+            if (abi.isNotBlank() && low.contains(abi.lowercase())) score += 30
+            if (low.contains("universal") || low.contains("all")) score += 15
+            if (low.contains("debug")) score -= 20
+            score
+        }
+    }
+
+    private fun fetchGithubText(rawUrl: String): Result<String> {
+        val client = buildHttpClient(connectSec = 10, readSec = 18)
+        val candidates = buildCandidateUrls(rawUrl)
+        var lastErr: Throwable? = null
+        for ((prefix, url) in candidates) {
+            try {
+                val req = Request.Builder()
+                    .url(url)
+                    .header("User-Agent", "AioTVLauncher-PluginClient/1.3")
+                    .header("Accept", "application/vnd.github+json, text/html, */*")
+                    .get()
+                    .build()
+                client.newCall(req).execute().use { resp ->
+                    if (!resp.isSuccessful) {
+                        lastErr = IllegalStateException("HTTP ${resp.code} (${labelForPrefix(prefix)})")
+                        return@use
+                    }
+                    val body = resp.body?.string().orEmpty()
+                    if (body.isNotBlank()) {
+                        preferredPrefix = prefix
+                        activeChannelLabel = labelForPrefix(prefix)
+                        return Result.success(body)
+                    }
+                }
+            } catch (t: Throwable) {
+                lastErr = t
+            }
+        }
+        return Result.failure(lastErr ?: IllegalStateException("所有国内镜像与 GitHub 直连均不可达"))
+    }
+
+    private fun loadPluginGithubSources(context: Context): Map<String, String> {
+        val sp = context.applicationContext.getSharedPreferences(PREF, Context.MODE_PRIVATE)
+        val raw = sp.getString(K_PLUGIN_SOURCES, "").orEmpty()
+        if (raw.isBlank()) return emptyMap()
+        return runCatching {
+            val obj = JSONObject(raw)
+            val map = LinkedHashMap<String, String>()
+            val keys = obj.keys()
+            while (keys.hasNext()) {
+                val k = keys.next()
+                val v = obj.optString(k).trim()
+                if (v.isNotEmpty()) map[k] = v
+            }
+            map
+        }.getOrDefault(emptyMap())
+    }
+
+    private fun savePluginGithubSource(context: Context, pluginId: String, fullName: String) {
+        val sp = context.applicationContext.getSharedPreferences(PREF, Context.MODE_PRIVATE)
+        val map = loadPluginGithubSources(context).toMutableMap()
+        map[pluginId] = fullName
+        val obj = JSONObject()
+        map.forEach { (k, v) -> obj.put(k, v) }
+        sp.edit().putString(K_PLUGIN_SOURCES, obj.toString()).apply()
+    }
+
     private fun removeDisabledFlag(app: Context, pluginId: String) {
         val sp = app.getSharedPreferences(PREF, Context.MODE_PRIVATE)
         val current = sp.getString(K_DISABLED_EXTERNAL, "").orEmpty()
@@ -432,13 +755,19 @@ object FeaturePluginManager {
 
     private fun buildCandidateUrls(rawUrl: String): List<Pair<String, String>> {
         val isGithub = rawUrl.startsWith("https://github.com/", true) ||
-            rawUrl.startsWith("https://raw.githubusercontent.com/", true)
+            rawUrl.startsWith("https://raw.githubusercontent.com/", true) ||
+            rawUrl.startsWith("https://api.github.com/", true)
         if (!isGithub) return listOf("" to rawUrl)
-        val ordered = buildList {
-            add(preferredPrefix)
-            MIRROR_PREFIXES.forEach { if (it != preferredPrefix) add(it) }
+        // api.github.com 优先直连（部分镜像不反代 API），失败再尝试镜像；普通下载与 raw 优先国内镜像
+        val baseOrder = if (rawUrl.startsWith("https://api.github.com/", true)) {
+            listOf("", "https://gh-proxy.com/", "https://ghfast.top/")
+        } else {
+            buildList {
+                add(preferredPrefix)
+                MIRROR_PREFIXES.forEach { if (it != preferredPrefix) add(it) }
+            }
         }
-        return ordered.map { prefix -> prefix to (if (prefix.isEmpty()) rawUrl else prefix + rawUrl) }
+        return baseOrder.distinct().map { prefix -> prefix to (if (prefix.isEmpty()) rawUrl else prefix + rawUrl) }
     }
 
     private fun labelForPrefix(prefix: String): String = when {

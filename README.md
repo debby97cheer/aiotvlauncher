@@ -278,9 +278,13 @@ gradle :plugin-demo:assembleRelease --no-daemon
 
 ---
 
-### 6. 在线插件仓库清单协议（`registry.json`）
+### 6. 在线插件仓库清单协议（`registry.json`）与全 GitHub 社区自动发现
 
-社区开发者可托管自己的插件仓库（GitHub 或任意 HTTPS 静态站点），并在 App 内「插件仓库地址」中填入 `registry.json` URL。宿主自动支持 GitHub 直连与国内多镜像加速，并强制校验 `sha256`：
+AioTVLauncher（v1.3.15+）支持三种零门槛第三方插件分发方式（均自动适配国内多镜像与 GitHub 直连）：
+
+1. **全 GitHub 自动发现（推荐）**：开发者只需将公开 GitHub 仓库命名为 `aiotv-plugin-xxx` / `aiotv-plugins-xxx`（或添加 `aiotv-plugin` Topic 标签），并在 GitHub **Release** 中上传含 `assets/aiotv-plugin.json` 的 `.apk` / `.aiotv-plug` 插件包，无需提交 PR，所有用户在 App 内点击 **「发现社区插件」** 即可自动搜到并一键安装、后续自动检测新版追更。
+2. **GitHub 链接直装**：在 App 内 **「从链接/GitHub安装」** 中直接粘贴 `github.com/owner/repo`、`releases/latest`、`releases/tag/vX.Y.Z` 或 `owner/repo` 简写，宿主自动识别最新 Release 附件并走国内镜像下载校验安装（API 限流时自动降级解析 Release 网页）。
+3. **自定义多插件仓库（`registry.json`）**：在「插件仓库地址」填入 `registry.json` URL，强制校验 `sha256`：
 
 ```json
 {

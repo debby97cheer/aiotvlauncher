@@ -46,6 +46,7 @@ internal fun FeaturePluginPage() {
     var urlDialogOpen by remember { mutableStateOf(false) }
     var repoDialogOpen by remember { mutableStateOf(false) }
     var loadingCatalog by remember { mutableStateOf(false) }
+    var searchingCommunity by remember { mutableStateOf(false) }
     var busyHint by remember { mutableStateOf<String?>(null) }
 
     LaunchedEffect(Unit) {
@@ -59,7 +60,8 @@ internal fun FeaturePluginPage() {
 
     val remoteList = FeaturePluginManager.remoteCatalog
     val installedList = FeaturePluginManager.externalPlugins
-    val installedMap = remember(installedList) { installedList.associateBy { it.manifest.id } }
+    val communityList = FeaturePluginManager.communityRepos
+    val communityUpdates = FeaturePluginManager.communityUpdates
     val downloadingId = FeaturePluginManager.downloadingPluginId
     val dlProgress = FeaturePluginManager.downloadProgress
 
@@ -89,6 +91,7 @@ internal fun FeaturePluginPage() {
                 scope.launch {
                     loadingCatalog = true
                     val res = FeaturePluginManager.fetchRemoteCatalog(context)
+                    FeaturePluginManager.checkCommunityUpdates(context)
                     loadingCatalog = false
                     res.onSuccess {
                         Toast.makeText(context, "已同步 ${it.size} 个在线插件（${FeaturePluginManager.activeChannelLabel}）", Toast.LENGTH_SHORT).show()
@@ -97,7 +100,20 @@ internal fun FeaturePluginPage() {
                     }
                 }
             }
-            SmallButton(label = "从 URL 安装插件") { urlDialogOpen = true }
+            SmallButton(label = if (searchingCommunity) "搜索中…" else "发现社区插件") {
+                if (searchingCommunity) return@SmallButton
+                scope.launch {
+                    searchingCommunity = true
+                    val res = FeaturePluginManager.discoverCommunityRepos(context)
+                    searchingCommunity = false
+                    res.onSuccess {
+                        Toast.makeText(context, "全 GitHub 发现 ${it.size} 个社区插件项目", Toast.LENGTH_SHORT).show()
+                    }.onFailure {
+                        Toast.makeText(context, "社区搜索失败：${it.message}", Toast.LENGTH_LONG).show()
+                    }
+                }
+            }
+            SmallButton(label = "从链接/GitHub安装") { urlDialogOpen = true }
             SmallButton(label = "插件仓库地址") { repoDialogOpen = true }
             SmallButton(label = "扫描本地") {
                 val list = FeaturePluginManager.scanExternalPlugins(context)
@@ -114,7 +130,12 @@ internal fun FeaturePluginPage() {
             Text("在线仓库拉取异常：$err", color = Palette.Warn, fontSize = 12.sp)
         }
 
-        val remoteMap = remember(remoteList) { remoteList.associateBy { it.id } }
+        val remoteMap = remember(remoteList, communityUpdates) {
+            LinkedHashMap<String, FeaturePluginManager.RemotePluginInfo>().apply {
+                remoteList.forEach { put(it.id, it) }
+                communityUpdates.forEach { (id, info) -> if (!containsKey(id)) put(id, info) }
+            }
+        }
         val installedIds = remember(installedList) { installedList.map { it.manifest.id }.toSet() }
         // 已安装列表：有新版本的插件自动置顶排序，方便一眼一键更新
         val sortedInstalled = remember(installedList, remoteMap) {
@@ -367,13 +388,94 @@ internal fun FeaturePluginPage() {
                 }
             }
         }
+
+        // ── 分区 3：全 GitHub 发现的社区插件仓库（含 aiotv-plugin / aiotv-plugins）──
+        if (communityList.isNotEmpty() || FeaturePluginManager.communityError != null) {
+            Spacer(Modifier.height(16.dp))
+            SectionLabel("GitHub 社区发现的插件（${communityList.size} 个仓库）")
+            Spacer(Modifier.height(6.dp))
+            FeaturePluginManager.communityError?.let { err ->
+                Text("社区搜索提示：$err", color = Palette.Warn, fontSize = 12.sp)
+                Spacer(Modifier.height(6.dp))
+            }
+            communityList.forEach { repo ->
+                val isBusy = downloadingId == "gh_${repo.fullName.lowercase()}"
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(bottom = 8.dp)
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(Palette.Glass)
+                        .padding(horizontal = 16.dp, vertical = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Column(Modifier.weight(1f)) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Text(
+                                text = repo.name,
+                                color = Palette.TextPrimary,
+                                fontSize = 15.sp,
+                                fontWeight = FontWeight.SemiBold,
+                            )
+                            Text(
+                                text = "★ ${repo.stars}",
+                                color = Palette.Warn,
+                                fontSize = 11.sp,
+                            )
+                            Text(
+                                text = "${repo.owner} · ${repo.updatedAt}",
+                                color = Palette.TextMuted,
+                                fontSize = 11.sp,
+                            )
+                        }
+                        Spacer(Modifier.height(3.dp))
+                        Text(
+                            text = repo.description,
+                            color = Palette.TextMuted,
+                            fontSize = 12.sp,
+                        )
+                    }
+                    Spacer(Modifier.width(10.dp))
+                    if (isBusy) {
+                        Text(
+                            text = if (dlProgress >= 0) "安装中 $dlProgress%" else "识别中…",
+                            color = Palette.Accent,
+                            fontSize = 12.5.sp,
+                            fontWeight = FontWeight.Medium,
+                        )
+                    } else {
+                        SmallButton(label = "识别并安装") {
+                            if (downloadingId != null) return@SmallButton
+                            scope.launch {
+                                busyHint = "正在自动识别 ${repo.fullName} 最新 Release…"
+                                val res = FeaturePluginManager.installFromGithubRepo(
+                                    context = context,
+                                    owner = repo.owner,
+                                    repo = repo.name,
+                                    defaultBranch = repo.defaultBranch,
+                                )
+                                busyHint = null
+                                res.onSuccess { m ->
+                                    Toast.makeText(context, "已安装社区插件「${m.tabLabel}」v${m.version}", Toast.LENGTH_LONG).show()
+                                }.onFailure { err ->
+                                    Toast.makeText(context, "安装失败：${err.message}", Toast.LENGTH_LONG).show()
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
     }
 
     if (urlDialogOpen) {
         TextInputPanel(
-            title = "从 URL 下载安装功能插件",
-            hint = "输入符合 AioTV Plugin SDK v1 规范的 .apk 或 .aiotv-plug 直链地址（支持 GitHub 自动镜像加速）",
-            label = "插件下载地址",
+            title = "从链接 / GitHub 仓库安装插件",
+            hint = "支持直接粘贴 GitHub 项目页（github.com/作者/项目）、releases/tag/vX.Y、owner/repo 简写，或 .apk / .aiotv-plug 直链（全程自动适配国内镜像加速）",
+            label = "GitHub 仓库 / Release / APK 链接",
             initial = "",
             onDismiss = { urlDialogOpen = false },
             onSubmit = { raw ->
