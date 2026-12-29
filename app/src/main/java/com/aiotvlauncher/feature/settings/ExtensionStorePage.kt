@@ -116,16 +116,81 @@ fun ExtensionStorePage() {
         filtered.drop(currentPage * PAGE_SIZE).take(PAGE_SIZE)
     }
 
-    SectionLabel("扩展插件仓库")
-    Caption("支持 CloudStream / Aniyomi / Mihon / Zangetsu 插件，请自行填写仓库地址或导入 APK 扩展。")
-    SettingRow("仓库地址", repo.substringAfter("://").take(52).ifBlank { "未配置（点此填写仓库地址）" }) { repoPanel = true }
-    Spacer(Modifier.height(10.dp))
+    val customRepos = ExtensionStore.customRepos
+
+    SectionLabel("自定义扩展仓库（${customRepos.size} 个）")
+    Caption("支持同时添加多个 CloudStream / Aniyomi / Mihon(JSON/pb) / Zangetsu 仓库共存合并，每条均可单独测试可用性。")
+    Spacer(Modifier.height(8.dp))
     Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-        SmallButton(if (ExtensionStore.loading) "刷新中…" else "刷新插件列表") {
+        SmallButton("＋ 添加仓库") { repoPanel = true }
+        SmallButton(if (ExtensionStore.loading) "刷新中…" else "刷新全部仓库") {
             if (!ExtensionStore.loading) scope.launch { ExtensionStore.refresh(context) }
         }
         SmallButton("安装 APK 扩展") { apkPanel = true }
-        SmallButton("设置仓库地址") { repoPanel = true }
+    }
+    if (customRepos.isEmpty()) {
+        Spacer(Modifier.height(8.dp))
+        Caption("暂未添加任何扩展仓库。点击「＋ 添加仓库」可粘贴单条或多行仓库地址（也兼容盒子管家批量导入）。")
+    } else {
+        Spacer(Modifier.height(10.dp))
+        Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            customRepos.forEach { repoUrl ->
+                val st = ExtensionStore.customRepoStatus[repoUrl]
+                val testing = repoUrl in ExtensionStore.testingCustomRepos
+                val label = ExtensionStore.inferRepoLabel(repoUrl)
+                Row(
+                    Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(Palette.Glass)
+                        .border(1.dp, Color(0x14FFFFFF), RoundedCornerShape(12.dp))
+                        .padding(horizontal = 14.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Column(Modifier.weight(1f)) {
+                        Text(
+                            label,
+                            color = Palette.TextPrimary,
+                            fontSize = 14.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        Text(
+                            repoUrl.substringAfter("://").take(68),
+                            color = Palette.TextMuted,
+                            fontSize = 11.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        Text(
+                            when {
+                                testing -> "测试与拉取索引中…"
+                                st == null -> "未测试 · 点右侧「测试」拉取该仓库"
+                                st.ok -> "✓ ${st.count} 条 · ${st.ms} ms · ${st.message}"
+                                else -> "✗ ${st.message}"
+                            },
+                            color = when {
+                                testing -> Palette.Accent
+                                st == null -> Palette.TextMuted
+                                st.ok -> Palette.Accent
+                                else -> Color(0xFFFF9C9C)
+                            },
+                            fontSize = 11.5.sp,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                    Spacer(Modifier.width(8.dp))
+                    SmallButton(if (testing) "…" else "测试", enabled = !testing) {
+                        scope.launch { ExtensionStore.testCustomRepo(context, repoUrl) }
+                    }
+                    Spacer(Modifier.width(6.dp))
+                    SmallButton("删除") {
+                        ExtensionStore.removeCustomRepo(context, repoUrl)
+                    }
+                }
+            }
+        }
     }
 
     // 结果提示行**恒定存在**（没有内容时留一行空白）。
@@ -415,16 +480,19 @@ fun ExtensionStorePage() {
 
     if (repoPanel) {
         TextInputPanel(
-            title = "扩展仓库地址",
-            hint = "填 CloudStream / Aniyomi / Mihon / Zangetsu 的 repo.json 或 plugins.json 地址。",
+            title = "添加扩展仓库地址（支持多条）",
+            hint = "填 CloudStream (repo.json / plugins.json)、Aniyomi / Mihon (index.min.json / index.pb) 或 Zangetsu 仓库地址，支持换行一次粘贴多条。",
             label = "仓库地址",
-            initial = repo,
+            initial = "",
+            multiLine = true,
             onDismiss = { repoPanel = false },
             onSubmit = { v ->
                 repoPanel = false
-                repo = v
-                ExtensionStore.saveRepo(context, v)
-                scope.launch { ExtensionStore.refresh(context) }
+                val added = ExtensionStore.addCustomRepo(context, v)
+                if (added > 0) {
+                    repo = ExtensionStore.repoUrl(context)
+                    scope.launch { ExtensionStore.refresh(context) }
+                }
             },
         )
     }

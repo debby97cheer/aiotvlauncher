@@ -30,6 +30,7 @@ object ExtensionStore {
 
     private const val PREFS = "ext_repo"
     private const val KEY_REPO = "repo_url"
+    private const val KEY_REPOS = "custom_repos_json"
 
     /**
      * 默认仓库。之前用的是 recloudstream 官方 `master/repo.json`，它的 pluginLists
@@ -84,8 +85,20 @@ object ExtensionStore {
     /** 6 个内置源解析出来的条目（解锁后才加载/展示）。 */
     private var repoPlugins: List<Plugin> = emptyList()
 
-    /** 当前自定义 / 默认仓库拉回来的条目。 */
+    /** 当前自定义多仓库合并拉回来的条目。 */
     private var remotePlugins: List<Plugin> = emptyList()
+
+    /** 用户自行添加的多仓库 URL 列表（CloudStream / Aniyomi / Mihon / Zangetsu 共存不覆盖）。 */
+    var customRepos by mutableStateOf<List<String>>(emptyList()); private set
+
+    /** 每个自定义仓库的可用性测试结果（url -> RepoStatus）。 */
+    var customRepoStatus by mutableStateOf<Map<String, RepoStatus>>(emptyMap()); private set
+
+    /** 正在拉取/测试的自定义仓库 URL 集合。 */
+    var testingCustomRepos by mutableStateOf<Set<String>>(emptySet()); private set
+
+    /** 按仓库 URL 分开的插件缓存，删除单个仓库时精准移除对应条目。 */
+    private val customRepoPluginsMap = LinkedHashMap<String, List<Plugin>>()
 
     /** 每个内置源的可用性测试结果（设置页逐条显示）。 */
     var repoStatus by mutableStateOf<Map<String, RepoStatus>>(emptyMap()); private set
@@ -153,8 +166,8 @@ object ExtensionStore {
     val visible: List<Plugin>
         get() = plugins.filter { p ->
             when {
-                p.nsfw -> HiddenGate.unlocked && showNsfw
-                p.repoId != null -> HiddenGate.unlocked
+                p.nsfw -> showNsfw
+                p.repoId != null && !p.repoId.startsWith("custom_") -> HiddenGate.unlocked
                 else -> true
             }
         }
@@ -167,10 +180,11 @@ object ExtensionStore {
     var busy by mutableStateOf<String?>(null); private set
     var installed by mutableStateOf<Set<String>>(emptySet()); private set
 
-    /** 冷启动读回开关 + 装载随包内置插件列表（不依赖网络，装完就有约百个）。 */
+    /** 冷启动读回开关 + 读取多仓库列表（自动迁移旧版单仓库） + 装载内置快照。 */
     fun init(context: Context) {
         val p = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
         showNsfw = p.getBoolean(K_NSFW, false)
+        loadCustomReposFromPrefs(p)
         builtinPlugins = runCatching {
             val text = context.assets.open(BUILTIN_ASSET)
                 .bufferedReader(Charsets.UTF_8).use { it.readText() }
@@ -179,6 +193,36 @@ object ExtensionStore {
         builtinCount = builtinPlugins.size
         rebuild()
         refreshInstalled(context)
+    }
+
+    private fun loadCustomReposFromPrefs(p: android.content.SharedPreferences) {
+        val raw = p.getString(KEY_REPOS, null)
+        val parsed = if (!raw.isNullOrBlank()) {
+            runCatching {
+                val arr = JSONArray(raw)
+                (0 until arr.length()).mapNotNull { arr.optString(it).trim().takeIf { s -> s.isNotEmpty() } }
+                    .distinct()
+            }.getOrDefault(emptyList())
+        } else {
+            emptyList()
+        }
+        val legacy = p.getString(KEY_REPO, null)?.trim().orEmpty()
+        customRepos = if (parsed.isNotEmpty()) {
+            parsed
+        } else if (legacy.isNotEmpty()) {
+            listOf(legacy).also { persistCustomRepos(p, it) }
+        } else {
+            emptyList()
+        }
+    }
+
+    private fun persistCustomRepos(p: android.content.SharedPreferences, list: List<String>) {
+        val arr = JSONArray()
+        list.forEach { arr.put(it) }
+        p.edit()
+            .putString(KEY_REPOS, arr.toString())
+            .putString(KEY_REPO, list.lastOrNull().orEmpty())
+            .apply()
     }
 
     /** 丢弃远端结果，只留内置快照（页面上的「恢复内置列表」）。 */
@@ -255,13 +299,145 @@ object ExtensionStore {
     /** plugins.json / 内置快照共用 [ExtRepoClient.parsePluginArray]，这里只做转发。 */
     private fun parsePlugins(text: String): List<Plugin> = ExtRepoClient.parsePluginArray(text)
 
-    fun repoUrl(context: Context): String =
-        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString(KEY_REPO, null)
-            ?: DEFAULT_REPO
+    fun repoUrl(context: Context): String {
+        val p = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        if (customRepos.isEmpty()) loadCustomReposFromPrefs(p)
+        return customRepos.lastOrNull() ?: p.getString(KEY_REPO, null) ?: DEFAULT_REPO
+    }
 
+    /**
+     * 新增自定义扩展仓库（支持一次粘贴多行/逗号/分号分隔的多个地址，自动去重追加，绝不覆盖旧仓库）。
+     * @return 本次实际新增的仓库条数
+     */
+    fun addCustomRepo(context: Context, rawUrl: String): Int {
+        val p = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        if (customRepos.isEmpty()) loadCustomReposFromPrefs(p)
+        val incoming = rawUrl.split('\n', '\r', ',', ';')
+            .map { it.trim() }
+            .filter { it.startsWith("http://", true) || it.startsWith("https://", true) }
+            .distinct()
+        if (incoming.isEmpty()) return 0
+        val merged = LinkedHashSet(customRepos)
+        var added = 0
+        for (u in incoming) {
+            if (merged.add(u)) added++
+        }
+        val next = merged.toList()
+        customRepos = next
+        persistCustomRepos(p, next)
+        return added
+    }
+
+    /** 移除指定自定义仓库及其已合并的插件条目。 */
+    fun removeCustomRepo(context: Context, url: String) {
+        val p = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        val next = customRepos.filterNot { it == url }
+        customRepos = next
+        persistCustomRepos(p, next)
+        customRepoStatus = customRepoStatus - url
+        synchronized(customRepoPluginsMap) {
+            customRepoPluginsMap.remove(url)
+            remotePlugins = customRepoPluginsMap.values.flatten()
+        }
+        rebuild()
+    }
+
+    fun clearCustomRepos(context: Context) {
+        val p = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        customRepos = emptyList()
+        persistCustomRepos(p, emptyList())
+        customRepoStatus = emptyMap()
+        synchronized(customRepoPluginsMap) {
+            customRepoPluginsMap.clear()
+            remotePlugins = emptyList()
+        }
+        rebuild()
+    }
+
+    /**
+     * 向后兼容旧版单仓库调用（如「盒子管家」等外部导源插件）：
+     * 非空时自动追加至多仓库列表（不再覆盖旧仓库），留空则不做破坏性清空。
+     */
     fun saveRepo(context: Context, url: String) {
-        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
-            .putString(KEY_REPO, url.trim()).apply()
+        val clean = url.trim()
+        if (clean.isNotEmpty()) {
+            addCustomRepo(context, clean)
+        }
+    }
+
+    /** 根据仓库 URL 自动推断展示名。 */
+    fun inferRepoLabel(url: String): String {
+        val low = url.lowercase()
+        return when {
+            low.contains("yuzono") -> "Yūzōnō · Aniyomi"
+            low.contains("keiyoushi") -> "Keiyoushi · Mihon"
+            low.contains("phisher98") -> "Phisher98 · CloudStream"
+            low.contains("cncverse") -> "CNCVerse · CloudStream"
+            low.contains("spyou") -> "Zangetsu · Spyou"
+            low.contains("spyhell") -> "Zangetsu · Spyhell"
+            low.contains("zangetsu") -> "Zangetsu JS 仓库"
+            else -> {
+                val uri = runCatching { java.net.URI(url) }.getOrNull()
+                val segs = uri?.path?.split('/')?.filter { it.isNotBlank() }.orEmpty()
+                if (segs.size >= 2) "${segs[0]}/${segs[1]}" else (uri?.host ?: url.take(32))
+            }
+        }
+    }
+
+    /** 根据仓库 URL 自动推断默认格式优先级，主格式失败时自动尝试其他格式。 */
+    private fun inferRepoKinds(url: String): List<RepoKind> {
+        val low = url.lowercase()
+        return when {
+            low.endsWith(".pb") || low.contains("index.pb") ->
+                listOf(RepoKind.MIYON_PB, RepoKind.ANIYOMI)
+            low.contains("zangetsu") || low.endsWith("sources.json") ->
+                listOf(RepoKind.ZANGETSU, RepoKind.CLOUDSTREAM, RepoKind.ANIYOMI)
+            low.contains("index.min.json") || low.contains("index.json") ||
+                low.contains("aniyomi") || low.contains("mihon") ||
+                low.contains("keiyoushi") || low.contains("yuzono") ->
+                listOf(RepoKind.ANIYOMI, RepoKind.MIYON_PB, RepoKind.CLOUDSTREAM)
+            else ->
+                listOf(RepoKind.CLOUDSTREAM, RepoKind.ANIYOMI, RepoKind.ZANGETSU)
+        }
+    }
+
+    /** 单独测试并加载一个自定义扩展仓库（支持 CloudStream / Aniyomi / Mihon / Zangetsu 全格式自动识别）。 */
+    suspend fun testCustomRepo(context: Context, url: String): RepoStatus = withContext(Dispatchers.IO) {
+        val clean = url.trim()
+        testingCustomRepos = testingCustomRepos + clean
+        val kinds = inferRepoKinds(clean)
+        var bestResult: ExtRepoClient.LoadResult? = null
+        for (kind in kinds) {
+            val spec = BuiltinExtRepo(
+                id = "custom_${clean.hashCode().toUInt().toString(16)}",
+                name = inferRepoLabel(clean),
+                url = clean,
+                kind = kind,
+                installable = true,
+            )
+            val res = ExtRepoClient.load(spec)
+            if (res.status.ok && res.plugins.isNotEmpty()) {
+                bestResult = res
+                break
+            }
+            if (bestResult == null) bestResult = res
+        }
+        val finalRes = bestResult ?: ExtRepoClient.LoadResult(
+            RepoStatus(ok = false, count = 0, ms = 0L, message = "无法识别仓库格式", via = "custom"),
+            emptyList(),
+        )
+        customRepoStatus = customRepoStatus + (clean to finalRes.status)
+        if (finalRes.status.ok && finalRes.plugins.isNotEmpty()) {
+            // 自定义仓库条目不绑定 HiddenGate，允许用户直接看到与管理
+            val normalized = finalRes.plugins.map { it.copy(repoId = null) }
+            synchronized(customRepoPluginsMap) {
+                customRepoPluginsMap[clean] = normalized
+                remotePlugins = customRepoPluginsMap.values.flatten()
+            }
+            rebuild()
+        }
+        testingCustomRepos = testingCustomRepos - clean
+        finalRes.status
     }
 
     fun dir(context: Context): File = File(context.filesDir, "extensions").apply { mkdirs() }
@@ -370,8 +546,6 @@ object ExtensionStore {
 
     suspend fun refresh(context: Context): Result<Int> = withContext(Dispatchers.IO) {
         if (loading) {
-            // 上一轮超过 60 秒还挂着，视为已经死掉（比如页面切走时协程被取消），
-            // 允许这次重来；否则按钮会永远停在「刷新中…」且点不动。
             if (System.currentTimeMillis() - loadingSince < 60_000) {
                 return@withContext Result.success(plugins.size)
             }
@@ -380,69 +554,21 @@ object ExtensionStore {
         loadingSince = System.currentTimeMillis()
         error = null
         runCatching {
-            val repo = repoUrl(context)
-            // 有人填 `…/repo`（目录式地址），有人填 `…/repo/index.min.json`（文件式）。
-            // 目录式的直接 GET 会 404，所以失败后再补一次 index.min.json。
-            val repoText = runCatching { fetch(repo) }.getOrElse { first ->
-                val alt = repo.trimEnd('/') + "/index.min.json"
-                runCatching { fetch(alt) }.getOrElse { throw first }
+            val p = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            if (customRepos.isEmpty()) loadCustomReposFromPrefs(p)
+            val targets = customRepos
+            if (targets.isEmpty()) {
+                notice = "暂未添加扩展仓库，请点击「添加仓库」填写地址"
+                return@runCatching plugins.size
             }
-
-            // Aniyomi / Mihon 索引：数组，元素带 apk 字段
-            if (repoText.trim().startsWith("[")) {
-                val arr = runCatching { JSONArray(repoText) }.getOrNull()
-                val base = apkBase(repo)
-                val looksAniyomi = arr != null && arr.length() > 0 &&
-                    arr.optJSONObject(0)?.has("apk") == true
-                if (looksAniyomi) {
-                    val list = ArrayList<Plugin>()
-                    for (i in 0 until arr!!.length()) {
-                        val o = arr.optJSONObject(i) ?: continue
-                        val apk = o.optString("apk").takeIf { it.isNotBlank() } ?: continue
-                        val sources = o.optJSONArray("sources")
-                        val srcNames = (0 until (sources?.length() ?: 0))
-                            .mapNotNull { sources?.optJSONObject(it)?.optString("name") }
-                            .filter { it.isNotBlank() }
-                        list += Plugin(
-                            name = o.optString("name").ifBlank { apk },
-                            internalName = o.optString("pkg").ifBlank { apk.substringBefore("-v") },
-                            version = o.optInt("code", 1),
-                            description = srcNames.joinToString(" / ").ifBlank { "（无站点信息）" },
-                            authors = "",
-                            url = "$base/apk/$apk",
-                            tvTypes = "anime",
-                            status = 1,
-                            apk = true,
-                            nsfw = o.optInt("nsfw", 0) > 0,
-                        )
-                    }
-                    remotePlugins = list
-                    rebuild()
-                    refreshInstalled(context)
-                    return@withContext Result.success(list.size)
-                }
+            var okCount = 0
+            for (u in targets) {
+                val st = testCustomRepo(context, u)
+                if (st.ok) okCount++
             }
-            val lists = runCatching {
-                JSONObject(repoText).optJSONArray("pluginLists")
-            }.getOrNull()
-            // 也允许直接把 plugins.json 地址填进来
-            val urls = when {
-                lists != null -> (0 until lists.length()).mapNotNull { lists.optString(it) }
-                repoText.trim().startsWith("[") -> listOf(repo)
-                else -> emptyList()
-            }
-            if (urls.isEmpty()) error("repo.json 里没有 pluginLists")
-
-            val all = ArrayList<Plugin>()
-            for (u in urls) {
-                val text = runCatching { fetch(u) }.getOrNull() ?: continue
-                all += parsePlugins(text)
-            }
-            // 关键：与内置快照**合并**，不是覆盖。
-            // 以前远端只回 5 条就把整张列表换成 5 条，用户看到的正是「插件只剩 5 个」。
-            remotePlugins = all
-            rebuild()
             refreshInstalled(context)
+            val nsfwCnt = plugins.count { it.nsfw }
+            notice = "多仓库刷新完成：$okCount / ${targets.size} 可用，共 ${plugins.size} 条（NSFW $nsfwCnt 条）"
             plugins.size
         }.onFailure { error = it.message ?: "仓库读取失败" }.also { loading = false }
     }
