@@ -300,4 +300,5 @@ private val SELF_MANAGED_IMMERSIVE_PLUGINS = setOf(
     "official.bili",
     "official.hongguo",
     "official.ktv",
+    "official.tv",
 )
