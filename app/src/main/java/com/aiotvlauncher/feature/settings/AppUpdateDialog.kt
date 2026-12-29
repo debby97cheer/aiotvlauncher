@@ -25,6 +25,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
@@ -57,9 +58,11 @@ fun AppUpdateDialog() {
     }
     val dlState = AppUpdater.downloadState
     val primaryFocus = remember { FocusRequester() }
+    val secondaryFocus = remember { FocusRequester() }
+    val mirrorFocus = remember { FocusRequester() }
 
-    LaunchedEffect(Unit) {
-        delay(120)
+    LaunchedEffect(dlState::class) {
+        delay(80)
         runCatching { primaryFocus.requestFocus() }
     }
 
@@ -190,7 +193,14 @@ fun AppUpdateDialog() {
                     modifier = Modifier.fillMaxWidth(),
                 ) {
                     Text("下载镜像：", color = Palette.TextMuted, fontSize = 12.sp)
-                    SmallButton(StoreMirrors.selected.label) {
+                    UpdateDialogButton(
+                        text = StoreMirrors.selected.label,
+                        modifier = Modifier
+                            .focusRequester(mirrorFocus)
+                            .focusProperties {
+                                down = primaryFocus
+                            },
+                    ) {
                         val idx = mirrorCycle.indexOf(StoreMirrors.selected)
                         val next = mirrorCycle[(idx + 1) % mirrorCycle.size]
                         StoreMirrors.setPreset(ctx, next)
@@ -275,32 +285,80 @@ fun AppUpdateDialog() {
                     when (dlState) {
                         is AppUpdater.DownloadState.Downloading,
                         is AppUpdater.DownloadState.Verifying -> {
-                            SmallButton("取消下载") { AppUpdater.cancelDownload() }
+                            UpdateDialogButton(
+                                text = "取消下载",
+                                modifier = Modifier
+                                    .focusRequester(secondaryFocus)
+                                    .focusProperties {
+                                        up = mirrorFocus
+                                        right = primaryFocus
+                                    },
+                            ) { AppUpdater.cancelDownload() }
                             Spacer(Modifier.width(10.dp))
-                            SmallButton("后台下载") { AppUpdater.dismissDialog() }
+                            UpdateDialogButton(
+                                text = "后台下载",
+                                modifier = Modifier
+                                    .focusRequester(primaryFocus)
+                                    .focusProperties {
+                                        up = mirrorFocus
+                                        left = secondaryFocus
+                                    },
+                            ) { AppUpdater.dismissDialog() }
                         }
                         is AppUpdater.DownloadState.Installing -> {
-                            SmallButton("隐藏") { AppUpdater.dismissDialog() }
+                            UpdateDialogButton(
+                                text = "隐藏",
+                                modifier = Modifier
+                                    .focusRequester(primaryFocus)
+                                    .focusProperties { up = mirrorFocus },
+                            ) { AppUpdater.dismissDialog() }
                         }
                         is AppUpdater.DownloadState.ReadyToInstall -> {
-                            SmallButton("稍后") { AppUpdater.dismissDialog() }
+                            UpdateDialogButton(
+                                text = "稍后",
+                                modifier = Modifier
+                                    .focusRequester(secondaryFocus)
+                                    .focusProperties {
+                                        up = mirrorFocus
+                                        right = primaryFocus
+                                    },
+                            ) { AppUpdater.dismissDialog() }
                             Spacer(Modifier.width(10.dp))
-                            PrimaryUpdateButton("立即安装", primaryFocus) {
+                            PrimaryUpdateButton(
+                                text = "立即安装",
+                                focusRequester = primaryFocus,
+                                upFocus = mirrorFocus,
+                                leftFocus = secondaryFocus,
+                            ) {
                                 AppUpdater.triggerSystemInstall(ctx, dlState.apkPath)
                             }
                         }
                         is AppUpdater.DownloadState.Succeeded -> {
-                            PrimaryUpdateButton("完成", primaryFocus) { AppUpdater.dismissDialog() }
+                            PrimaryUpdateButton(
+                                text = "完成",
+                                focusRequester = primaryFocus,
+                                upFocus = mirrorFocus,
+                            ) { AppUpdater.dismissDialog() }
                         }
                         is AppUpdater.DownloadState.Idle,
                         is AppUpdater.DownloadState.Failed -> {
-                            SmallButton("稍后再说") {
+                            UpdateDialogButton(
+                                text = "稍后再说",
+                                modifier = Modifier
+                                    .focusRequester(secondaryFocus)
+                                    .focusProperties {
+                                        up = mirrorFocus
+                                        right = primaryFocus
+                                    },
+                            ) {
                                 AppUpdater.ignoreRelease(ctx, release)
                             }
                             Spacer(Modifier.width(10.dp))
                             PrimaryUpdateButton(
-                                if (dlState is AppUpdater.DownloadState.Failed) "重试升级" else "立即升级",
-                                primaryFocus,
+                                text = if (dlState is AppUpdater.DownloadState.Failed) "重试升级" else "立即升级",
+                                focusRequester = primaryFocus,
+                                upFocus = mirrorFocus,
+                                leftFocus = secondaryFocus,
                             ) {
                                 AppUpdater.startDownloadAndInstall(ctx, release)
                             }
@@ -313,13 +371,46 @@ fun AppUpdateDialog() {
 }
 
 @Composable
-private fun PrimaryUpdateButton(
+private fun UpdateDialogButton(
     text: String,
-    focusRequester: FocusRequester,
+    modifier: Modifier = Modifier,
     onClick: () -> Unit,
 ) {
     FocusableTile(
-        modifier = Modifier.focusRequester(focusRequester),
+        modifier = modifier,
+        corner = 10.dp,
+        focusedScale = 1.04f,
+        baseColor = Palette.Glass,
+        focusedColor = Palette.GlassStrong,
+        borderColor = Color(0x28FFFFFF),
+        focusedBorderColor = Palette.FocusRing,
+        onClick = onClick,
+    ) {
+        Text(
+            text,
+            color = Palette.TextPrimary,
+            fontSize = 13.sp,
+            fontWeight = FontWeight.Medium,
+            modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
+        )
+    }
+}
+
+@Composable
+private fun PrimaryUpdateButton(
+    text: String,
+    focusRequester: FocusRequester,
+    upFocus: FocusRequester? = null,
+    leftFocus: FocusRequester? = null,
+    onClick: () -> Unit,
+) {
+    FocusableTile(
+        modifier = Modifier
+            .focusRequester(focusRequester)
+            .focusProperties {
+                if (upFocus != null) up = upFocus
+                if (leftFocus != null) left = leftFocus
+            },
         corner = 12.dp,
         focusedScale = 1.04f,
         baseColor = Palette.TextPrimary,
