@@ -1,27 +1,27 @@
 {
-    "versionName":  "1.3.16",
-    "versionCode":  53,
-    "tag":  "v1.3.16",
-    "publishedAt":  "2026-12-29T17:55:51+08:00",
-    "changelog":  "### v1.3.16 更新说明\n- 修复全局更新弹窗在下载中/就绪态焦点卡死在「下载镜像」无法下移至「取消下载 / 后台下载 / 立即安装」的问题，补全上下左右双向焦点链与状态切换自动聚焦\n- 配套更新：AURORA KTV 插件 v1.0.6（修复所有二级页面焦点无法移动，进入二级页与全屏MV自动持锁隐藏顶栏、退回首页恢复显示）",
+    "versionName":  "1.3.17",
+    "versionCode":  54,
+    "tag":  "v1.3.17",
+    "publishedAt":  "2026-12-29T18:31:55+08:00",
+    "changelog":  "### v1.3.17 更新说明\n- 修复全局输入弹窗（TextInputPanel）弹出瞬间前几百毫秒遥控器焦点未就位的问题，改为首帧抢焦 + 200ms 二次兜底\n- 在「直播源 / 短剧源 / 小说与漫画书源」设置页顶部增加醒目提示：导入对应源后需前往「设置 → 界面与桌面 → 功能插件」安装对应官方扩展插件方可使用",
     "apks":  {
                  "arm64-v8a":  {
-                                   "file":  "app_v1.3.16_arm64-v8a.apk",
-                                   "url":  "https://github.com/debby97cheer/aiotvlauncher/releases/download/v1.3.16/app_v1.3.16_arm64-v8a.apk",
-                                   "size":  36503695,
-                                   "sha256":  "a71c22c46228a702ad270087ffa30324dae2028278b21fc2af9db1bce3fdbfb3"
+                                   "file":  "app_v1.3.17_arm64-v8a.apk",
+                                   "url":  "https://github.com/debby97cheer/aiotvlauncher/releases/download/v1.3.17/app_v1.3.17_arm64-v8a.apk",
+                                   "size":  36504911,
+                                   "sha256":  "b91eb1a5f90d4e38478dd42e27c714b198d6221e79261df0bd3b5c06689f836a"
                                },
                  "armeabi-v7a":  {
-                                     "file":  "app_v1.3.16_armeabi-v7a.apk",
-                                     "url":  "https://github.com/debby97cheer/aiotvlauncher/releases/download/v1.3.16/app_v1.3.16_armeabi-v7a.apk",
-                                     "size":  35864622,
-                                     "sha256":  "b812d65246c7c2008393654f9a965f7d12347b3851a863e4c73e552af6472483"
+                                     "file":  "app_v1.3.17_armeabi-v7a.apk",
+                                     "url":  "https://github.com/debby97cheer/aiotvlauncher/releases/download/v1.3.17/app_v1.3.17_armeabi-v7a.apk",
+                                     "size":  35865833,
+                                     "sha256":  "b5c91211612e955e89ae6825be0373ef908fc518dadef0e622a85a2a58adf15e"
                                  },
                  "universal":  {
-                                   "file":  "app_v1.3.16_universal.apk",
-                                   "url":  "https://github.com/debby97cheer/aiotvlauncher/releases/download/v1.3.16/app_v1.3.16_universal.apk",
-                                   "size":  48724952,
-                                   "sha256":  "3ab3839edafc78d98363309206a7c94283f23cf55efad42bdecf7f4ae7f0e255"
+                                   "file":  "app_v1.3.17_universal.apk",
+                                   "url":  "https://github.com/debby97cheer/aiotvlauncher/releases/download/v1.3.17/app_v1.3.17_universal.apk",
+                                   "size":  48726160,
+                                   "sha256":  "060447bbbf75473e5842f111f8e10ab1019777c11569eb06e38028dcd5ab9713"
                                }
              }
 }
