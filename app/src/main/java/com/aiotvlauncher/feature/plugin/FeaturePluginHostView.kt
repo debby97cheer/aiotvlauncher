@@ -118,6 +118,7 @@ fun FeaturePluginHostView(
         onDispose {
             NavSignals.unregisterViewContentFocus(focusHandler)
             containerHolder[0] = null
+            ShellChrome.show()
             runCatching { plugin.onDestroy() }
         }
     }
@@ -298,4 +299,5 @@ private val SELF_MANAGED_IMMERSIVE_PLUGINS = setOf(
     "official.music",
     "official.bili",
     "official.hongguo",
+    "official.ktv",
 )
