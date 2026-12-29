@@ -25,11 +25,13 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.aiotvlauncher.data.plugin.FeaturePluginManager
 import com.aiotvlauncher.ui.components.FocusableTile
 import com.aiotvlauncher.ui.components.TextInputPanel
+import com.aiotvlauncher.ui.theme.Metrics
 import com.aiotvlauncher.ui.theme.Palette
 import kotlinx.coroutines.launch
 
@@ -154,7 +156,9 @@ internal fun FeaturePluginPage() {
             }
         }
 
-        // ── 分区 1：已安装扩展插件（官方 + 第三方统一管理，有新版自动高亮置顶）──
+        val cols = if (Metrics.compact()) 1 else 3
+
+        // ── 分区 1：已安装扩展插件（三列网格展示，有新版自动高亮置顶）──
         Spacer(Modifier.height(16.dp))
         SectionLabel(
             if (updateCount > 0) {
@@ -173,115 +177,122 @@ internal fun FeaturePluginPage() {
                 modifier = Modifier.padding(horizontal = 4.dp, vertical = 6.dp),
             )
         } else {
-            sortedInstalled.forEach { local ->
-                val remote = remoteMap[local.manifest.id]
-                val isDownloading = downloadingId == local.manifest.id
-                val hasUpdate = remote != null && local.manifest.version != remote.version
-                val displayName = remote?.name ?: local.manifest.tabLabel
-
+            sortedInstalled.chunked(cols).forEach { rowItems ->
                 Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(bottom = 8.dp)
-                        .clip(RoundedCornerShape(14.dp))
-                        .background(
-                            when {
-                                hasUpdate -> Palette.Warn.copy(alpha = 0.14f)
-                                local.enabled && local.loadError == null -> Palette.Accent.copy(alpha = 0.14f)
-                                else -> Palette.Glass
-                            },
-                        )
-                        .padding(horizontal = 16.dp, vertical = 12.dp),
-                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.fillMaxWidth().padding(bottom = 10.dp),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
-                    Column(Modifier.weight(1f)) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        ) {
-                            Text(
-                                text = displayName,
-                                color = if (hasUpdate) Palette.Warn else Palette.Accent,
-                                fontSize = 15.sp,
-                                fontWeight = FontWeight.SemiBold,
-                            )
-                            Text(
-                                text = remote?.category ?: "第三方",
-                                color = Palette.TextMuted,
-                                fontSize = 10.5.sp,
-                                modifier = Modifier
-                                    .clip(RoundedCornerShape(6.dp))
-                                    .background(Color(0x1FFFFFFF))
-                                    .padding(horizontal = 6.dp, vertical = 2.dp),
-                            )
-                            Text(
-                                text = "当前 v${local.manifest.version}",
-                                color = Palette.TextMuted,
-                                fontSize = 11.sp,
-                            )
-                            if (hasUpdate && remote != null) {
-                                Text(
-                                    text = "有新版 v${remote.version}",
-                                    color = Color(0xFF0A0A0C),
-                                    fontSize = 10.5.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    modifier = Modifier
-                                        .clip(RoundedCornerShape(6.dp))
-                                        .background(Palette.Warn)
-                                        .padding(horizontal = 6.dp, vertical = 2.dp),
+                    rowItems.forEach { local ->
+                        val remote = remoteMap[local.manifest.id]
+                        val isDownloading = downloadingId == local.manifest.id
+                        val hasUpdate = remote != null && local.manifest.version != remote.version
+                        val displayName = remote?.name ?: local.manifest.tabLabel
+
+                        Column(
+                            modifier = Modifier
+                                .weight(1f)
+                                .clip(RoundedCornerShape(14.dp))
+                                .background(
+                                    when {
+                                        hasUpdate -> Palette.Warn.copy(alpha = 0.14f)
+                                        local.enabled && local.loadError == null -> Palette.Accent.copy(alpha = 0.14f)
+                                        else -> Palette.Glass
+                                    },
                                 )
+                                .padding(horizontal = 12.dp, vertical = 10.dp),
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            ) {
+                                Text(
+                                    text = displayName,
+                                    color = if (hasUpdate) Palette.Warn else Palette.Accent,
+                                    fontSize = 14.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f, fill = false),
+                                )
+                                Text(
+                                    text = "v${local.manifest.version}",
+                                    color = Palette.TextMuted,
+                                    fontSize = 10.5.sp,
+                                    maxLines = 1,
+                                )
+                                if (hasUpdate && remote != null) {
+                                    Text(
+                                        text = "→v${remote.version}",
+                                        color = Color(0xFF0A0A0C),
+                                        fontSize = 10.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        maxLines = 1,
+                                        modifier = Modifier
+                                            .clip(RoundedCornerShape(5.dp))
+                                            .background(Palette.Warn)
+                                            .padding(horizontal = 5.dp, vertical = 1.dp),
+                                    )
+                                }
                             }
-                        }
-                        Spacer(Modifier.height(3.dp))
-                        Text(
-                            text = when {
-                                local.loadError != null -> "加载异常：${local.loadError}"
-                                else -> remote?.description ?: local.manifest.description.ifBlank { local.manifest.id }
-                            },
-                            color = if (local.loadError != null) Palette.Warn else Palette.TextMuted,
-                            fontSize = 12.sp,
-                        )
-                    }
-                    Spacer(Modifier.width(10.dp))
-                    if (isDownloading) {
-                        Text(
-                            text = if (dlProgress >= 0) "更新中 $dlProgress%" else "更新中…",
-                            color = Palette.Accent,
-                            fontSize = 12.5.sp,
-                            fontWeight = FontWeight.Medium,
-                        )
-                    } else {
-                        if (hasUpdate && remote != null) {
-                            SmallButton(label = "一键更新") {
-                                if (downloadingId != null) return@SmallButton
-                                scope.launch {
-                                    busyHint = "正在更新「${remote.name}」至 v${remote.version}…"
-                                    val res = FeaturePluginManager.installRemotePlugin(context, remote)
-                                    busyHint = null
-                                    res.onSuccess { m ->
-                                        Toast.makeText(context, "已更新「${m.tabLabel}」至 v${m.version}", Toast.LENGTH_SHORT).show()
-                                    }.onFailure { err ->
-                                        Toast.makeText(context, "更新失败：${err.message}", Toast.LENGTH_LONG).show()
+                            Spacer(Modifier.height(4.dp))
+                            Text(
+                                text = when {
+                                    local.loadError != null -> "加载异常：${local.loadError}"
+                                    else -> remote?.description ?: local.manifest.description.ifBlank { local.manifest.id }
+                                },
+                                color = if (local.loadError != null) Palette.Warn else Palette.TextMuted,
+                                fontSize = 11.5.sp,
+                                lineHeight = 16.sp,
+                                maxLines = 2,
+                                minLines = 2,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            Spacer(Modifier.height(8.dp))
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            ) {
+                                if (isDownloading) {
+                                    Text(
+                                        text = if (dlProgress >= 0) "更新中 $dlProgress%" else "更新中…",
+                                        color = Palette.Accent,
+                                        fontSize = 12.sp,
+                                        fontWeight = FontWeight.Medium,
+                                    )
+                                } else {
+                                    if (hasUpdate && remote != null) {
+                                        SmallButton(label = "更新") {
+                                            if (downloadingId != null) return@SmallButton
+                                            scope.launch {
+                                                busyHint = "正在更新「${remote.name}」至 v${remote.version}…"
+                                                val res = FeaturePluginManager.installRemotePlugin(context, remote)
+                                                busyHint = null
+                                                res.onSuccess { m ->
+                                                    Toast.makeText(context, "已更新「${m.tabLabel}」至 v${m.version}", Toast.LENGTH_SHORT).show()
+                                                }.onFailure { err ->
+                                                    Toast.makeText(context, "更新失败：${err.message}", Toast.LENGTH_LONG).show()
+                                                }
+                                            }
+                                        }
+                                    }
+                                    SmallButton(label = if (local.enabled) "停用" else "启用") {
+                                        FeaturePluginManager.setExternalEnabled(context, local.manifest.id, !local.enabled)
+                                    }
+                                    SmallButton(label = "卸载") {
+                                        FeaturePluginManager.uninstallExternal(context, local.manifest.id)
+                                        Toast.makeText(context, "已卸载并删除「$displayName」插件包", Toast.LENGTH_SHORT).show()
                                     }
                                 }
                             }
-                            Spacer(Modifier.width(6.dp))
-                        }
-                        SmallButton(label = if (local.enabled) "停用" else "启用") {
-                            FeaturePluginManager.setExternalEnabled(context, local.manifest.id, !local.enabled)
-                        }
-                        Spacer(Modifier.width(6.dp))
-                        SmallButton(label = "卸载") {
-                            FeaturePluginManager.uninstallExternal(context, local.manifest.id)
-                            Toast.makeText(context, "已卸载并删除「$displayName」插件包", Toast.LENGTH_SHORT).show()
                         }
                     }
+                    repeat(cols - rowItems.size) { Spacer(Modifier.weight(1f)) }
                 }
             }
         }
 
-        // ── 分区 2：未安装的官方在线插件 ──
-        Spacer(Modifier.height(16.dp))
+        // ── 分区 2：未安装的官方在线插件（三列网格展示）──
+        Spacer(Modifier.height(14.dp))
         SectionLabel("未安装的官方插件（${availableList.size} 个可用）")
         Spacer(Modifier.height(6.dp))
 
@@ -307,165 +318,194 @@ internal fun FeaturePluginPage() {
                 modifier = Modifier.padding(horizontal = 4.dp, vertical = 8.dp),
             )
         } else {
-            availableList.forEach { remote ->
-                val isDownloading = downloadingId == remote.id
-                val sizeMb = if (remote.sizeBytes > 0) {
-                    if (remote.sizeBytes >= 1024 * 1024) {
-                        "%.2f MB".format(remote.sizeBytes / (1024.0 * 1024.0))
-                    } else {
-                        "${(remote.sizeBytes / 1024).coerceAtLeast(1)} KB"
-                    }
-                } else ""
-
+            availableList.chunked(cols).forEach { rowItems ->
                 Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(bottom = 8.dp)
-                        .clip(RoundedCornerShape(14.dp))
-                        .background(Palette.Glass)
-                        .padding(horizontal = 16.dp, vertical = 12.dp),
-                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.fillMaxWidth().padding(bottom = 10.dp),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
-                    Column(Modifier.weight(1f)) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    rowItems.forEach { remote ->
+                        val isDownloading = downloadingId == remote.id
+                        val sizeMb = if (remote.sizeBytes > 0) {
+                            if (remote.sizeBytes >= 1024 * 1024) {
+                                "%.1fMB".format(remote.sizeBytes / (1024.0 * 1024.0))
+                            } else {
+                                "${(remote.sizeBytes / 1024).coerceAtLeast(1)}KB"
+                            }
+                        } else ""
+
+                        Column(
+                            modifier = Modifier
+                                .weight(1f)
+                                .clip(RoundedCornerShape(14.dp))
+                                .background(Palette.Glass)
+                                .padding(horizontal = 12.dp, vertical = 10.dp),
                         ) {
-                            Text(
-                                text = remote.name,
-                                color = Palette.TextPrimary,
-                                fontSize = 15.sp,
-                                fontWeight = FontWeight.SemiBold,
-                            )
-                            Text(
-                                text = remote.category,
-                                color = Palette.TextMuted,
-                                fontSize = 10.5.sp,
-                                modifier = Modifier
-                                    .clip(RoundedCornerShape(6.dp))
-                                    .background(Color(0x1FFFFFFF))
-                                    .padding(horizontal = 6.dp, vertical = 2.dp),
-                            )
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            ) {
+                                Text(
+                                    text = remote.name,
+                                    color = Palette.TextPrimary,
+                                    fontSize = 14.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f, fill = false),
+                                )
+                                Text(
+                                    text = remote.category,
+                                    color = Palette.TextMuted,
+                                    fontSize = 10.sp,
+                                    maxLines = 1,
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(5.dp))
+                                        .background(Color(0x1FFFFFFF))
+                                        .padding(horizontal = 5.dp, vertical = 1.dp),
+                                )
+                            }
+                            Spacer(Modifier.height(3.dp))
                             Text(
                                 text = buildString {
                                     append("v${remote.version}")
                                     if (sizeMb.isNotEmpty()) append(" · $sizeMb")
                                 },
                                 color = Palette.TextMuted,
-                                fontSize = 11.sp,
+                                fontSize = 10.5.sp,
+                                maxLines = 1,
                             )
-                        }
-                        Spacer(Modifier.height(3.dp))
-                        Text(
-                            text = remote.description,
-                            color = Palette.TextMuted,
-                            fontSize = 12.sp,
-                        )
-                    }
-                    Spacer(Modifier.width(10.dp))
-                    if (isDownloading) {
-                        Text(
-                            text = if (dlProgress >= 0) "下载中 $dlProgress%" else "下载中…",
-                            color = Palette.Accent,
-                            fontSize = 12.5.sp,
-                            fontWeight = FontWeight.Medium,
-                        )
-                    } else {
-                        SmallButton(label = "在线安装") {
-                            if (downloadingId != null) return@SmallButton
-                            scope.launch {
-                                busyHint = "正在在线下载「${remote.name}」…"
-                                val res = FeaturePluginManager.installRemotePlugin(context, remote)
-                                busyHint = null
-                                res.onSuccess { m ->
-                                    Toast.makeText(context, "已安装「${m.tabLabel}」v${m.version}，已加入顶栏", Toast.LENGTH_SHORT).show()
-                                }.onFailure { err ->
-                                    Toast.makeText(context, "安装失败：${err.message}", Toast.LENGTH_LONG).show()
+                            Spacer(Modifier.height(4.dp))
+                            Text(
+                                text = remote.description,
+                                color = Palette.TextMuted,
+                                fontSize = 11.5.sp,
+                                lineHeight = 16.sp,
+                                maxLines = 2,
+                                minLines = 2,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            Spacer(Modifier.height(8.dp))
+                            if (isDownloading) {
+                                Text(
+                                    text = if (dlProgress >= 0) "下载中 $dlProgress%" else "下载中…",
+                                    color = Palette.Accent,
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.Medium,
+                                )
+                            } else {
+                                SmallButton(label = "在线安装") {
+                                    if (downloadingId != null) return@SmallButton
+                                    scope.launch {
+                                        busyHint = "正在在线下载「${remote.name}」…"
+                                        val res = FeaturePluginManager.installRemotePlugin(context, remote)
+                                        busyHint = null
+                                        res.onSuccess { m ->
+                                            Toast.makeText(context, "已安装「${m.tabLabel}」v${m.version}，已加入顶栏", Toast.LENGTH_SHORT).show()
+                                        }.onFailure { err ->
+                                            Toast.makeText(context, "安装失败：${err.message}", Toast.LENGTH_LONG).show()
+                                        }
+                                    }
                                 }
                             }
                         }
                     }
+                    repeat(cols - rowItems.size) { Spacer(Modifier.weight(1f)) }
                 }
             }
         }
 
-        // ── 分区 3：全 GitHub 发现的社区插件仓库（含 aiotv-plugin / aiotv-plugins）──
+        // ── 分区 3：全 GitHub 发现的社区插件仓库（三列网格展示）──
         if (communityList.isNotEmpty() || FeaturePluginManager.communityError != null) {
-            Spacer(Modifier.height(16.dp))
+            Spacer(Modifier.height(14.dp))
             SectionLabel("GitHub 社区发现的插件（${communityList.size} 个仓库）")
             Spacer(Modifier.height(6.dp))
             FeaturePluginManager.communityError?.let { err ->
                 Text("社区搜索提示：$err", color = Palette.Warn, fontSize = 12.sp)
                 Spacer(Modifier.height(6.dp))
             }
-            communityList.forEach { repo ->
-                val isBusy = downloadingId == "gh_${repo.fullName.lowercase()}"
+            communityList.chunked(cols).forEach { rowItems ->
                 Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(bottom = 8.dp)
-                        .clip(RoundedCornerShape(14.dp))
-                        .background(Palette.Glass)
-                        .padding(horizontal = 16.dp, vertical = 12.dp),
-                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.fillMaxWidth().padding(bottom = 10.dp),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
-                    Column(Modifier.weight(1f)) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    rowItems.forEach { repo ->
+                        val isBusy = downloadingId == "gh_${repo.fullName.lowercase()}"
+                        Column(
+                            modifier = Modifier
+                                .weight(1f)
+                                .clip(RoundedCornerShape(14.dp))
+                                .background(Palette.Glass)
+                                .padding(horizontal = 12.dp, vertical = 10.dp),
                         ) {
-                            Text(
-                                text = repo.name,
-                                color = Palette.TextPrimary,
-                                fontSize = 15.sp,
-                                fontWeight = FontWeight.SemiBold,
-                            )
-                            Text(
-                                text = "★ ${repo.stars}",
-                                color = Palette.Warn,
-                                fontSize = 11.sp,
-                            )
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            ) {
+                                Text(
+                                    text = repo.name,
+                                    color = Palette.TextPrimary,
+                                    fontSize = 14.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f, fill = false),
+                                )
+                                Text(
+                                    text = "★${repo.stars}",
+                                    color = Palette.Warn,
+                                    fontSize = 10.5.sp,
+                                    maxLines = 1,
+                                )
+                            }
+                            Spacer(Modifier.height(2.dp))
                             Text(
                                 text = "${repo.owner} · ${repo.updatedAt}",
                                 color = Palette.TextMuted,
-                                fontSize = 11.sp,
+                                fontSize = 10.5.sp,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
                             )
-                        }
-                        Spacer(Modifier.height(3.dp))
-                        Text(
-                            text = repo.description,
-                            color = Palette.TextMuted,
-                            fontSize = 12.sp,
-                        )
-                    }
-                    Spacer(Modifier.width(10.dp))
-                    if (isBusy) {
-                        Text(
-                            text = if (dlProgress >= 0) "安装中 $dlProgress%" else "识别中…",
-                            color = Palette.Accent,
-                            fontSize = 12.5.sp,
-                            fontWeight = FontWeight.Medium,
-                        )
-                    } else {
-                        SmallButton(label = "识别并安装") {
-                            if (downloadingId != null) return@SmallButton
-                            scope.launch {
-                                busyHint = "正在自动识别 ${repo.fullName} 最新 Release…"
-                                val res = FeaturePluginManager.installFromGithubRepo(
-                                    context = context,
-                                    owner = repo.owner,
-                                    repo = repo.name,
-                                    defaultBranch = repo.defaultBranch,
+                            Spacer(Modifier.height(4.dp))
+                            Text(
+                                text = repo.description,
+                                color = Palette.TextMuted,
+                                fontSize = 11.5.sp,
+                                lineHeight = 16.sp,
+                                maxLines = 2,
+                                minLines = 2,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            Spacer(Modifier.height(8.dp))
+                            if (isBusy) {
+                                Text(
+                                    text = if (dlProgress >= 0) "安装中 $dlProgress%" else "识别中…",
+                                    color = Palette.Accent,
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.Medium,
                                 )
-                                busyHint = null
-                                res.onSuccess { m ->
-                                    Toast.makeText(context, "已安装社区插件「${m.tabLabel}」v${m.version}", Toast.LENGTH_LONG).show()
-                                }.onFailure { err ->
-                                    Toast.makeText(context, "安装失败：${err.message}", Toast.LENGTH_LONG).show()
+                            } else {
+                                SmallButton(label = "识别并安装") {
+                                    if (downloadingId != null) return@SmallButton
+                                    scope.launch {
+                                        busyHint = "正在自动识别 ${repo.fullName} 最新 Release…"
+                                        val res = FeaturePluginManager.installFromGithubRepo(
+                                            context = context,
+                                            owner = repo.owner,
+                                            repo = repo.name,
+                                            defaultBranch = repo.defaultBranch,
+                                        )
+                                        busyHint = null
+                                        res.onSuccess { m ->
+                                            Toast.makeText(context, "已安装社区插件「${m.tabLabel}」v${m.version}", Toast.LENGTH_LONG).show()
+                                        }.onFailure { err ->
+                                            Toast.makeText(context, "安装失败：${err.message}", Toast.LENGTH_LONG).show()
+                                        }
+                                    }
                                 }
                             }
                         }
                     }
+                    repeat(cols - rowItems.size) { Spacer(Modifier.weight(1f)) }
                 }
             }
         }
