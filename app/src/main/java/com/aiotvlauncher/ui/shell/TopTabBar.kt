@@ -48,6 +48,7 @@ import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onKeyEvent
+import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import kotlinx.coroutines.delay
 import androidx.compose.foundation.layout.Column
@@ -196,6 +197,7 @@ fun TopTabBar(
             // 顶栏内按 ↓：先让 Compose 自己试着把焦点移到下方内容；
             // 移不动（下面没有可聚焦元素）时这里会收到未消费的 DOWN，主动收起。
             .onKeyEvent { e ->
+                if (moreOpen) return@onKeyEvent false
                 val hideKey = if (atBottom) Key.DirectionUp else Key.DirectionDown
                 if (e.type == KeyEventType.KeyDown && e.key == hideKey) {
                     onHide()
@@ -233,6 +235,14 @@ fun TopTabBar(
         }
         val primaryItems = if (scrollableBar) allItems else allItems.take(visibleCount)
         val overflowItems = if (scrollableBar) emptyList() else allItems.drop(visibleCount)
+        val moreBtnFocus = remember { FocusRequester() }
+        val moreFirstFocus = remember { FocusRequester() }
+        LaunchedEffect(moreOpen, overflowItems.size) {
+            if (moreOpen && overflowItems.isNotEmpty()) {
+                kotlinx.coroutines.delay(50)
+                runCatching { moreFirstFocus.requestFocus() }
+            }
+        }
         // 横竖屏各自独立保存偏移，允许一直左移到屏幕边缘（8dp 安全边界）且绝不超出屏幕
         val safeOffsetX = offsetX
 
@@ -257,17 +267,26 @@ fun TopTabBar(
                         .heightIn(max = panelMaxHeight)
                         .clip(RoundedCornerShape(16.dp))
                         .background(Color(0xF01A1A1E))
+                        .onPreviewKeyEvent { ev ->
+                            if (ev.type == KeyEventType.KeyDown && ev.key == Key.Back) {
+                                moreOpen = false
+                                runCatching { moreBtnFocus.requestFocus() }
+                                true
+                            } else false
+                        }
                         .verticalScroll(rememberScrollState())
                         .padding(8.dp),
                     verticalArrangement = Arrangement.spacedBy(4.dp),
                 ) {
-                    overflowItems.forEach { item ->
+                    overflowItems.forEachIndexed { idx, item ->
                         val isSelected = when (item) {
                             is NavBarItem.Core -> selectedExternalId == null && item.tab == selected
                             is NavBarItem.Ext -> selectedExternalId == item.id
                         }
                         FocusableTile(
-                            modifier = Modifier.fillMaxWidth(),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .let { if (idx == 0) it.focusRequester(moreFirstFocus) else it },
                             corner = 12.dp,
                             focusedScale = 1.0f,
                             baseColor = if (isSelected) Color(0x26FFFFFF) else Color.Transparent,
@@ -442,7 +461,7 @@ fun TopTabBar(
                             selected = overflowSelected,
                             focusable = focusable,
                             horizontalPad = pillHorizontalPad,
-                            requester = if (overflowSelected) barFocus else null,
+                            requester = if (overflowSelected) barFocus else moreBtnFocus,
                             onClick = { moreOpen = !moreOpen },
                             hasMore = true,
                         )
