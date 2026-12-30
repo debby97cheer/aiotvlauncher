@@ -4,6 +4,8 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -52,6 +54,7 @@ import com.aiotvlauncher.ui.theme.Palette
  * `TopNavPrefs` 是 Compose 状态，这里的每次改动都会立刻让上方的顶栏重绘——
  * 用户在设置页就能直接看到效果，不需要退出再进。
  */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun TopNavPage() {
     // 读状态：TopNavPrefs 的字段是 mutableStateOf，读取即订阅
@@ -106,6 +109,93 @@ internal fun TopNavPage() {
                 fontSize = 13.sp,
                 fontWeight = FontWeight.SemiBold,
             )
+        }
+    }
+    Spacer(Modifier.height(18.dp))
+
+    // ── 启动默认页面：可指定打开 App 直接进入应用桌面、任意核心 Tab 或任意已安装的扩展插件 ──
+    val startTarget = TopNavPrefs.startTarget
+    val startupExtTabs = com.aiotvlauncher.data.plugin.FeaturePluginManager.activeExternalTabPairs()
+    val startupCoreTabs = TopNavPrefs.visible
+    val currentStartLabel = remember(startTarget, startupExtTabs, startupCoreTabs) {
+        when {
+            startTarget.isBlank() || startTarget == "tab:APPS" -> "应用（默认）"
+            startTarget.startsWith("tab:") -> {
+                val t = HomeTab.entries.firstOrNull { it.name == startTarget.removePrefix("tab:") }
+                t?.label ?: "应用（默认）"
+            }
+            startTarget.startsWith("ext:") -> {
+                val id = startTarget.removePrefix("ext:")
+                startupExtTabs.firstOrNull { it.first == id }?.second?.let { "$it（扩展插件）" }
+                    ?: "应用（目标插件未启用，已自动回落）"
+            }
+            else -> "应用（默认）"
+        }
+    }
+    SectionLabel("启动默认页面（当前：$currentStartLabel）")
+    Spacer(Modifier.height(4.dp))
+    Text(
+        "设置打开 App 时默认显示的首页，可直接指定任意已启用的扩展插件（如电视直播、B站、KTV 等）；进入后按遥控器主页键仍可回到应用桌面。",
+        color = Palette.TextMuted,
+        fontSize = 11.sp,
+    )
+    Spacer(Modifier.height(8.dp))
+    FlowRow(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        startupCoreTabs.forEach { tab ->
+            val key = if (tab == HomeTab.APPS) "" else "tab:${tab.name}"
+            val selected = if (tab == HomeTab.APPS) {
+                startTarget.isBlank() || startTarget == "tab:APPS"
+            } else {
+                startTarget == key
+            }
+            FocusableTile(
+                corner = 999.dp,
+                focusedScale = 1.04f,
+                baseColor = if (selected) Color(0x3322C55E) else Color(0x14FFFFFF),
+                focusedColor = Palette.FocusGreenSoft,
+                borderColor = if (selected) Palette.FocusGreen else Color.Transparent,
+                focusedBorderColor = Palette.FocusGreen,
+                onClick = {
+                    TopNavPrefs.chooseStartTarget(key)
+                    hint = "已将启动默认页面设为「${tab.label}」（下次打开 App 生效）"
+                },
+            ) {
+                Text(
+                    if (selected) "✓ ${tab.label}" else tab.label,
+                    color = if (selected) Palette.FocusGreen else Palette.TextPrimary,
+                    fontSize = 13.sp,
+                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
+                )
+            }
+        }
+        startupExtTabs.forEach { (extId, extLabel) ->
+            val key = "ext:$extId"
+            val selected = startTarget == key
+            FocusableTile(
+                corner = 999.dp,
+                focusedScale = 1.04f,
+                baseColor = if (selected) Color(0x3322C55E) else Color(0x14FFFFFF),
+                focusedColor = Palette.FocusGreenSoft,
+                borderColor = if (selected) Palette.FocusGreen else Color.Transparent,
+                focusedBorderColor = Palette.FocusGreen,
+                onClick = {
+                    TopNavPrefs.chooseStartTarget(key)
+                    hint = "已将启动默认页面设为扩展插件「$extLabel」（下次打开 App 自动进入）"
+                },
+            ) {
+                Text(
+                    if (selected) "✓ $extLabel" else extLabel,
+                    color = if (selected) Palette.FocusGreen else Palette.TextPrimary,
+                    fontSize = 13.sp,
+                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
+                )
+            }
         }
     }
     Spacer(Modifier.height(18.dp))

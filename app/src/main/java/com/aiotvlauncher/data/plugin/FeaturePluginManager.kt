@@ -599,6 +599,11 @@ object FeaturePluginManager {
         }
         externalPlugins = sortedEntries
         Log.i(TAG, "轻量扫描功能插件完成：共 ${sortedEntries.size} 个，已启用 ${activeIds.size} 个（按需懒加载 + 空闲预热）")
+        // 若用户将某个扩展插件设为「启动默认页面」，第一时间最高优先级抢跑预热，打开 App 秒进
+        val startupExtId = com.aiotvlauncher.ui.shell.TopNavPrefs.startExternalPluginId()
+        if (startupExtId != null && startupExtId in activeIds) {
+            prewarmPlugin(app, startupExtId)
+        }
         scheduleIdlePrewarm(app, sortedEntries)
         return sortedEntries
     }

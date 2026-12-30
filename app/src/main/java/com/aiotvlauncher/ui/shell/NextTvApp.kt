@@ -107,9 +107,15 @@ object AppNav {
 
 @Composable
 fun NextTvApp() {
-    var selected by remember { mutableStateOf(HomeTab.APPS) }
+    var selected by remember {
+        mutableStateOf(
+            TopNavPrefs.startCoreTab()?.takeIf { it in TopNavPrefs.visible } ?: HomeTab.APPS,
+        )
+    }
     /** 当前选中的外部第三方功能插件 ID（null 表示停留在内置 HomeTab）。 */
     var activeExternalPluginId by remember { mutableStateOf<String?>(null) }
+    /** 是否已执行过冷启动「默认启动插件」自动跳转（防止用户手动切走后被重新拉回）。 */
+    var startupExtApplied by remember { mutableStateOf(false) }
     val externalPlugins = com.aiotvlauncher.data.plugin.FeaturePluginManager.externalPlugins
     val activeExternalTabs = remember(externalPlugins) {
         com.aiotvlauncher.data.plugin.FeaturePluginManager.activeExternalTabPairs()
@@ -118,6 +124,15 @@ fun NextTvApp() {
         val cur = activeExternalPluginId
         if (cur != null && activeExternalTabs.none { it.first == cur }) {
             activeExternalPluginId = null
+        }
+        if (!startupExtApplied && AppNav.pendingTab == null) {
+            val targetExtId = TopNavPrefs.startExternalPluginId()
+            if (targetExtId == null) {
+                startupExtApplied = true
+            } else if (activeExternalTabs.any { it.first == targetExtId }) {
+                activeExternalPluginId = targetExtId
+                startupExtApplied = true
+            }
         }
     }
     // 搜索不再是 Tab：它是左上角放大镜打开的一层。
@@ -1002,6 +1017,7 @@ fun NextTvApp() {
                 externalTabs = activeExternalTabs,
                 selectedExternalId = activeExternalPluginId,
                 onSelectExternal = { extId ->
+                    startupExtApplied = true
                     searchOpen = false
                     activeExternalPluginId = extId
                     tabSwitchTick++
@@ -1025,6 +1041,7 @@ fun NextTvApp() {
                 onSelect = {
                     val targetTab = it
                     runCatching {
+                        startupExtApplied = true
                         searchOpen = false
                         activeExternalPluginId = null
                         dramaOpenSeries = null

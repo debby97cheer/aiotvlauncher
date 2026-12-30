@@ -76,6 +76,7 @@ object TopNavPrefs {
     private const val K_NAV_PORT_OFF_X = "nav_port_off_x"
     private const val K_NAV_PORT_OFF_Y = "nav_port_off_y"
     private const val K_NAV_STEP = "nav_step"
+    private const val K_START_TARGET = "start_target"
 
     /** 微调步长可选项（dp）与默认值。**本项目定制**。 */
     val NAV_STEPS = listOf(8, 16, 32, 48)
@@ -167,6 +168,31 @@ object TopNavPrefs {
     /** 每次按方向按钮移动的距离（dp）。 */
     var navStep by mutableStateOf(NAV_STEP_DEFAULT)
         private set
+
+    /**
+     * 打开 App 时默认显示的页面标识：
+     * - `""`（默认）或 `"tab:APPS"`：应用桌面；
+     * - `"tab:<HomeTab.name>"`：指定核心 Tab（如 `tab:MEDIA`）；
+     * - `"ext:<pluginId>"`：指定已安装扩展插件（如 `ext:official.tv`、`ext:official.bili`）。
+     */
+    var startTarget by mutableStateOf("")
+        private set
+
+    fun chooseStartTarget(target: String) {
+        startTarget = target.trim()
+        persist()
+    }
+
+    fun startCoreTab(): HomeTab? {
+        if (!startTarget.startsWith("tab:")) return null
+        val name = startTarget.removePrefix("tab:")
+        return HomeTab.entries.firstOrNull { it.name == name }
+    }
+
+    fun startExternalPluginId(): String? {
+        if (!startTarget.startsWith("ext:")) return null
+        return startTarget.removePrefix("ext:").ifBlank { null }
+    }
 
     fun chooseNavMode(mode: NavMode) {
         navMode = mode
@@ -272,6 +298,7 @@ object TopNavPrefs {
             navPortraitOffsetX = p.getFloat(K_NAV_PORT_OFF_X, 0f).coerceIn(-NAV_OFFSET_MAX_X, NAV_OFFSET_MAX_X)
             navPortraitOffsetY = p.getFloat(K_NAV_PORT_OFF_Y, 0f).coerceIn(-NAV_OFFSET_MAX_Y, NAV_OFFSET_MAX_Y)
             navStep = p.getInt(K_NAV_STEP, NAV_STEP_DEFAULT).takeIf { it in NAV_STEPS } ?: NAV_STEP_DEFAULT
+            startTarget = p.getString(K_START_TARGET, "")?.trim().orEmpty()
             initialized = true
         }
     }
@@ -323,6 +350,7 @@ object TopNavPrefs {
         navPortraitOffsetX = 0f
         navPortraitOffsetY = 0f
         navStep = NAV_STEP_DEFAULT
+        startTarget = ""
         persist()
     }
 
@@ -346,6 +374,7 @@ object TopNavPrefs {
                 .putFloat(K_NAV_PORT_OFF_X, navPortraitOffsetX)
                 .putFloat(K_NAV_PORT_OFF_Y, navPortraitOffsetY)
                 .putInt(K_NAV_STEP, navStep)
+                .putString(K_START_TARGET, startTarget)
                 .apply()
         }.onFailure { Log.w(TAG, "保存顶栏配置失败：${it.message}") }
     }
