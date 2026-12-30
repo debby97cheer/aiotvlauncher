@@ -1,27 +1,27 @@
 {
-    "versionName":  "1.3.28",
-    "versionCode":  65,
-    "tag":  "v1.3.28",
-    "publishedAt":  "2026-12-30T13:19:24+08:00",
-    "changelog":  "v1.3.28 更新说明：\n1. 新增「启动默认页面」设置（设置 → 界面与桌面）：支持将打开 App 默认显示的首页设为任意核心 Tab（应用/影视/我的/设置）或任意已启用的扩展插件（如电视直播、B站、KTV、动漫等）；\n2. 若设为扩展插件，冷启动扫描完毕后将最高优先级抢跑预热该插件以加快直达速度，进入后按遥控器主页键仍支持两段式返回应用桌面；\n3. 目标插件若被停用或卸载时自动安全回落至应用桌面。",
+    "versionName":  "1.3.29",
+    "versionCode":  66,
+    "tag":  "v1.3.29",
+    "publishedAt":  "2026-12-30T14:35:50+08:00",
+    "changelog":  "v1.3.29 更新说明：\n1. 设置 → 片源接入 → 脚本源（WeBox）新增单个「删除」与底部「清空全部」功能，删除文件后列表即时刷新；\n2. 设置中全部源管理列表统一升级为大屏 3 列紧凑卡片网格（窄屏自动 1 列）：覆盖影视源订阅多仓、WeBox 脚本源、自定义直播源、短剧站源、片源扩展多仓/已安装扩展/扩展目录、以及 Legado 书源列表，大幅减少遥控器上下翻页。",
     "apks":  {
                  "arm64-v8a":  {
-                                   "file":  "app_v1.3.28_arm64-v8a.apk",
-                                   "url":  "https://github.com/debby97cheer/aiotvlauncher/releases/download/v1.3.28/app_v1.3.28_arm64-v8a.apk",
-                                   "size":  21630433,
-                                   "sha256":  "e5cbb14bc4872d0a579e135094961d16f12afdf3debd2813e8eedbba3d4bd914"
+                                   "file":  "app_v1.3.29_arm64-v8a.apk",
+                                   "url":  "https://github.com/debby97cheer/aiotvlauncher/releases/download/v1.3.29/app_v1.3.29_arm64-v8a.apk",
+                                   "size":  21634669,
+                                   "sha256":  "8fe2953919c0f0e7b74effcf9f7c2ab0310398ef009c337e4738eff84caf8c38"
                                },
                  "armeabi-v7a":  {
-                                     "file":  "app_v1.3.28_armeabi-v7a.apk",
-                                     "url":  "https://github.com/debby97cheer/aiotvlauncher/releases/download/v1.3.28/app_v1.3.28_armeabi-v7a.apk",
-                                     "size":  21579275,
-                                     "sha256":  "f390d53006a2938f97082ab270b010a95385502b5e69d3399e17582cfe9847e3"
+                                     "file":  "app_v1.3.29_armeabi-v7a.apk",
+                                     "url":  "https://github.com/debby97cheer/aiotvlauncher/releases/download/v1.3.29/app_v1.3.29_armeabi-v7a.apk",
+                                     "size":  21583509,
+                                     "sha256":  "3df2b0b42e43a326e53d49121bc04feec059d863acf84a17fbc9c2065a2d2f86"
                                  },
                  "universal":  {
-                                   "file":  "app_v1.3.28_universal.apk",
-                                   "url":  "https://github.com/debby97cheer/aiotvlauncher/releases/download/v1.3.28/app_v1.3.28_universal.apk",
-                                   "size":  21952898,
-                                   "sha256":  "5b437293708c4da8b0003f8aae801bd956630b032f5983877c956d5ce11a7571"
+                                   "file":  "app_v1.3.29_universal.apk",
+                                   "url":  "https://github.com/debby97cheer/aiotvlauncher/releases/download/v1.3.29/app_v1.3.29_universal.apk",
+                                   "size":  21957135,
+                                   "sha256":  "6b3bcb2780f06f1781aafdb640f654d13808ec4fabf9c95dc55d733bcce5ce60"
                                }
              }
 }
