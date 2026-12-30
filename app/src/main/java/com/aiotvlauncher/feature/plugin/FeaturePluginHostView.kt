@@ -11,9 +11,15 @@ import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -84,12 +90,31 @@ fun LazyFeaturePluginHostView(
                 .background(com.aiotvlauncher.ui.theme.Palette.Ink),
             contentAlignment = Alignment.Center,
         ) {
-            Text(
-                text = loadErr?.let { "插件「$tabLabel」加载失败：$it" } ?: "正在按需加载「$tabLabel」…",
-                color = if (loadErr != null) Color(0xFFFCA5A5) else com.aiotvlauncher.ui.theme.Palette.TextSecondary,
-                fontSize = 15.sp,
-                modifier = Modifier.padding(32.dp),
-            )
+            if (loadErr != null) {
+                Text(
+                    text = "插件「$tabLabel」加载失败：$loadErr",
+                    color = Color(0xFFFCA5A5),
+                    fontSize = 15.sp,
+                    modifier = Modifier.padding(32.dp),
+                )
+            } else {
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.Center,
+                ) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(30.dp),
+                        color = com.aiotvlauncher.ui.theme.Palette.FocusGreen,
+                        strokeWidth = 2.6.dp,
+                    )
+                    Spacer(Modifier.height(14.dp))
+                    Text(
+                        text = "正在加载「$tabLabel」…",
+                        color = com.aiotvlauncher.ui.theme.Palette.TextSecondary,
+                        fontSize = 15.sp,
+                    )
+                }
+            }
         }
     }
 }

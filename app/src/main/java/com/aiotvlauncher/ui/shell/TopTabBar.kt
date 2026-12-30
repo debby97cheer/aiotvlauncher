@@ -149,6 +149,7 @@ fun TopTabBar(
     // 5.7.16 之前窄屏写死只露 3 个：用户把「界面模式」切成手机界面后，
     // 在 960dp 宽（电视上强制窄屏布局）明明放得下 9 个，却只看到
     // 「应用 影视 音乐 更多」，其余全塞进下拉 —— 观感就是 B站/阅读/短剧"不见了"。
+    val navCtx = androidx.compose.ui.platform.LocalContext.current
     val compact = com.aiotvlauncher.ui.theme.Metrics.compact()
     var moreOpen by remember { mutableStateOf(false) }
     // 面板展开时，返回键先收面板，而不是直接退出当前页/退出应用
@@ -405,7 +406,10 @@ fun TopTabBar(
                             requester = if (selectedExternalId == extId) barFocus else null,
                             onClick = { onSelectExternal(extId) },
                             onFocused = { focused ->
-                                if (focused && TopNavPrefs.focusSwitch && selectedExternalId != extId) onSelectExternal(extId)
+                                if (focused) {
+                                    com.aiotvlauncher.data.plugin.FeaturePluginManager.prewarmPlugin(navCtx, extId)
+                                    if (TopNavPrefs.focusSwitch && selectedExternalId != extId) onSelectExternal(extId)
+                                }
                             },
                         )
                     }
@@ -443,7 +447,10 @@ fun TopTabBar(
                                     requester = if (selectedExternalId == item.id) barFocus else null,
                                     onClick = { onSelectExternal(item.id) },
                                     onFocused = { focused ->
-                                        if (focused && TopNavPrefs.focusSwitch && selectedExternalId != item.id) onSelectExternal(item.id)
+                                        if (focused) {
+                                            com.aiotvlauncher.data.plugin.FeaturePluginManager.prewarmPlugin(navCtx, item.id)
+                                            if (TopNavPrefs.focusSwitch && selectedExternalId != item.id) onSelectExternal(item.id)
+                                        }
                                     },
                                 )
                             }

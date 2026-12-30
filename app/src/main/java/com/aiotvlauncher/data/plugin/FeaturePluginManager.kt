@@ -16,8 +16,12 @@ import com.aiotvlauncher.plugin.sdk.AioPluginManifest
 import com.aiotvlauncher.ui.shell.HomeTab
 import dalvik.system.DexClassLoader
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import okhttp3.Request
@@ -25,6 +29,7 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
 import java.security.MessageDigest
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
 import java.util.zip.ZipFile
 
@@ -45,9 +50,12 @@ object FeaturePluginManager {
     private const val TAG = "FeaturePlugins"
     private const val PREF = "aiotv_feature_plugins"
     private const val K_DISABLED_EXTERNAL = "disabled_external"
+    private const val K_EXTERNAL_ORDER = "external_order"
     private const val K_REGISTRY_URL = "registry_url"
     private const val K_PLUGIN_SOURCES = "plugin_github_sources"
     private const val MANIFEST_ENTRY = "assets/aiotv-plugin.json"
+    /** 小于 4MB 的轻量插件可在冷启动首屏稳定后低优先级后台静默预热，实现点击 0ms 秒开。 */
+    private const val LIGHT_PLUGIN_PREWARM_MAX_BYTES = 4L * 1024L * 1024L
 
     const val DEFAULT_REGISTRY_URL =
         "https://raw.githubusercontent.com/debby97cheer/aiotv-plugins/main/registry.json"
@@ -148,6 +156,10 @@ object FeaturePluginManager {
     private val pluginApkPaths = LinkedHashMap<String, String>()
     private val pluginClassLoaders = LinkedHashMap<String, ClassLoader>()
     private val pluginResourcesCache = LinkedHashMap<String, Pair<AssetManager, Resources>>()
+    /** 并发加载去重表：预热与用户点击命中同一插件时共用同一个 Deferred，绝不重复跑 DexClassLoader。 */
+    private val inFlightLoads = ConcurrentHashMap<String, Deferred<Result<AioFeaturePlugin>>>()
+    @Volatile
+    private var idlePrewarmJob: Job? = null
 
     @Volatile
     private var appCtx: Context? = null
@@ -227,29 +239,89 @@ object FeaturePluginManager {
     fun externalPluginById(id: String): AioFeaturePlugin? = synchronized(instances) { instances[id] }
 
     /**
-     * 按需懒加载单个插件实例：
+     * 按需懒加载单个插件实例（带并发去重）：
      * - 命中内存缓存：0ms 立即返回；
-     * - 首次点进该 Tab：在后台 IO 线程单独执行 DexClassLoader + .so 解压 + 反射实例化，
-     *   彻底消除冷启动时把全部已装插件（含 28MB KTV）一起加载引发的 N1 ANR / OOM 闪退。
+     * - 若后台预热/悬停预热正在加载同一插件：直接复用并等待其完成，绝不重复执行 DexClassLoader；
+     * - 首次点进该 Tab：在后台 IO 线程单独执行 DexClassLoader + .so 缓存校验 + 反射实例化。
      */
-    suspend fun ensurePluginInstance(context: Context, pluginId: String): Result<AioFeaturePlugin> =
-        withContext(Dispatchers.IO) {
-            synchronized(instances) { instances[pluginId] }?.let { return@withContext Result.success(it) }
-            val app = context.applicationContext
-            val entry = externalPlugins.firstOrNull { it.manifest.id == pluginId && it.enabled }
-                ?: return@withContext Result.failure(IllegalStateException("插件 $pluginId 未安装或已停用"))
-            val file = File(entry.filePath)
-            if (!file.isFile) {
-                return@withContext Result.failure(IllegalStateException("插件文件不存在：${file.name}"))
+    suspend fun ensurePluginInstance(context: Context, pluginId: String): Result<AioFeaturePlugin> {
+        synchronized(instances) { instances[pluginId] }?.let { return Result.success(it) }
+        val app = context.applicationContext
+        val deferred = inFlightLoads.computeIfAbsent(pluginId) {
+            pluginIoScope.async {
+                try {
+                    synchronized(instances) { instances[pluginId] }?.let { return@async Result.success(it) }
+                    val entry = externalPlugins.firstOrNull { it.manifest.id == pluginId && it.enabled }
+                        ?: return@async Result.failure(IllegalStateException("插件 $pluginId 未安装或已停用"))
+                    val file = File(entry.filePath)
+                    if (!file.isFile) {
+                        return@async Result.failure(IllegalStateException("插件文件不存在：${file.name}"))
+                    }
+                    val t0 = android.os.SystemClock.elapsedRealtime()
+                    val res = runCatching { instantiatePlugin(app, file, entry.manifest) }
+                    res.onSuccess { inst ->
+                        synchronized(instances) { instances[pluginId] = inst }
+                        Log.i(TAG, "插件 $pluginId 加载完成，耗时 ${android.os.SystemClock.elapsedRealtime() - t0}ms")
+                    }.onFailure { err ->
+                        Log.w(TAG, "按需加载功能插件 $pluginId 失败：${err.message}", err)
+                    }
+                    res
+                } finally {
+                    inFlightLoads.remove(pluginId)
+                }
             }
-            val res = runCatching { instantiatePlugin(app, file, entry.manifest) }
-            res.onSuccess { inst ->
-                synchronized(instances) { instances[pluginId] = inst }
-            }.onFailure { err ->
-                Log.w(TAG, "按需加载功能插件 $pluginId 失败：${err.message}", err)
-            }
-            res
         }
+        return deferred.await()
+    }
+
+    /**
+     * 悬停/预判预热：当遥控器焦点移到顶栏某个插件胶囊上时，提前在后台 IO 线程启动加载，
+     * 等用户按下确认键时直接命中缓存或只剩极短尾程耗时。
+     */
+    fun prewarmPlugin(context: Context, pluginId: String) {
+        if (synchronized(instances) { instances.containsKey(pluginId) }) return
+        if (inFlightLoads.containsKey(pluginId)) return
+        val app = context.applicationContext
+        pluginIoScope.launch {
+            runCatching {
+                android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_BACKGROUND)
+                ensurePluginInstance(app, pluginId)
+            }
+        }
+    }
+
+    /**
+     * 冷启动首屏稳定后的低优先级错峰预热：
+     * - 对 ≤4MB 的轻量插件逐个静默预热 DexClassLoader，避免内存峰值且点击秒开；
+     * - 对 >4MB 的重型插件（如 28MB KTV）仅提前准备好 `.so` 与缓存目录，避免冷启动吃爆低配机内存。
+     */
+    private fun scheduleIdlePrewarm(app: Context, entries: List<ExternalPluginEntry>) {
+        idlePrewarmJob?.cancel()
+        val enabledList = entries.filter { it.enabled && it.loadError == null }
+        if (enabledList.isEmpty()) return
+        idlePrewarmJob = pluginIoScope.launch {
+            delay(3_500)
+            runCatching { android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_BACKGROUND) }
+            for (entry in enabledList) {
+                val id = entry.manifest.id
+                if (synchronized(instances) { instances.containsKey(id) }) continue
+                val file = File(entry.filePath)
+                if (!file.isFile) continue
+                if (file.length() <= LIGHT_PLUGIN_PREWARM_MAX_BYTES) {
+                    runCatching { ensurePluginInstance(app, id) }
+                    delay(250)
+                } else {
+                    // 重型插件先静默做好 .so 解压与（仅 API 34+）只读副本，点开时省掉全部磁盘 I/O
+                    runCatching {
+                        val cacheKey = "${id.hashCode()}_${file.lastModified()}"
+                        val loadFile = prepareLoadableApk(app, file, cacheKey)
+                        extractNativeLibs(app, loadFile, cacheKey)
+                    }
+                    delay(250)
+                }
+            }
+        }
+    }
 
     /**
      * 拉取在线插件仓库清单（自动在直连 GitHub 与多个国内镜像间按网络情况切换）。
@@ -421,6 +493,14 @@ object FeaturePluginManager {
             if (isEnabled) activeIds += manifest.id
         }
 
+        val savedOrder = sp.getString(K_EXTERNAL_ORDER, "").orEmpty()
+            .split(',').map { it.trim() }.filter { it.isNotEmpty() }
+        val orderRank = savedOrder.withIndex().associate { (i, id) -> id to i }
+        val sortedEntries = entries.sortedWith(
+            compareBy<ExternalPluginEntry> { orderRank[it.manifest.id] ?: Int.MAX_VALUE }
+                .thenBy { it.manifest.tabLabel },
+        )
+
         // 仅清理已卸载或被停用的旧实例；已按需加载且仍启用的实例继续复用
         synchronized(instances) {
             val stale = instances.keys.filter { it !in activeIds }
@@ -431,9 +511,36 @@ object FeaturePluginManager {
                 pluginResourcesCache.remove(id)
             }
         }
-        externalPlugins = entries
-        Log.i(TAG, "轻量扫描功能插件完成：共 ${entries.size} 个，已启用 ${activeIds.size} 个（按需懒加载）")
-        return entries
+        externalPlugins = sortedEntries
+        Log.i(TAG, "轻量扫描功能插件完成：共 ${sortedEntries.size} 个，已启用 ${activeIds.size} 个（按需懒加载 + 空闲预热）")
+        scheduleIdlePrewarm(app, sortedEntries)
+        return sortedEntries
+    }
+
+    /** 调整扩展插件在顶部导航栏中的排列顺序（delta = -1 上移 / +1 下移），实时生效并持久化。 */
+    fun moveExternalPlugin(context: Context, pluginId: String, delta: Int) {
+        val list = externalPlugins.toMutableList()
+        val from = list.indexOfFirst { it.manifest.id == pluginId }
+        if (from < 0) return
+        val to = (from + delta).coerceIn(0, list.lastIndex)
+        if (to == from) return
+        val moved = list.removeAt(from)
+        list.add(to, moved)
+        externalPlugins = list
+        context.applicationContext.getSharedPreferences(PREF, Context.MODE_PRIVATE)
+            .edit()
+            .putString(K_EXTERNAL_ORDER, list.joinToString(",") { it.manifest.id })
+            .apply()
+    }
+
+    /** 恢复扩展插件默认排序。 */
+    fun resetExternalOrder(context: Context) {
+        val app = context.applicationContext
+        app.getSharedPreferences(PREF, Context.MODE_PRIVATE)
+            .edit()
+            .remove(K_EXTERNAL_ORDER)
+            .apply()
+        externalPlugins = externalPlugins.sortedBy { it.manifest.tabLabel }
     }
 
     fun setExternalEnabled(context: Context, pluginId: String, enabled: Boolean) {
@@ -912,6 +1019,13 @@ object FeaturePluginManager {
 
     private fun extractNativeLibs(app: Context, apkFile: File, cacheKey: String): String? {
         val libDir = File(app.codeCacheDir, "feature_plug_lib/$cacheKey")
+        val stampFile = File(libDir, ".stamp")
+        // 命中已完成标记：0ms 直接返回，避免每次冷启动重扫 28MB APK 的 ZipFile 全部条目
+        if (stampFile.isFile) {
+            val mark = runCatching { stampFile.readText().trim() }.getOrNull()
+            if (mark == "has_so") return libDir.absolutePath
+            if (mark == "no_so") return null
+        }
         var extracted = false
         runCatching {
             ZipFile(apkFile).use { zip ->
@@ -919,7 +1033,12 @@ object FeaturePluginManager {
                 val matchedAbi = abis.firstOrNull { abi ->
                     val prefix = "lib/$abi/"
                     zip.entries().asSequence().any { !it.isDirectory && it.name.startsWith(prefix) && it.name.endsWith(".so") }
-                } ?: return@use
+                }
+                if (matchedAbi == null) {
+                    libDir.mkdirs()
+                    runCatching { stampFile.writeText("no_so") }
+                    return@use
+                }
                 libDir.mkdirs()
                 val prefix = "lib/$matchedAbi/"
                 val entries = zip.entries()
@@ -937,9 +1056,29 @@ object FeaturePluginManager {
                     }
                     extracted = true
                 }
+                runCatching { stampFile.writeText(if (extracted) "has_so" else "no_so") }
             }
         }
         return if (extracted) libDir.absolutePath else null
+    }
+
+    /**
+     * Android 14 (API 34+) 强制要求动态加载的 APK 必须为只读文件，需拷贝到 codeCacheDir 并 setReadOnly；
+     * Android 13 及以下（含 N1 Android 9）对私有目录内 APK 零拷贝直接加载，省掉 28MB 磁盘复制。
+     */
+    private fun prepareLoadableApk(app: Context, file: File, cacheKey: String): File {
+        val inInternalDir = file.absolutePath.startsWith(app.filesDir.absolutePath)
+        if (Build.VERSION.SDK_INT < 34 && inInternalDir) {
+            return file
+        }
+        val safeDir = File(app.codeCacheDir, "feature_plug_dex").apply { mkdirs() }
+        val safeCopy = File(safeDir, "$cacheKey.apk")
+        if (!safeCopy.exists() || safeCopy.length() != file.length()) {
+            safeCopy.setWritable(true)
+            file.copyTo(safeCopy, overwrite = true)
+        }
+        safeCopy.setReadOnly()
+        return safeCopy
     }
 
     private fun instantiatePlugin(
@@ -948,22 +1087,16 @@ object FeaturePluginManager {
         manifest: AioPluginManifest,
     ): AioFeaturePlugin {
         val cacheKey = "${manifest.id.hashCode()}_${file.lastModified()}"
-        val safeDir = File(app.codeCacheDir, "feature_plug_dex").apply { mkdirs() }
-        val safeCopy = File(safeDir, "$cacheKey.apk")
-        if (!safeCopy.exists() || safeCopy.length() != file.length()) {
-            safeCopy.setWritable(true)
-            file.copyTo(safeCopy, overwrite = true)
-        }
-        safeCopy.setReadOnly()
+        val loadApk = prepareLoadableApk(app, file, cacheKey)
         val optDir = File(app.codeCacheDir, "feature_plug_opt").apply { mkdirs() }
-        val nativeLibDir = extractNativeLibs(app, safeCopy, cacheKey)
-        val loader = DexClassLoader(safeCopy.absolutePath, optDir.absolutePath, nativeLibDir, app.classLoader)
+        val nativeLibDir = extractNativeLibs(app, loadApk, cacheKey)
+        val loader = DexClassLoader(loadApk.absolutePath, optDir.absolutePath, nativeLibDir, app.classLoader)
         val clazz = loader.loadClass(manifest.entryClass)
         val obj = clazz.getDeclaredConstructor().newInstance()
         val plugin = obj as? AioFeaturePlugin
             ?: error("${manifest.entryClass} 未实现 AioFeaturePlugin 接口")
         synchronized(instances) {
-            pluginApkPaths[manifest.id] = safeCopy.absolutePath
+            pluginApkPaths[manifest.id] = loadApk.absolutePath
             pluginClassLoaders[manifest.id] = loader
             pluginResourcesCache.remove(manifest.id)
         }

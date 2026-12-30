@@ -691,6 +691,7 @@ internal fun TopNavPage() {
     Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
         SmallButton("恢复默认") {
             TopNavPrefs.reset()
+            com.aiotvlauncher.data.plugin.FeaturePluginManager.resetExternalOrder(ctx)
             hint = "已恢复默认配置"
         }
         Spacer(Modifier.width(6.dp))
@@ -731,60 +732,89 @@ internal fun TopNavPage() {
             )
         }
 
-        // 同步列出已安装的扩展插件 Tab，勾选即实时在顶栏显示或隐藏
+        // 同步列出已安装的扩展插件 Tab，勾选显隐 + ↑/↓ 调整顶栏顺序
         if (extPlugins.isNotEmpty()) {
             Spacer(Modifier.height(10.dp))
-            SectionLabel("已安装的扩展插件 Tab（同步自功能插件）")
+            SectionLabel("已安装的扩展插件 Tab（支持勾选显隐与 ↑↓ 排序）")
             Spacer(Modifier.height(4.dp))
             extPlugins.forEachIndexed { idx, ext ->
                 val checked = ext.enabled
-                FocusableTile(
-                    modifier = Modifier.fillMaxWidth(),
-                    corner = 10.dp,
-                    focusedScale = 1.0f,
-                    baseColor = Color(0x0AFFFFFF),
-                    focusedColor = Palette.FocusGreenSoft,
-                    borderColor = Color.Transparent,
-                    focusedBorderColor = Palette.FocusGreen,
-                    onClick = {
-                        com.aiotvlauncher.data.plugin.FeaturePluginManager.setExternalEnabled(
-                            ctx, ext.manifest.id, !checked,
-                        )
-                        hint = if (checked) "已隐藏扩展插件「${ext.manifest.tabLabel}」" else "已显示扩展插件「${ext.manifest.tabLabel}」"
-                    },
+                Row(
+                    Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Row(
-                        Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 11.dp),
-                        verticalAlignment = Alignment.CenterVertically,
+                    FocusableTile(
+                        modifier = Modifier.weight(1f),
+                        corner = 10.dp,
+                        focusedScale = 1.0f,
+                        baseColor = Color(0x0AFFFFFF),
+                        focusedColor = Palette.FocusGreenSoft,
+                        borderColor = Color.Transparent,
+                        focusedBorderColor = Palette.FocusGreen,
+                        onClick = {
+                            com.aiotvlauncher.data.plugin.FeaturePluginManager.setExternalEnabled(
+                                ctx, ext.manifest.id, !checked,
+                            )
+                            hint = if (checked) "已隐藏扩展插件「${ext.manifest.tabLabel}」" else "已显示扩展插件「${ext.manifest.tabLabel}」"
+                        },
                     ) {
-                        Box(
-                            Modifier
-                                .size(18.dp)
-                                .clip(RoundedCornerShape(5.dp))
-                                .background(if (checked) Palette.TextPrimary else Color(0x1FFFFFFF)),
-                            contentAlignment = Alignment.Center,
+                        Row(
+                            Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 11.dp),
+                            verticalAlignment = Alignment.CenterVertically,
                         ) {
-                            if (checked) {
-                                Text("✓", color = Palette.Ink, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                            Box(
+                                Modifier
+                                    .size(18.dp)
+                                    .clip(RoundedCornerShape(5.dp))
+                                    .background(if (checked) Palette.TextPrimary else Color(0x1FFFFFFF)),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                if (checked) {
+                                    Text("✓", color = Palette.Ink, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                                }
                             }
+                            Spacer(Modifier.width(12.dp))
+                            Text(
+                                "${displayOrder.size + idx + 1}. ${ext.manifest.tabLabel}（扩展插件）",
+                                color = if (checked) Palette.TextPrimary else Palette.TextMuted,
+                                fontSize = 13.sp,
+                            )
+                            Spacer(Modifier.weight(1f))
+                            Text(
+                                when {
+                                    ext.loadError != null -> "加载异常"
+                                    checked -> "显示"
+                                    else -> "已隐藏"
+                                },
+                                color = if (ext.loadError != null) Palette.Warn else if (checked) Palette.TextSecondary else Palette.TextMuted,
+                                fontSize = 11.sp,
+                            )
                         }
-                        Spacer(Modifier.width(12.dp))
-                        Text(
-                            "${displayOrder.size + idx + 1}. ${ext.manifest.tabLabel}（扩展插件）",
-                            color = if (checked) Palette.TextPrimary else Palette.TextMuted,
-                            fontSize = 13.sp,
-                        )
-                        Spacer(Modifier.weight(1f))
-                        Text(
-                            when {
-                                ext.loadError != null -> "加载异常"
-                                checked -> "显示"
-                                else -> "已隐藏"
-                            },
-                            color = if (ext.loadError != null) Palette.Warn else if (checked) Palette.TextSecondary else Palette.TextMuted,
-                            fontSize = 11.sp,
-                        )
                     }
+
+                    Spacer(Modifier.width(6.dp))
+
+                    ArrowButton(
+                        label = "↑",
+                        enabled = idx > 0,
+                        onClick = {
+                            com.aiotvlauncher.data.plugin.FeaturePluginManager.moveExternalPlugin(
+                                ctx, ext.manifest.id, -1,
+                            )
+                            hint = "已上移「${ext.manifest.tabLabel}」"
+                        },
+                    )
+                    Spacer(Modifier.width(4.dp))
+                    ArrowButton(
+                        label = "↓",
+                        enabled = idx < extPlugins.lastIndex,
+                        onClick = {
+                            com.aiotvlauncher.data.plugin.FeaturePluginManager.moveExternalPlugin(
+                                ctx, ext.manifest.id, +1,
+                            )
+                            hint = "已下移「${ext.manifest.tabLabel}」"
+                        },
+                    )
                 }
             }
         }
