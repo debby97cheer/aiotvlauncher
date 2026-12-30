@@ -337,10 +337,18 @@ fun NextTvApp() {
         }
     }
 
-    // 遥控器主页键（CATEGORY_HOME / KEYCODE_HOME）：无论当前在哪个子页/播放器/浮层，
-    // 都统一收起顶层模态并回到「应用」主页。
+    // 遥控器主页键（CATEGORY_HOME / KEYCODE_HOME）：
+    // - 当前在外置扩展插件内时，先收起宿主播放/搜索浮层，并逐级退出插件内部子页回到插件主页；
+    //   若本次确实从插件子页或浮层退回了插件主页，则停留在插件主页；
+    //   若本身已在插件主页，则退出插件并切回宿主「应用」主页。
+    // - 当前在宿主内置页面时，收起所有顶层模态并回到「应用」主页。
     LaunchedEffect(AppNav.homeTick) {
         if (AppNav.homeTick == 0) return@LaunchedEffect
+        val hadHostOverlay = PlaybackHub.request != null ||
+            SubscribeHub.visible ||
+            com.aiotvlauncher.ui.components.InputPanelHub.visible ||
+            com.aiotvlauncher.data.music.MusicPlayerUi.fullscreen ||
+            searchOpen
         PlaybackHub.close()
         SubscribeHub.close()
         com.aiotvlauncher.feature.media.JarRuntimeHub.close()
@@ -349,6 +357,29 @@ fun NextTvApp() {
         searchOpen = false
         dramaOpenSeries = null
         readerOpenBook = null
+
+        val curExtId = activeExternalPluginId
+        if (curExtId != null) {
+            val plug = com.aiotvlauncher.data.plugin.FeaturePluginManager.externalPluginById(curExtId)
+            var poppedPluginSubPage = false
+            if (plug != null) {
+                repeat(8) {
+                    val consumed = runCatching { plug.onBackPressed() }.getOrDefault(false)
+                    if (consumed) poppedPluginSubPage = true else return@repeat
+                }
+            }
+            if (hadHostOverlay || poppedPluginSubPage) {
+                // 第一次按主页键：停留在插件主页，并恢复顶栏显示（防止从全屏播放/沉浸子页回来后顶栏卡在隐藏态）
+                ShellChrome.clear()
+                ShellChrome.show()
+                return@LaunchedEffect
+            }
+            // 已在插件主页再按主页键：清空外置插件状态，切回宿主「应用」页
+            activeExternalPluginId = null
+            ShellChrome.clear()
+            ShellChrome.show()
+        }
+
         com.aiotvlauncher.ui.shell.NavSignals.reset()
         selected = HomeTab.APPS
     }
