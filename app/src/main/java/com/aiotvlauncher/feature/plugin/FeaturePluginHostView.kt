@@ -191,6 +191,7 @@ fun FeaturePluginHostView(
     }
 
     val containerHolder = remember(plugin.id) { arrayOfNulls<PluginFocusHostLayout>(1) }
+    val reusableView = remember(plugin.id) { PluginViewPool.isReusable(plugin.id) }
 
     DisposableEffect(plugin.id) {
         val focusHandler: () -> Boolean = {
@@ -200,9 +201,17 @@ fun FeaturePluginHostView(
         NavSignals.registerViewContentFocus(focusHandler)
         onDispose {
             NavSignals.unregisterViewContentFocus(focusHandler)
+            val hostLayout = containerHolder[0]
             containerHolder[0] = null
             ShellChrome.show()
-            runCatching { plugin.onDestroy() }
+            if (reusableView && hostLayout != null) {
+                // 浏览/目录类插件切走时保活 View 树进 LRU 池，切回 0ms 秒开且保留滚动位置与页面状态
+                (hostLayout.parent as? ViewGroup)?.removeView(hostLayout)
+                PluginViewPool.put(plugin.id, plugin, hostLayout, maxSize = if (lowEnd) 2 else 4)
+            } else {
+                // 持续音视频/直播类插件切走时立即释放播放器与音频焦点
+                runCatching { plugin.onDestroy() }
+            }
         }
     }
 
@@ -243,26 +252,34 @@ fun FeaturePluginHostView(
             AndroidView(
                 modifier = Modifier.fillMaxSize(),
                 factory = { ctx ->
-                    val wrapper = PluginFocusHostLayout(ctx) {
-                        onReturnToNav()
-                    }
-                    val pluginCtx = com.aiotvlauncher.data.plugin.FeaturePluginManager.createPluginContext(ctx, plugin.id)
-                    val child = runCatching { plugin.createView(pluginCtx, hostContext) }.getOrElse { err ->
-                        android.util.Log.e("FeaturePluginHost", "Plugin ${plugin.id} createView failed", err)
-                        android.widget.TextView(ctx).apply {
-                            setTextColor(android.graphics.Color.parseColor("#FCA5A5"))
-                            textSize = 14f
-                            setPadding(48, 48, 48, 48)
-                            text = "插件「${plugin.tabLabel}」启动失败：\n${err.javaClass.name}: ${err.message}\n\n${err.cause?.let { "Caused by: ${it.javaClass.name}: ${it.message}" }.orEmpty()}"
+                    val cached = if (reusableView) PluginViewPool.take(plugin.id) else null
+                    val wrapper = if (cached != null) {
+                        (cached.parent as? ViewGroup)?.removeView(cached)
+                        cached.onReturnToNavCallback = onReturnToNav
+                        cached
+                    } else {
+                        val fresh = PluginFocusHostLayout(ctx) {
+                            onReturnToNav()
                         }
+                        val pluginCtx = com.aiotvlauncher.data.plugin.FeaturePluginManager.createPluginContext(ctx, plugin.id)
+                        val child = runCatching { plugin.createView(pluginCtx, hostContext) }.getOrElse { err ->
+                            android.util.Log.e("FeaturePluginHost", "Plugin ${plugin.id} createView failed", err)
+                            android.widget.TextView(ctx).apply {
+                                setTextColor(android.graphics.Color.parseColor("#FCA5A5"))
+                                textSize = 14f
+                                setPadding(48, 48, 48, 48)
+                                text = "插件「${plugin.tabLabel}」启动失败：\n${err.javaClass.name}: ${err.message}\n\n${err.cause?.let { "Caused by: ${it.javaClass.name}: ${it.message}" }.orEmpty()}"
+                            }
+                        }
+                        fresh.addView(
+                            child,
+                            FrameLayout.LayoutParams(
+                                ViewGroup.LayoutParams.MATCH_PARENT,
+                                ViewGroup.LayoutParams.MATCH_PARENT,
+                            ),
+                        )
+                        fresh
                     }
-                    wrapper.addView(
-                        child,
-                        FrameLayout.LayoutParams(
-                            ViewGroup.LayoutParams.MATCH_PARENT,
-                            ViewGroup.LayoutParams.MATCH_PARENT,
-                        ),
-                    )
                     containerHolder[0] = wrapper
                     wrapper
                 },
@@ -272,13 +289,64 @@ fun FeaturePluginHostView(
 }
 
 /**
+ * 浏览/目录型外置插件的 View 树 LRU 复用池：
+ * 切走 Tab 时将已构建的 View 树 detach 保活，切回时 0ms 秒出原页面与滚动位置；
+ * 仅对持续音视频播放型插件（电视直播 / KTV / 直播 / 抖音）禁用复用，确保离页立即停播释放解码器；
+ * 系统内存吃紧（onTrimMemory）或插件更新/卸载时立即清空释放。
+ */
+object PluginViewPool {
+    private val NON_REUSABLE = setOf(
+        "official.tv",
+        "official.ktv",
+        "official.live",
+        "official.douyin",
+    )
+
+    private data class Entry(
+        val plugin: AioFeaturePlugin,
+        val view: PluginFocusHostLayout,
+    )
+
+    private val lru = LinkedHashMap<String, Entry>(4, 0.75f, true)
+
+    fun isReusable(pluginId: String): Boolean = pluginId !in NON_REUSABLE
+
+    @Synchronized
+    internal fun take(pluginId: String): PluginFocusHostLayout? = lru.remove(pluginId)?.view
+
+    @Synchronized
+    internal fun put(pluginId: String, plugin: AioFeaturePlugin, view: PluginFocusHostLayout, maxSize: Int) {
+        lru.remove(pluginId)
+        lru[pluginId] = Entry(plugin, view)
+        while (lru.size > maxSize.coerceAtLeast(1)) {
+            val eldest = lru.entries.iterator().next()
+            lru.remove(eldest.key)
+            runCatching { eldest.value.plugin.onDestroy() }
+        }
+    }
+
+    @Synchronized
+    fun evict(pluginId: String) {
+        val removed = lru.remove(pluginId) ?: return
+        runCatching { removed.plugin.onDestroy() }
+    }
+
+    @Synchronized
+    fun clearAll() {
+        val items = lru.values.toList()
+        lru.clear()
+        items.forEach { runCatching { it.plugin.onDestroy() } }
+    }
+}
+
+/**
  * 宿主与外置插件（无论是纯 View 还是嵌套 ComposeView）之间的 D-Pad 双向焦点桥：
  * - 顶栏按 ↓ 时通过 [focusFirstChild] 精准落入插件首个可聚焦控件，避免跳焦或卡死在顶栏；
  * - 插件内部在最顶部按 ↑ 时若插件内已无上方可聚焦控件，自动将焦点平滑交回宿主顶栏。
  */
-private class PluginFocusHostLayout(
+internal class PluginFocusHostLayout(
     context: Context,
-    private val onReturnToNav: () -> Unit,
+    var onReturnToNavCallback: () -> Unit,
 ) : FrameLayout(context) {
 
     init {
@@ -318,7 +386,7 @@ private class PluginFocusHostLayout(
         if (direction == View.FOCUS_UP && (next == null || !isDescendant(next))) {
             post {
                 clearFocus()
-                onReturnToNav()
+                onReturnToNavCallback()
             }
             return focused
         }
@@ -347,7 +415,7 @@ private class PluginFocusHostLayout(
                     }
                     if (dir == View.FOCUS_UP && (next == null || !isDescendant(next))) {
                         clearFocus()
-                        onReturnToNav()
+                        onReturnToNavCallback()
                         return true
                     }
                     // 边界处直接消费，避免冒泡给外层 Compose 乱跳焦点
@@ -358,7 +426,7 @@ private class PluginFocusHostLayout(
                 val handled = super.dispatchKeyEvent(event)
                 if (!handled && dir == View.FOCUS_UP) {
                     clearFocus()
-                    onReturnToNav()
+                    onReturnToNavCallback()
                     return true
                 }
                 return handled

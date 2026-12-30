@@ -59,7 +59,6 @@ class MainActivity : ComponentActivity() {
         com.aiotvlauncher.data.prefs.SystemBarPrefs.init(this)
         com.aiotvlauncher.data.prefs.DevicePerf.init(this)
         com.aiotvlauncher.data.plugin.FeaturePluginManager.init(this)
-        com.aiotvlauncher.data.net.PlaybackHttp.loadMode(this)
         com.aiotvlauncher.ui.shell.TopNavPrefs.init(this)
         com.aiotvlauncher.data.desktop.DesktopMusicPrefs.init(this)
         com.aiotvlauncher.data.desktop.DesktopContinuePrefs.init(this)
@@ -70,36 +69,24 @@ class MainActivity : ComponentActivity() {
             androidx.lifecycle.ViewModelProvider(this)[app.orchard.tv.HomeViewModel::class.java]
         }
         unlockOrientationOnPhone()
-        // 采集站大多是简易 HTTP/1.0 服务，Android 的连接池会复用已被服务端关掉的连接，
-        // 表现就是 "unexpected end of stream"。全局关掉 keep-alive 最省事。
         System.setProperty("http.keepAlive", "false")
-        // 5.7.18：只有代理模式为「自动」时才去探本机代理口。
-        // 同时将扩展片源目录扫描放到后台 IO 线程，避免在主线程阻塞冷启动首帧。
+        com.aiotvlauncher.data.diag.CrashGuard.install(this)
+        com.aiotvlauncher.data.legal.LegalGate.init(this)
+        com.aiotvlauncher.data.gate.HiddenGate.init(this)
+        Images.install(this)
+        // 非首帧必需的偏好加载与代理/扩展目录初始化全部下沉至后台 IO 线程，显著缩短主线程 onCreate 耗时
         lifecycleScope.launch(Dispatchers.IO) {
+            runCatching { com.aiotvlauncher.data.net.PlaybackHttp.loadMode(this@MainActivity) }
+            runCatching { Tmdb.loadProxy(this@MainActivity) }
+            runCatching { Http.fallbackProxy = Tmdb.proxy.takeIf { it.isNotBlank() } }
+            runCatching { PlayerPrefs.load(this@MainActivity) }
+            runCatching { com.aiotvlauncher.data.prefs.SubtitleStylePrefs.load(this@MainActivity) }
+            runCatching { com.aiotvlauncher.data.translate.TranslationPrefs.load(this@MainActivity) }
+            runCatching { com.aiotvlauncher.data.net.NetProxy.init(this@MainActivity) }
             runCatching { com.aiotvlauncher.data.ext.ExtensionLoader.init(this@MainActivity) }
             runCatching { com.aiotvlauncher.data.ext.ExtensionStore.init(this@MainActivity) }
             com.aiotvlauncher.data.net.NetProxy.detectLocal()
         }
-        // 崩溃落盘：必须在任何业务初始化之前装，才能接住初始化期的异常
-        com.aiotvlauncher.data.diag.CrashGuard.install(this)
-        // 首次启动的「使用提示与免责声明」确认状态：必须在 setContent 之前读，
-        // 否则第一帧可能先闪一下主界面再弹窗。
-        com.aiotvlauncher.data.legal.LegalGate.init(this)
-        // 高级功能总开关：必须在任何 Store 读配置之前初始化，
-        // 否则 TvBoxStore.init 会先按「已解锁」把内置站装进来。
-        com.aiotvlauncher.data.gate.HiddenGate.init(this)
-        Tmdb.loadProxy(this)
-        PlayerPrefs.load(this)
-        com.aiotvlauncher.data.prefs.SubtitleStylePrefs.load(this)
-        com.aiotvlauncher.data.translate.TranslationPrefs.load(this)
-        Http.fallbackProxy = Tmdb.proxy.takeIf { it.isNotBlank() }
-        // 5.7.18：不再在启动时自动探测代理。
-        // 原逻辑会在「TMDB 代理为空」时后台试 127.0.0.1:7890 / 10.0.2.2:7890 并**落盘**，
-        // 本意是方便模拟器，实际效果是真机上悄悄把全部请求改走本机代理 ——
-        // 代理软件没开或节点失效时，用户看到的就是「什么都没配，所有源全挂」。
-        // 现在代理入口统一收在「设置 → 网络 → 代理模式」，默认直连。
-        com.aiotvlauncher.data.net.NetProxy.init(this)
-        Images.install(this)
         handleDebugExtras(intent)
         // 只作用于本 Activity 窗口：设置页切档时由 snapshotFlow 立即重设，
         // 切后台回来 / 弹窗关闭导致窗口重新获得焦点时再补一次，避免系统把栏又放回来。

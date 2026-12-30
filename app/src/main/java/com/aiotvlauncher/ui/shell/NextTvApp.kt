@@ -179,71 +179,27 @@ fun NextTvApp() {
         // 界面在下一帧自然拿到新值，不需要额外的同步。
         // withContext 一进来就让出主线程，首帧会立刻被 App 画出来
         kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+        // ── 核心底座初始化（仅初始化主壳影视/应用/账号核心必需项）──
+        // B站/A站/抖音/音乐/阅读/短剧/商店/动漫已全部外置为按需插件，
+        // 不再在冷启动时白白读盘、建播放器与并发发起 3 路访客 HTTPS 握手，
+        // 改由 FeaturePluginManager.ensureLegacyBridgeInit 在对应插件打开时按需初始化。
         TvBoxStore.init(appContext)
         com.aiotvlauncher.data.providers.ProviderHub.init(appContext)
-        // 本地数据库：收藏 / 历史 / 书架 / 阅读进度。先于各模块初始化
         com.aiotvlauncher.data.db.LibraryStore.init(appContext)
-        // 短剧数据源：读「用哪个源 + 自定义配置」，不在这里触发网络
-        com.aiotvlauncher.data.drama.DramaHub.init(appContext)
-        // 离线下载：读回上次的队列，未完成的自动续下
-        com.aiotvlauncher.data.drama.DramaDownloader.init(appContext)
-        // 书源与书架（编码偏好要先于 ReaderHub：构造 TXT 源时读它）
-        com.aiotvlauncher.data.reader.ReaderSettings.init(appContext)
-        com.aiotvlauncher.data.reader.ReaderHub.init(appContext)
         com.aiotvlauncher.data.providers.BuiltinLiveSources.init(appContext)
-        // 内置书源（韩漫 / 短剧）：首次启动导入一次，装完即用
-        runCatching { com.aiotvlauncher.data.reader.BuiltinSources.ensureImported(appContext) }
-        // B 站：设置 + 访客凭证（搜索接口必须带 buvid3）
-        com.aiotvlauncher.data.bili.BiliApi.init(appContext)
-        kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.IO).launch {
-            runCatching { com.aiotvlauncher.data.bili.BiliApi.warmup() }
-        }
-        // A站：设置 + 访客凭证（互动接口需要 visitor token）
-        com.aiotvlauncher.data.acfun.AcFunApi.init(appContext)
-        kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.IO).launch {
-            runCatching { com.aiotvlauncher.data.acfun.AcFunApi.ensureVisitor() }
-        }
-        // 抖音（myDV 架构）：加载本地会话与设置，后台预热免登录访客 Cookie
-        com.aiotvlauncher.data.douyin.DouyinApi.init(appContext)
-        kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.IO).launch {
-            runCatching { com.aiotvlauncher.data.douyin.DouyinApi.ensureSession() }
-        }
-        // JS 引擎上下文登记（延迟到实际调用时才创建 WebView，零冷启动开销），供内置洛雪脚本源与阅读源共用
-        com.aiotvlauncher.data.js.JsRuntime.init(appContext)
-        // 音乐：内置洛雪脚本清单 + 源配置 + 本地库 + 播放器（ExoPlayer 实例延迟创建，这里只读音量/循环偏好）
-        com.aiotvlauncher.data.music.LxScriptCatalog.init(appContext)
-        com.aiotvlauncher.data.music.MusicSourceStore.init(appContext)
-        com.aiotvlauncher.data.music.MusicLibrary.init(appContext)
-        com.aiotvlauncher.data.music.MusicPlayer.init(appContext)
-        com.aiotvlauncher.data.music.NeteaseStore.init(appContext)
-        // 阅读章节缓存：跨会话保留最近读过的正文（只缓存正文，不碰进度/书签）
-        com.aiotvlauncher.data.reader.ChapterCache.init(appContext)
-        // 顶栏自定义（顺序/显隐）
         TopNavPrefs.init(appContext)
-        // 应用商店国内镜像策略（仅读本地偏好，目录 JSON 在进入商店页时按需解析）
-        com.aiotvlauncher.data.store.StoreMirrors.init(appContext)
-        // AnimeFlow 与 Rad Music 本地偏好
-        com.aiotvlauncher.data.anime.AnimeSettings.init(appContext)
-        com.aiotvlauncher.data.music.RadMusicPrefs.init(appContext)
-        // 账号：必须在 LibraryStore.init 之后——它会设置数据作用域
         com.aiotvlauncher.data.account.AccountStore.init(appContext)
-        // 让应用页首屏宫格在冷启动前 350ms 优先拿到 CPU/IO，避免 Spider/扩展/Zangetsu 抢占导致磁贴晚出
-        kotlinx.coroutines.delay(350)
-        // 订阅里带了 spider.jar 就自动把运行时拉起来，装完即用
-        com.aiotvlauncher.data.spider.SpiderLoader.init(appContext)
-
-        // 运行时统一初始化：本地代理缓存、JS 引擎（小说阅读源）、扩展 ABI 加载器
-        //
-        // 5.7.9：影视站点源的 JS 装配层（JsHub）已删除，冷启动不再批量加载 JS 脚本。
-        // JsRuntime 本身保留 —— 小说/漫画阅读源（lnInstall/lnCall）仍走同一套 WebView 桥。
-        com.aiotvlauncher.data.parse.LocalProxy.start(appContext)
+        // JS 引擎上下文仅登记引用（不创建 WebView，零开销）
         com.aiotvlauncher.data.js.JsRuntime.init(appContext)
-        // QuickJS 兼容层：部分 spider.jar 内部用 QuickJS 跑脚本，底层同样走 WebView
+
+        // 让应用页首屏宫格在冷启动前 1.2s 优先拿到全部 CPU/IO，避免重型扫描导致磁贴晚出或滑动掉帧
+        kotlinx.coroutines.delay(1_200)
+        runCatching { android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_BACKGROUND) }
+        com.aiotvlauncher.data.spider.SpiderLoader.init(appContext)
+        com.aiotvlauncher.data.parse.LocalProxy.start(appContext)
         com.aiotvlauncher.data.js.QuickJsBridge.init(appContext)
         com.aiotvlauncher.data.ext.ExtensionLoader.init(appContext)
         com.aiotvlauncher.data.ext.ExtensionHub.loadAll(appContext)
-        // Zangetsu 自家 JS 源：冷启动仅扫描本地 JSON 元数据，不主动创建 WebView；
-        // 真正打开该源浏览/搜索时再按需懒加载脚本，避免冷启动占用 100MB+ 内存及早启 WebView 崩溃。
         com.aiotvlauncher.data.zangetsu.ZangetsuStore.init(appContext)
 
         // 调试构建下：书源导入后自动跑一遍真实链路自检，结果只进 logcat。

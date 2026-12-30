@@ -258,6 +258,7 @@ object FeaturePluginManager {
                         return@async Result.failure(IllegalStateException("插件文件不存在：${file.name}"))
                     }
                     val t0 = android.os.SystemClock.elapsedRealtime()
+                    ensureLegacyBridgeInit(app, pluginId)
                     val res = runCatching { instantiatePlugin(app, file, entry.manifest) }
                     res.onSuccess { inst ->
                         synchronized(instances) { instances[pluginId] = inst }
@@ -286,6 +287,57 @@ object FeaturePluginManager {
             runCatching {
                 android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_BACKGROUND)
                 ensurePluginInstance(app, pluginId)
+            }
+        }
+    }
+
+    /** 已按需完成桥接初始化的官方插件 ID 集合（每个进程生命周期最多初始化一次）。 */
+    private val legacyBridgeInited = ConcurrentHashMap.newKeySet<String>()
+
+    /**
+     * 按需懒初始化老官方插件复用的宿主数据层（原在冷启动时全量初始化，导致冷启动额外读盘与发网）。
+     * 只有当用户实际加载对应插件时才初始化一次。
+     */
+    private fun ensureLegacyBridgeInit(app: Context, pluginId: String) {
+        if (!legacyBridgeInited.add(pluginId)) return
+        runCatching {
+            when (pluginId) {
+                "official.bili" -> {
+                    com.aiotvlauncher.data.bili.BiliApi.init(app)
+                    pluginIoScope.launch { runCatching { com.aiotvlauncher.data.bili.BiliApi.warmup() } }
+                }
+                "official.acfun" -> {
+                    com.aiotvlauncher.data.acfun.AcFunApi.init(app)
+                    pluginIoScope.launch { runCatching { com.aiotvlauncher.data.acfun.AcFunApi.ensureVisitor() } }
+                }
+                "official.douyin" -> {
+                    com.aiotvlauncher.data.douyin.DouyinApi.init(app)
+                    pluginIoScope.launch { runCatching { com.aiotvlauncher.data.douyin.DouyinApi.ensureSession() } }
+                }
+                "official.music" -> {
+                    com.aiotvlauncher.data.music.LxScriptCatalog.init(app)
+                    com.aiotvlauncher.data.music.MusicSourceStore.init(app)
+                    com.aiotvlauncher.data.music.MusicLibrary.init(app)
+                    com.aiotvlauncher.data.music.MusicPlayer.init(app)
+                    com.aiotvlauncher.data.music.NeteaseStore.init(app)
+                    com.aiotvlauncher.data.music.RadMusicPrefs.init(app)
+                }
+                "official.reader" -> {
+                    com.aiotvlauncher.data.reader.ReaderSettings.init(app)
+                    com.aiotvlauncher.data.reader.ReaderHub.init(app)
+                    com.aiotvlauncher.data.reader.ChapterCache.init(app)
+                    runCatching { com.aiotvlauncher.data.reader.BuiltinSources.ensureImported(app) }
+                }
+                "official.drama", "official.hongguo" -> {
+                    com.aiotvlauncher.data.drama.DramaHub.init(app)
+                    com.aiotvlauncher.data.drama.DramaDownloader.init(app)
+                }
+                "official.store" -> {
+                    com.aiotvlauncher.data.store.StoreMirrors.init(app)
+                }
+                "official.anime" -> {
+                    com.aiotvlauncher.data.anime.AnimeSettings.init(app)
+                }
             }
         }
     }
@@ -433,7 +485,8 @@ object FeaturePluginManager {
                         val safeName = manifest.id.replace(Regex("[^a-zA-Z0-9._-]"), "_") + ".apk"
                         val dest = File(internalPluginDir(app), safeName)
                         tmp.copyTo(dest, overwrite = true)
-                        // 覆盖更新已有插件时清掉旧的懒加载实例，下次打开加载新版本
+                        // 覆盖更新已有插件时清掉旧的懒加载实例与 View 缓存池，下次打开加载新版本
+                        runCatching { com.aiotvlauncher.feature.plugin.PluginViewPool.evict(manifest.id) }
                         synchronized(instances) {
                             runCatching { instances.remove(manifest.id)?.onDestroy() }
                             pluginApkPaths.remove(manifest.id)
@@ -505,6 +558,7 @@ object FeaturePluginManager {
         synchronized(instances) {
             val stale = instances.keys.filter { it !in activeIds }
             stale.forEach { id ->
+                runCatching { com.aiotvlauncher.feature.plugin.PluginViewPool.evict(id) }
                 runCatching { instances.remove(id)?.onDestroy() }
                 pluginApkPaths.remove(id)
                 pluginClassLoaders.remove(id)

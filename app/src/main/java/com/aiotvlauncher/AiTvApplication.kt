@@ -59,40 +59,29 @@ class AiTvApplication : Application(), ImageLoaderFactory, ComponentCallbacks2 {
         if (!ceInitialized.compareAndSet(false, true)) return
         // 界面模式要在任何一帧布局之前读回来（MainActivity 里还有一次幂等兜底）
         runCatching { com.aiotvlauncher.ui.theme.UiModePrefs.init(this) }
-        // 诊断时间线的起点：机型与版本，跨机器对比时第一眼要看的就是这两项
-        runCatching {
-            com.aiotvlauncher.data.diag.DiagLog.event(
-                "app",
-                "启动 ${Build.MANUFACTURER} ${Build.MODEL} " +
-                    "Android ${Build.VERSION.RELEASE}(API ${Build.VERSION.SDK_INT}) " +
-                    "v${packageManager.getPackageInfo(packageName, 0).versionName}",
-            )
-        }
-        // 崩溃隔离：读上一次的「正在调用 X」标记。若还在，说明 X 把进程带崩了，
-        // 直接禁用，避免用户下次再点同一个源又崩一次（见 SpiderCrashGuard）。
-        runCatching { com.aiotvlauncher.data.spider.SpiderCrashGuard.init(this) }
-        // 站点故障记忆：哪个站上次点开是空的、为什么。读盘在后台线程，不占冷启动。
-        runCatching { com.aiotvlauncher.data.spider.SiteIssues.init(this) }
-        // 「我的」页直接起播用的直链缓存：只读磁盘快照，不发起任何网络请求。
-        runCatching { com.aiotvlauncher.data.db.PlayLinkCache.init(this) }
-        // 短剧看完后的同名续季 / 随机续播：只登记 context，不在这里发请求。
-        runCatching { com.aiotvlauncher.data.drama.DramaAutoNext.init(this) }
-        // TMDB 的 key / 通路要在建索引之前读回来。MainActivity 里还有一次幂等兜底，
-        // 但 Application 阶段若不先读，Douban.init() 会看到空 key 而跳过 TMDB 建索引。
+        // TMDB key/proxy 为单次轻量 SP 读取，供后续 Douban.init 使用
         runCatching { com.aiotvlauncher.data.tmdb.Tmdb.loadProxy(this) }
-        // 豆瓣本地片库索引：读预置种子 + 私有目录缓存，并在后台增量建全量索引。
-        // 只做元数据准备，不碰片源 / 线路 / 播放链路。
-        runCatching { com.aiotvlauncher.data.tmdb.Douban.init(this) }
-        // WeBox 脚本源：登记 context，并在后台线程首次释放内置脚本 + 扫一次目录。
-        // 影视页「源设置」直接读这份列表，所以不能等用户先进设置页才初始化；
-        // 读目录放后台，不挡首帧。可见性另由高级模式（HiddenGate）门控。
-        runCatching { com.aiotvlauncher.data.webox.WeboxStore.init(this) }
 
-        // ADB 守护 + 桌面守护后台复活三件套（通知监听 + 同步框架）：
-        // 启动线程里跑，别拖慢首帧；没授予 WRITE_SECURE_SETTINGS 时自动降级，不会抛异常。
+        // 其余全部非首帧必需的磁盘扫描/索引/守护初始化统一下沉至低优先级后台线程，
+        // 彻底避免阻塞 Application.onCreate 主线程拖慢冷启动白屏/首帧时间。
         Thread({
+            runCatching { android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_BACKGROUND) }
+            runCatching {
+                com.aiotvlauncher.data.diag.DiagLog.event(
+                    "app",
+                    "启动 ${Build.MANUFACTURER} ${Build.MODEL} " +
+                        "Android ${Build.VERSION.RELEASE}(API ${Build.VERSION.SDK_INT}) " +
+                        "v${packageManager.getPackageInfo(packageName, 0).versionName}",
+                )
+            }
+            runCatching { com.aiotvlauncher.data.spider.SpiderCrashGuard.init(this) }
+            runCatching { com.aiotvlauncher.data.spider.SiteIssues.init(this) }
+            runCatching { com.aiotvlauncher.data.db.PlayLinkCache.init(this) }
+            runCatching { com.aiotvlauncher.data.drama.DramaAutoNext.init(this) }
+            runCatching { com.aiotvlauncher.data.tmdb.Douban.init(this) }
+            runCatching { com.aiotvlauncher.data.webox.WeboxStore.init(this) }
             runCatching { com.aiotvlauncher.service.GuardRevival.ensureRevivalReady(this) }
-        }, "guard-init").apply {
+        }, "app-ce-init").apply {
             isDaemon = true
             start()
         }
@@ -189,8 +178,9 @@ class AiTvApplication : Application(), ImageLoaderFactory, ComponentCallbacks2 {
         runCatching { app.orchard.tv.wallpaper.Wallpapers.trimMemory() }
         runCatching { app.orchard.tv.ui.home.TileFaces.trimMemory() }
         runCatching { com.aiotvlauncher.data.douyin.DouyinMediaCache.cancelPreloads() }
-        // 3) WebView / 闲置 QuickJS 上下文是原生内存大户，只在重压时销毁，避免正常浏览反复重建。
+        // 3) WebView / 闲置 QuickJS 上下文与后台插件 View 池是原生内存大户，重压时立刻释放。
         if (heavy) {
+            runCatching { com.aiotvlauncher.feature.plugin.PluginViewPool.clearAll() }
             runCatching { com.aiotvlauncher.data.js.QuickJsBridge.destroyAll() }
             runCatching { com.aiotvlauncher.data.js.JsRuntime.destroy() }
             runCatching { com.aiotvlauncher.data.zangetsu.ZangetsuRuntime.destroy() }

@@ -17,8 +17,8 @@ plugins {
  * 「包名是 5.7.19、文件名是 5.7.18」这种对不上的情况。
  * 之所以保留 ABI 后缀：一次构建出三个 ABI 包，同名会把前一个覆盖掉。
  */
-val appVersionName = "1.3.25"
-val appVersionCode = 62
+val appVersionName = "1.3.26"
+val appVersionCode = 63
 
 android {
     namespace = "com.aiotvlauncher"
@@ -35,6 +35,9 @@ android {
         // TV 盒子和电视上实际只有 arm64-v8a / armeabi-v7a；x86 仅模拟器需要。
         // 注意：abiFilters 决定「哪些 .so 会进包」（含 universal），splits 只决定
         // 「生成哪几个分包」——两处必须同时收窄，否则 universal 仍会带 x86 的库。
+        // 只保留中英文资源，裁掉 appcompat/material3/media3-ui 自带的 70+ 国无用语言包
+        resourceConfigurations += listOf("zh", "zh-rCN", "en")
+
         ndk {
             abiFilters += listOf("arm64-v8a", "armeabi-v7a")
         }
@@ -101,6 +104,9 @@ android {
         resources.excludes += "org/bouncycastle/pqc/**"
         resources.excludes += "org/bouncycastle/x509/**"
         resources.excludes += "META-INF/versions/**"
+        resources.excludes += "META-INF/com.android.tools/**"
+        resources.excludes += "META-INF/proguard/**"
+        resources.excludes += "META-INF/*.pro"
         // 原生库压缩进 APK：libgojni.so 未压缩时 7.6 MB，压缩后约一半，
         // 四个 ABI 的安装包都因此再小一截（universal 尤其明显）。
         // 代价是安装时解压一次（一次性开销，与启动速度无关）。
@@ -136,7 +142,6 @@ dependencies {
     implementation("androidx.compose.ui:ui")
     implementation("androidx.compose.foundation:foundation")
     implementation("androidx.compose.material3:material3")
-    implementation("androidx.compose.ui:ui-tooling-preview")
     implementation("androidx.activity:activity-compose:1.9.3")
     implementation("androidx.core:core-ktx:1.13.1")
     implementation("androidx.lifecycle:lifecycle-runtime-ktx:2.8.7")
