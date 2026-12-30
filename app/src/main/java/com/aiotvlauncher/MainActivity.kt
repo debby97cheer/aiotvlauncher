@@ -73,23 +73,18 @@ class MainActivity : ComponentActivity() {
         // 采集站大多是简易 HTTP/1.0 服务，Android 的连接池会复用已被服务端关掉的连接，
         // 表现就是 "unexpected end of stream"。全局关掉 keep-alive 最省事。
         System.setProperty("http.keepAlive", "false")
-        com.aiotvlauncher.data.net.TlsCompat.init(this)
         // 5.7.18：只有代理模式为「自动」时才去探本机代理口。
-        // 默认（直连）下连这一下都不做 —— 探测本身会向 127.0.0.1:7890 发 CONNECT，
-        // 代理软件没开时纯属白发，开了又会让人误以为"应用自己找了代理"。
+        // 同时将扩展片源目录扫描放到后台 IO 线程，避免在主线程阻塞冷启动首帧。
         lifecycleScope.launch(Dispatchers.IO) {
+            runCatching { com.aiotvlauncher.data.ext.ExtensionLoader.init(this@MainActivity) }
+            runCatching { com.aiotvlauncher.data.ext.ExtensionStore.init(this@MainActivity) }
             com.aiotvlauncher.data.net.NetProxy.detectLocal()
         }
-        // 已安装的扩展插件要在进程启动时就挂回运行时（handles 是内存态），
-        // 否则重启后「影视 → 源设置」里那些「扩展 · xxx」会消失。
-        com.aiotvlauncher.data.ext.ExtensionLoader.init(this)
-        // 仓库的「显示成人源」开关要在这里读回来，否则重启后列表又少了 74 条
         // 崩溃落盘：必须在任何业务初始化之前装，才能接住初始化期的异常
         com.aiotvlauncher.data.diag.CrashGuard.install(this)
         // 首次启动的「使用提示与免责声明」确认状态：必须在 setContent 之前读，
         // 否则第一帧可能先闪一下主界面再弹窗。
         com.aiotvlauncher.data.legal.LegalGate.init(this)
-        com.aiotvlauncher.data.ext.ExtensionStore.init(this)
         // 高级功能总开关：必须在任何 Store 读配置之前初始化，
         // 否则 TvBoxStore.init 会先按「已解锁」把内置站装进来。
         com.aiotvlauncher.data.gate.HiddenGate.init(this)

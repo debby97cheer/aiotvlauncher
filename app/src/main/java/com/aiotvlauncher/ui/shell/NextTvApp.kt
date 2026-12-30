@@ -112,7 +112,7 @@ fun NextTvApp() {
     var activeExternalPluginId by remember { mutableStateOf<String?>(null) }
     val externalPlugins = com.aiotvlauncher.data.plugin.FeaturePluginManager.externalPlugins
     val activeExternalTabs = remember(externalPlugins) {
-        com.aiotvlauncher.data.plugin.FeaturePluginManager.activeExternalPlugins().map { it.id to it.tabLabel }
+        com.aiotvlauncher.data.plugin.FeaturePluginManager.activeExternalTabPairs()
     }
     LaunchedEffect(activeExternalTabs) {
         val cur = activeExternalPluginId
@@ -711,12 +711,13 @@ fun NextTvApp() {
         }
 
         val renderTabContent: @Composable (HomeTab, Boolean) -> Unit = { tab, searching ->
-            val extPlug = if (!searching) {
-                activeExternalPluginId?.let { com.aiotvlauncher.data.plugin.FeaturePluginManager.externalPluginById(it) }
+            val extId = if (!searching) {
+                activeExternalPluginId?.takeIf { com.aiotvlauncher.data.plugin.FeaturePluginManager.hasEnabledPlugin(it) }
             } else null
-            if (extPlug != null) {
-                com.aiotvlauncher.feature.plugin.FeaturePluginHostView(
-                    plugin = extPlug,
+            if (extId != null) {
+                com.aiotvlauncher.feature.plugin.LazyFeaturePluginHostView(
+                    pluginId = extId,
+                    tabLabel = com.aiotvlauncher.data.plugin.FeaturePluginManager.pluginTabLabel(extId),
                     onReturnToNav = { focusTopNav() },
                     modifier = Modifier.fillMaxSize(),
                 )
@@ -817,15 +818,15 @@ fun NextTvApp() {
                         },
                         onOpenSeries = { seriesId ->
                             dramaOpenSeries = seriesId
-                            val dramaPlug = com.aiotvlauncher.data.plugin.FeaturePluginManager.externalPluginById("official.drama")
-                            if (dramaPlug != null) activeExternalPluginId = dramaPlug.id
-                            else AppNav.goSettings("功能插件")
+                            if (com.aiotvlauncher.data.plugin.FeaturePluginManager.hasEnabledPlugin("official.drama")) {
+                                activeExternalPluginId = "official.drama"
+                            } else AppNav.goSettings("功能插件")
                         },
                         onOpenBook = { bookId ->
                             readerOpenBook = bookId
-                            val readerPlug = com.aiotvlauncher.data.plugin.FeaturePluginManager.externalPluginById("official.reader")
-                            if (readerPlug != null) activeExternalPluginId = readerPlug.id
-                            else AppNav.goSettings("功能插件")
+                            if (com.aiotvlauncher.data.plugin.FeaturePluginManager.hasEnabledPlugin("official.reader")) {
+                                activeExternalPluginId = "official.reader"
+                            } else AppNav.goSettings("功能插件")
                         },
                         onOpenProviderEntry = { providerKey, entry ->
                             SearchHub.openProviderEntry(providerKey, entry)
@@ -836,10 +837,10 @@ fun NextTvApp() {
                     else -> {
                         // 所有扩展功能模块已外置到 GitHub 插件仓库：若已安装对应插件则直达，否则引导安装
                         val expectedId = com.aiotvlauncher.data.plugin.FeaturePluginManager.pluginIdForLegacyTab(tab)
-                        val installed = expectedId?.let { com.aiotvlauncher.data.plugin.FeaturePluginManager.externalPluginById(it) }
-                        if (installed != null) {
-                            com.aiotvlauncher.feature.plugin.FeaturePluginHostView(
-                                plugin = installed,
+                        if (expectedId != null && com.aiotvlauncher.data.plugin.FeaturePluginManager.hasEnabledPlugin(expectedId)) {
+                            com.aiotvlauncher.feature.plugin.LazyFeaturePluginHostView(
+                                pluginId = expectedId,
+                                tabLabel = com.aiotvlauncher.data.plugin.FeaturePluginManager.pluginTabLabel(expectedId),
                                 onReturnToNav = { focusTopNav() },
                                 modifier = Modifier.fillMaxSize(),
                             )

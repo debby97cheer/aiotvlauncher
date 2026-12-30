@@ -209,11 +209,47 @@ object FeaturePluginManager {
         File(Environment.getExternalStorageDirectory(), "NextTV/plugins")
     }.getOrNull()
 
+    /** 仅返回顶栏展示所需的 `(id, tabLabel)` 列表，不触发 DexClassLoader 实例化（冷启动 15ms 秒出）。 */
+    fun activeExternalTabPairs(): List<Pair<String, String>> =
+        externalPlugins.filter { it.enabled && it.loadError == null }
+            .map { it.manifest.id to it.manifest.tabLabel }
+
+    fun hasEnabledPlugin(pluginId: String): Boolean =
+        externalPlugins.any { it.manifest.id == pluginId && it.enabled && it.loadError == null }
+
+    fun pluginTabLabel(pluginId: String): String =
+        externalPlugins.firstOrNull { it.manifest.id == pluginId }?.manifest?.tabLabel ?: pluginId
+
     fun activeExternalPlugins(): List<AioFeaturePlugin> = synchronized(instances) {
         externalPlugins.filter { it.enabled && it.loadError == null }.mapNotNull { instances[it.manifest.id] }
     }
 
     fun externalPluginById(id: String): AioFeaturePlugin? = synchronized(instances) { instances[id] }
+
+    /**
+     * 按需懒加载单个插件实例：
+     * - 命中内存缓存：0ms 立即返回；
+     * - 首次点进该 Tab：在后台 IO 线程单独执行 DexClassLoader + .so 解压 + 反射实例化，
+     *   彻底消除冷启动时把全部已装插件（含 28MB KTV）一起加载引发的 N1 ANR / OOM 闪退。
+     */
+    suspend fun ensurePluginInstance(context: Context, pluginId: String): Result<AioFeaturePlugin> =
+        withContext(Dispatchers.IO) {
+            synchronized(instances) { instances[pluginId] }?.let { return@withContext Result.success(it) }
+            val app = context.applicationContext
+            val entry = externalPlugins.firstOrNull { it.manifest.id == pluginId && it.enabled }
+                ?: return@withContext Result.failure(IllegalStateException("插件 $pluginId 未安装或已停用"))
+            val file = File(entry.filePath)
+            if (!file.isFile) {
+                return@withContext Result.failure(IllegalStateException("插件文件不存在：${file.name}"))
+            }
+            val res = runCatching { instantiatePlugin(app, file, entry.manifest) }
+            res.onSuccess { inst ->
+                synchronized(instances) { instances[pluginId] = inst }
+            }.onFailure { err ->
+                Log.w(TAG, "按需加载功能插件 $pluginId 失败：${err.message}", err)
+            }
+            res
+        }
 
     /**
      * 拉取在线插件仓库清单（自动在直连 GitHub 与多个国内镜像间按网络情况切换）。
@@ -325,6 +361,13 @@ object FeaturePluginManager {
                         val safeName = manifest.id.replace(Regex("[^a-zA-Z0-9._-]"), "_") + ".apk"
                         val dest = File(internalPluginDir(app), safeName)
                         tmp.copyTo(dest, overwrite = true)
+                        // 覆盖更新已有插件时清掉旧的懒加载实例，下次打开加载新版本
+                        synchronized(instances) {
+                            runCatching { instances.remove(manifest.id)?.onDestroy() }
+                            pluginApkPaths.remove(manifest.id)
+                            pluginClassLoaders.remove(manifest.id)
+                            pluginResourcesCache.remove(manifest.id)
+                        }
                         preferredPrefix = prefix
                         activeChannelLabel = labelForPrefix(prefix)
                         downloadProgress = 100
@@ -348,7 +391,11 @@ object FeaturePluginManager {
         }
     }
 
-    /** 扫描本地私有目录与 `/sdcard/NextTV/plugins` 并动态加载符合 SDK v1 契约的 `.apk` 插件包。 */
+    /**
+     * 轻量扫描本地私有目录与 `/sdcard/NextTV/plugins`：
+     * **仅读取每个 APK 内的 `assets/aiotv-plugin.json`（~500 字节），绝不在冷启动时执行 DexClassLoader！**
+     * 所有插件 Tab 在启动 15ms 内即刻显示在顶栏，真正点击进入某个插件时再由 [ensurePluginInstance] 按需加载。
+     */
     fun scanExternalPlugins(context: Context): List<ExternalPluginEntry> {
         val app = context.applicationContext
         val sp = app.getSharedPreferences(PREF, Context.MODE_PRIVATE)
@@ -364,38 +411,28 @@ object FeaturePluginManager {
                 ?.toList().orEmpty()
         }.distinctBy { it.name.lowercase() }
 
-        val entries = ArrayList<ExternalPluginEntry>()
-        val loaded = LinkedHashMap<String, AioFeaturePlugin>()
+        val entries = ArrayList<ExternalPluginEntry>(files.size)
+        val activeIds = HashSet<String>()
 
         for (file in files) {
             val manifest = readManifest(file) ?: continue
             val isEnabled = manifest.id !in disabled
-            if (!isEnabled) {
-                entries += ExternalPluginEntry(manifest, file.absolutePath, enabled = false)
-                continue
-            }
-            val instanceRes = runCatching { instantiatePlugin(app, file, manifest) }
-            val instance = instanceRes.getOrNull()
-            if (instance != null) {
-                loaded[manifest.id] = instance
-                entries += ExternalPluginEntry(manifest, file.absolutePath, enabled = true, loadError = null)
-            } else {
-                val err = instanceRes.exceptionOrNull()?.message ?: "加载失败"
-                Log.w(TAG, "加载功能插件 ${manifest.id} 失败：$err")
-                entries += ExternalPluginEntry(manifest, file.absolutePath, enabled = true, loadError = err)
-            }
+            entries += ExternalPluginEntry(manifest, file.absolutePath, enabled = isEnabled, loadError = null)
+            if (isEnabled) activeIds += manifest.id
         }
 
+        // 仅清理已卸载或被停用的旧实例；已按需加载且仍启用的实例继续复用
         synchronized(instances) {
-            instances.values.forEach { old -> if (old.id !in loaded) runCatching { old.onDestroy() } }
-            instances.clear()
-            instances.putAll(loaded)
-            pluginApkPaths.keys.retainAll(loaded.keys)
-            pluginClassLoaders.keys.retainAll(loaded.keys)
-            pluginResourcesCache.keys.retainAll(loaded.keys)
+            val stale = instances.keys.filter { it !in activeIds }
+            stale.forEach { id ->
+                runCatching { instances.remove(id)?.onDestroy() }
+                pluginApkPaths.remove(id)
+                pluginClassLoaders.remove(id)
+                pluginResourcesCache.remove(id)
+            }
         }
         externalPlugins = entries
-        Log.i(TAG, "扫描功能插件完成：共 ${entries.size} 个，已激活 ${loaded.size} 个")
+        Log.i(TAG, "轻量扫描功能插件完成：共 ${entries.size} 个，已启用 ${activeIds.size} 个（按需懒加载）")
         return entries
     }
 

@@ -14,15 +14,21 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import com.aiotvlauncher.data.db.MediaKind
 import com.aiotvlauncher.data.prefs.DevicePerf
@@ -35,6 +41,58 @@ import com.aiotvlauncher.ui.shell.NavSignals
 import com.aiotvlauncher.ui.shell.ShellChrome
 import com.aiotvlauncher.ui.shell.TopNavPrefs
 import com.aiotvlauncher.ui.theme.Metrics
+
+/**
+ * 按需懒加载宿主容器：
+ * 首次点进某插件 Tab 时在后台 IO 线程完成单插件 DexClassLoader 实例化，
+ * 已缓存过的插件 0ms 秒开；彻底避免冷启动一次性加载所有插件导致的 N1 ANR / OOM。
+ */
+@Composable
+fun LazyFeaturePluginHostView(
+    pluginId: String,
+    tabLabel: String,
+    onReturnToNav: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val context = LocalContext.current
+    var loaded by remember(pluginId) {
+        mutableStateOf(com.aiotvlauncher.data.plugin.FeaturePluginManager.externalPluginById(pluginId))
+    }
+    var loadErr by remember(pluginId) { mutableStateOf<String?>(null) }
+
+    LaunchedEffect(pluginId) {
+        if (loaded == null) {
+            loadErr = null
+            val res = com.aiotvlauncher.data.plugin.FeaturePluginManager.ensurePluginInstance(context, pluginId)
+            res.onSuccess { loaded = it }
+                .onFailure { loadErr = it.message ?: it.javaClass.simpleName }
+        }
+    }
+
+    val inst = loaded
+    if (inst != null) {
+        FeaturePluginHostView(
+            plugin = inst,
+            onReturnToNav = onReturnToNav,
+            modifier = modifier,
+        )
+    } else {
+        BackHandler { onReturnToNav() }
+        Box(
+            modifier = modifier
+                .fillMaxSize()
+                .background(com.aiotvlauncher.ui.theme.Palette.Ink),
+            contentAlignment = Alignment.Center,
+        ) {
+            Text(
+                text = loadErr?.let { "插件「$tabLabel」加载失败：$it" } ?: "正在按需加载「$tabLabel」…",
+                color = if (loadErr != null) Color(0xFFFCA5A5) else com.aiotvlauncher.ui.theme.Palette.TextSecondary,
+                fontSize = 15.sp,
+                modifier = Modifier.padding(32.dp),
+            )
+        }
+    }
+}
 
 /**
  * 外部第三方 [AioFeaturePlugin] 的宿主全屏承载容器。
