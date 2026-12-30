@@ -1,8 +1,11 @@
 package com.aiotvlauncher.ui.components
 
+import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.zIndex
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.focusable
@@ -23,6 +26,7 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
@@ -72,21 +76,37 @@ fun FocusableTile(
     val selfFocus = focusRequester ?: fallbackFocus
 
     val context = LocalContext.current
-    val lowEnd = remember(context) { com.aiotvlauncher.data.tmdb.Images.isLowEnd(context) }
+    val perfTier = remember(context, com.aiotvlauncher.data.prefs.DevicePerf.mode) {
+        com.aiotvlauncher.data.prefs.DevicePerf.effectiveTier(context)
+    }
+    val lowEnd = perfTier == com.aiotvlauncher.data.prefs.PerfTier.LOW
+    val highEnd = perfTier == com.aiotvlauncher.data.prefs.PerfTier.HIGH
 
-    // ★ 不要把 `scale` 用 by 解构到组合作用域。
-    //
-    // 焦点动画持续 140ms，`animateFloatAsState` 在这段时间里每帧都会更新一次状态。
-    // 写成 `val scale by ...` 就是在**组合阶段**读它 —— 每帧都把整张卡片（连同里面的
-    // AsyncImage / 两行 Text）重组一遍。N1 实测一次焦点移动 73ms 一帧，UI 线程是瓶颈，
-    // 其中很大一块就来自这里。
-    // 改成在 graphicsLayer 的 block 里读 `.value`：那是绘制/layer 阶段，
-    // 只会让这一层的变换矩阵失效，不会触发任何重组。
-    val scale = if (lowEnd) null else animateFloatAsState(
-        targetValue = if (focused) focusedScale else 1f,
-        animationSpec = tween(durationMillis = 140),
-        label = "tileScale",
-    )
+    // ★ 不要把动画 State 用 by 解构到组合作用域，全部在 graphicsLayer / drawWithContent 绘制阶段读 `.value`，
+    // 保证每帧 0 重组、高配设备 120fps 丝滑。
+    val scale = when (perfTier) {
+        com.aiotvlauncher.data.prefs.PerfTier.LOW -> null
+        com.aiotvlauncher.data.prefs.PerfTier.BALANCED -> animateFloatAsState(
+            targetValue = if (focused) focusedScale else 1f,
+            animationSpec = tween(durationMillis = 140),
+            label = "tileScale",
+        )
+        com.aiotvlauncher.data.prefs.PerfTier.HIGH -> animateFloatAsState(
+            targetValue = if (focused) focusedScale else 1f,
+            animationSpec = spring(
+                dampingRatio = 0.68f,
+                stiffness = 380f,
+            ),
+            label = "tileScaleHigh",
+        )
+    }
+    val focusProgress = if (highEnd) {
+        animateFloatAsState(
+            targetValue = if (focused) 1f else 0f,
+            animationSpec = tween(durationMillis = 240),
+            label = "tileGlowProgress",
+        )
+    } else null
     val shape = remember(corner) { RoundedCornerShape(corner) }
 
     fun isConfirm(key: Key): Boolean =
@@ -94,11 +114,22 @@ fun FocusableTile(
 
     Box(
         modifier = modifier
+            .then(if (highEnd && focused) Modifier.zIndex(1f) else Modifier)
             .then(
                 if (scale != null) Modifier.graphicsLayer {
                     val s = scale.value
                     scaleX = s
                     scaleY = s
+                    if (focusProgress != null) {
+                        val p = focusProgress.value
+                        translationY = -2.5.dp.toPx() * p
+                        if (p > 0.01f) {
+                            shadowElevation = 14.dp.toPx() * p
+                            this.shape = shape
+                            ambientShadowColor = focusedBorderColor.copy(alpha = 0.45f * p)
+                            spotShadowColor = focusedBorderColor.copy(alpha = 0.55f * p)
+                        }
+                    }
                 } else Modifier
             )
             .focusRequester(selfFocus)
@@ -169,6 +200,31 @@ fun FocusableTile(
                 val bg = if (focused) focusedColor else baseColor
                 if (bg != Color.Transparent) drawRoundRect(color = bg, cornerRadius = cr)
                 drawContent()
+                // 高配档位专属：聚焦瞬间斜向镜面掠光 + 极克制的顶部柔光反射（纯绘制阶段，零重组）
+                if (focusProgress != null) {
+                    val p = focusProgress.value
+                    if (p > 0.02f) {
+                        val sheenSweep = Brush.linearGradient(
+                            colors = listOf(
+                                Color.Transparent,
+                                Color.White.copy(alpha = 0.16f * (1f - kotlin.math.abs(p * 2f - 1f)).coerceAtLeast(0f)),
+                                Color.Transparent,
+                            ),
+                            start = Offset(size.width * (p * 1.4f - 0.4f), 0f),
+                            end = Offset(size.width * (p * 1.4f + 0.25f), size.height),
+                        )
+                        drawRoundRect(brush = sheenSweep, cornerRadius = cr)
+                        val topRim = Brush.verticalGradient(
+                            colors = listOf(
+                                Color.White.copy(alpha = 0.12f * p),
+                                Color.Transparent,
+                            ),
+                            startY = 0f,
+                            endY = size.height * 0.35f,
+                        )
+                        drawRoundRect(brush = topRim, cornerRadius = cr)
+                    }
+                }
                 val stroke = (if (focused) (if (lowEnd) 3.dp else 2.5.dp) else 1.dp).toPx()
                 val line = if (focused) focusedBorderColor else borderColor
                 if (line != Color.Transparent) {
