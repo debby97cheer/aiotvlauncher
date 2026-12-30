@@ -795,39 +795,50 @@ internal fun TopNavPage() {
 
     Spacer(Modifier.height(14.dp))
 
-    // 仅展示当前核心常驻 Tab（应用、影视、我的、设置），不再显示已剥离为外置插件的旧 Tab
+    // 统一自由混排列表：核心 Tab 与全部已安装扩展插件任意调整顺序，不限制前几项或先后分组
     val displayOrder = order.filter { com.aiotvlauncher.data.plugin.FeaturePluginManager.isTabInstalled(it) }
-    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        displayOrder.forEachIndexed { index, tab ->
-            val isVisible = tab !in hidden
-            NavRow(
-                tab = tab,
-                index = index,
-                total = displayOrder.size,
-                checked = isVisible || tab in TopNavPrefs.pinned,
-                pinned = tab in TopNavPrefs.pinned,
-                onToggle = {
-                    val ok = TopNavPrefs.setVisible(tab, !isVisible)
-                    hint = if (ok) {
-                        if (isVisible) "已隐藏「${tab.label}」" else "已显示「${tab.label}」"
-                    } else {
-                        "至少要保留一个 Tab —— 已恢复默认配置"
-                    }
-                    if (!ok) TopNavPrefs.reset()
-                },
-                onUp = { TopNavPrefs.move(tab, -1) },
-                onDown = { TopNavPrefs.move(tab, +1) },
-                canUp = index > 0,
-                canDown = index < displayOrder.lastIndex,
-            )
-        }
+    val unifiedOrder = TopNavPrefs.unifiedOrder
+    val fullKeys = remember(displayOrder, extPlugins, unifiedOrder) {
+        TopNavPrefs.resolvedUnifiedKeys(displayOrder, extPlugins.map { it.manifest.id })
+    }
+    val coreByKey = remember(displayOrder) { displayOrder.associateBy { TopNavPrefs.coreKey(it) } }
+    val extByKey = remember(extPlugins) { extPlugins.associateBy { TopNavPrefs.extKey(it.manifest.id) } }
 
-        // 同步列出已安装的扩展插件 Tab，勾选显隐 + ↑/↓ 调整顶栏顺序
-        if (extPlugins.isNotEmpty()) {
-            Spacer(Modifier.height(10.dp))
-            SectionLabel("已安装的扩展插件 Tab（支持勾选显隐与 ↑↓ 排序）")
-            Spacer(Modifier.height(4.dp))
-            extPlugins.forEachIndexed { idx, ext ->
+    SectionLabel("导航栏顺序（核心与扩展插件自由混排，↑↓ 任意调整位置）")
+    Spacer(Modifier.height(4.dp))
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        fullKeys.forEachIndexed { index, key ->
+            val coreTab = coreByKey[key]
+            val ext = extByKey[key]
+            if (coreTab != null) {
+                val isVisible = coreTab !in hidden
+                NavRow(
+                    tab = coreTab,
+                    index = index,
+                    total = fullKeys.size,
+                    checked = isVisible || coreTab in TopNavPrefs.pinned,
+                    pinned = coreTab in TopNavPrefs.pinned,
+                    onToggle = {
+                        val ok = TopNavPrefs.setVisible(coreTab, !isVisible)
+                        hint = if (ok) {
+                            if (isVisible) "已隐藏「${coreTab.label}」" else "已显示「${coreTab.label}」"
+                        } else {
+                            "至少要保留一个 Tab —— 已恢复默认配置"
+                        }
+                        if (!ok) TopNavPrefs.reset()
+                    },
+                    onUp = {
+                        TopNavPrefs.moveUnified(key, -1, fullKeys)
+                        hint = "已上移「${coreTab.label}」"
+                    },
+                    onDown = {
+                        TopNavPrefs.moveUnified(key, +1, fullKeys)
+                        hint = "已下移「${coreTab.label}」"
+                    },
+                    canUp = index > 0,
+                    canDown = index < fullKeys.lastIndex,
+                )
+            } else if (ext != null) {
                 val checked = ext.enabled
                 Row(
                     Modifier.fillMaxWidth(),
@@ -865,7 +876,7 @@ internal fun TopNavPage() {
                             }
                             Spacer(Modifier.width(12.dp))
                             Text(
-                                "${displayOrder.size + idx + 1}. ${ext.manifest.tabLabel}（扩展插件）",
+                                "${index + 1}. ${ext.manifest.tabLabel}（扩展插件）",
                                 color = if (checked) Palette.TextPrimary else Palette.TextMuted,
                                 fontSize = 13.sp,
                             )
@@ -886,22 +897,18 @@ internal fun TopNavPage() {
 
                     ArrowButton(
                         label = "↑",
-                        enabled = idx > 0,
+                        enabled = index > 0,
                         onClick = {
-                            com.aiotvlauncher.data.plugin.FeaturePluginManager.moveExternalPlugin(
-                                ctx, ext.manifest.id, -1,
-                            )
+                            TopNavPrefs.moveUnified(key, -1, fullKeys)
                             hint = "已上移「${ext.manifest.tabLabel}」"
                         },
                     )
                     Spacer(Modifier.width(4.dp))
                     ArrowButton(
                         label = "↓",
-                        enabled = idx < extPlugins.lastIndex,
+                        enabled = index < fullKeys.lastIndex,
                         onClick = {
-                            com.aiotvlauncher.data.plugin.FeaturePluginManager.moveExternalPlugin(
-                                ctx, ext.manifest.id, +1,
-                            )
+                            TopNavPrefs.moveUnified(key, +1, fullKeys)
                             hint = "已下移「${ext.manifest.tabLabel}」"
                         },
                     )

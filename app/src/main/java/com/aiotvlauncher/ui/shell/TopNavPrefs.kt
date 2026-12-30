@@ -77,6 +77,7 @@ object TopNavPrefs {
     private const val K_NAV_PORT_OFF_Y = "nav_port_off_y"
     private const val K_NAV_STEP = "nav_step"
     private const val K_START_TARGET = "start_target"
+    private const val K_UNIFIED_ORDER = "unified_order"
 
     /** 微调步长可选项（dp）与默认值。**本项目定制**。 */
     val NAV_STEPS = listOf(8, 16, 32, 48)
@@ -99,6 +100,50 @@ object TopNavPrefs {
     /** 全量顺序（含被隐藏的项）。 */
     var order by mutableStateOf(defaultOrder)
         private set
+
+    /**
+     * 核心 Tab 与扩展插件的统一自由混排顺序：
+     * - 核心 Tab 键：`tab:<HomeTab.name>`（如 `tab:APPS`、`tab:MEDIA`）；
+     * - 扩展插件键：`ext:<pluginId>`（如 `ext:official.tv`）。
+     * 为空时自动按「核心 order + 扩展插件列表」回落，老用户无损迁移。
+     */
+    var unifiedOrder by mutableStateOf<List<String>>(emptyList())
+        private set
+
+    fun coreKey(tab: HomeTab): String = "tab:${tab.name}"
+    fun extKey(pluginId: String): String = "ext:$pluginId"
+
+    /** 将当前核心 Tab 与扩展插件合并按统一混排顺序排列（无位置限制，新装插件自动追尾）。 */
+    fun resolvedUnifiedKeys(coreTabs: List<HomeTab>, extIds: List<String>): List<String> {
+        val defaultKeys = buildList {
+            coreTabs.forEach { add(coreKey(it)) }
+            extIds.forEach { add(extKey(it)) }
+        }
+        if (unifiedOrder.isEmpty()) return defaultKeys
+        val validSet = defaultKeys.toSet()
+        val out = ArrayList<String>(defaultKeys.size)
+        val seen = HashSet<String>()
+        unifiedOrder.forEach { k ->
+            if (k in validSet && seen.add(k)) out.add(k)
+        }
+        defaultKeys.forEach { k ->
+            if (seen.add(k)) out.add(k)
+        }
+        return out
+    }
+
+    /** 在统一混排列表中将任意核心 Tab 或扩展插件上移（-1）/ 下移（+1），无位置限制。 */
+    fun moveUnified(key: String, delta: Int, currentFullKeys: List<String>) {
+        val list = currentFullKeys.toMutableList()
+        val from = list.indexOf(key)
+        if (from < 0) return
+        val to = (from + delta).coerceIn(0, list.lastIndex)
+        if (to == from) return
+        val moved = list.removeAt(from)
+        list.add(to, moved)
+        unifiedOrder = list
+        persist()
+    }
 
     /** 被取消勾选的 Tab。 */
     var hidden by mutableStateOf<Set<HomeTab>>(emptySet())
@@ -299,6 +344,8 @@ object TopNavPrefs {
             navPortraitOffsetY = p.getFloat(K_NAV_PORT_OFF_Y, 0f).coerceIn(-NAV_OFFSET_MAX_Y, NAV_OFFSET_MAX_Y)
             navStep = p.getInt(K_NAV_STEP, NAV_STEP_DEFAULT).takeIf { it in NAV_STEPS } ?: NAV_STEP_DEFAULT
             startTarget = p.getString(K_START_TARGET, "")?.trim().orEmpty()
+            unifiedOrder = p.getString(K_UNIFIED_ORDER, "").orEmpty()
+                .split(',').map { it.trim() }.filter { it.isNotEmpty() }.distinct()
             initialized = true
         }
     }
@@ -351,6 +398,7 @@ object TopNavPrefs {
         navPortraitOffsetY = 0f
         navStep = NAV_STEP_DEFAULT
         startTarget = ""
+        unifiedOrder = emptyList()
         persist()
     }
 
@@ -375,6 +423,7 @@ object TopNavPrefs {
                 .putFloat(K_NAV_PORT_OFF_Y, navPortraitOffsetY)
                 .putInt(K_NAV_STEP, navStep)
                 .putString(K_START_TARGET, startTarget)
+                .putString(K_UNIFIED_ORDER, unifiedOrder.joinToString(","))
                 .apply()
         }.onFailure { Log.w(TAG, "保存顶栏配置失败：${it.message}") }
     }

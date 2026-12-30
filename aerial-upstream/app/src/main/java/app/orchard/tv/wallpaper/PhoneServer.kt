@@ -55,7 +55,11 @@ import java.security.SecureRandom
  * random token shown only on the TV (the QR code and the address under it), so another device on
  * the network cannot use it by guessing. The token stays the same from one start to the next.
  */
-class PhoneServer private constructor(private val context: Context, private val token: String) : NanoHTTPD(PORT) {
+class PhoneServer private constructor(
+    private val context: Context,
+    private val token: String,
+    val boundPort: Int,
+) : NanoHTTPD(boundPort) {
 
     override fun serve(session: IHTTPSession): Response {
         val prefix = "/$token"
@@ -667,19 +671,23 @@ class PhoneServer private constructor(private val context: Context, private val 
         @Synchronized
         fun listen(context: Context): PhoneServer? {
             running?.let { if (it.isAlive) return it }
-            return runCatching {
-                PhoneServer(context.applicationContext, token(context)).also {
-                    it.start(SOCKET_READ_TIMEOUT, true)
-                    running = it
-                }
-            }.onFailure { Log.w(TAG, "could not listen", it) }.getOrNull()
+            for (p in PORT..(PORT + 9)) {
+                val created = runCatching {
+                    PhoneServer(context.applicationContext, token(context), p).also {
+                        it.start(SOCKET_READ_TIMEOUT, true)
+                        running = it
+                    }
+                }.onFailure { Log.w(TAG, "could not listen on port $p", it) }.getOrNull()
+                if (created != null) return created
+            }
+            return null
         }
 
         /** The address to put in the QR code, listening first if need be, or null offline. */
         fun start(context: Context): String? {
             val ip = lanAddress(context) ?: return null
             val server = listen(context) ?: return null
-            return "http://$ip:$PORT/${server.token}/"
+            return "http://$ip:${server.boundPort}/${server.token}/"
         }
 
         /**
@@ -699,22 +707,69 @@ class PhoneServer private constructor(private val context: Context, private val 
         }
 
         fun lanAddress(context: Context): String? {
-            val cm = context.getSystemService<ConnectivityManager>() ?: return null
-            val current = cm.currentNetwork()
-            // Under a proxy app's VPN the default network is the tunnel, whose address the phone
-            // cannot reach (Clash and the like use 198.18.0.1; Xiaomi S55, issue #667). The Wi-Fi
-            // or Ethernet network under it is still in allNetworks: take its address first.
-            val networks = runCatching { cm.allNetworks.toList() }.getOrDefault(emptyList())
-            val lan = networks.filter { n ->
-                val caps = runCatching { cm.getNetworkCapabilities(n) }.getOrNull() ?: return@filter false
-                !caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN) &&
-                    (caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) || caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET))
-            }.sortedByDescending { it == current }
-            return (lan + listOfNotNull(current)).firstNotNullOfOrNull { n ->
-                runCatching { cm.getLinkProperties(n) }.getOrNull()?.linkAddresses?.map { it.address }
-                    ?.firstOrNull { it is Inet4Address && !it.isLoopbackAddress && !it.isLinkLocalAddress && !isBenchmark(it) }
-            }?.hostAddress
+            val cm = context.getSystemService<ConnectivityManager>()
+            if (cm != null) {
+                val current = cm.currentNetwork()
+                // Under a proxy app's VPN the default network is the tunnel, whose address the phone
+                // cannot reach (Clash and the like use 198.18.0.1; Xiaomi S55, issue #667). The Wi-Fi
+                // or Ethernet network under it is still in allNetworks: take its address first.
+                val networks = runCatching {
+                    @Suppress("DEPRECATION")
+                    cm.allNetworks.toList()
+                }.getOrDefault(emptyList())
+                val lan = networks.filter { n ->
+                    val caps = runCatching { cm.getNetworkCapabilities(n) }.getOrNull() ?: return@filter false
+                    !caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN) &&
+                        (caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) || caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET))
+                }.sortedByDescending { it == current }
+                val fromCm = (lan + listOfNotNull(current)).firstNotNullOfOrNull { n ->
+                    runCatching { cm.getLinkProperties(n) }.getOrNull()?.linkAddresses?.map { it.address }
+                        ?.firstOrNull { isValidLanIpv4(it) }
+                }?.hostAddress
+                if (!fromCm.isNullOrBlank()) return fromCm
+            }
+            // Android 12+/MIUI/开启第三方 VPN 时 cm.allNetworks 可能只返回 tun0 或空，
+            // 直接枚举物理网卡（优先 wlan/eth，跳过 tun/utun/ppp/dummy）兜底获取真实局域网 IP。
+            return lanAddressFromInterfaces()
         }
+
+        private fun isValidLanIpv4(address: java.net.InetAddress): Boolean {
+            if (address !is Inet4Address) return false
+            if (address.isLoopbackAddress || address.isLinkLocalAddress) return false
+            if (isBenchmark(address)) return false
+            return true
+        }
+
+        private fun lanAddressFromInterfaces(): String? = runCatching {
+            val ifaces = java.net.NetworkInterface.getNetworkInterfaces()?.toList().orEmpty()
+                .filter { runCatching { it.isUp && !it.isLoopback }.getOrDefault(false) }
+                .filterNot {
+                    val n = it.name.lowercase()
+                    n.startsWith("tun") || n.startsWith("utun") || n.startsWith("ppp") ||
+                        n.startsWith("dummy") || n.startsWith("rmnet") || n.startsWith("ccmni")
+                }
+            val prioritized = ifaces.sortedBy {
+                val n = it.name.lowercase()
+                when {
+                    n.startsWith("wlan") || n.startsWith("eth") -> 0
+                    n.startsWith("ap") || n.startsWith("en") -> 1
+                    else -> 2
+                }
+            }
+            var fallback: String? = null
+            for (ni in prioritized) {
+                val addrs = runCatching { ni.inetAddresses.toList() }.getOrDefault(emptyList())
+                for (a in addrs) {
+                    if (!isValidLanIpv4(a)) continue
+                    val ip = a.hostAddress ?: continue
+                    if (ip.startsWith("192.168.") || ip.startsWith("10.") || ip.startsWith("172.")) {
+                        return@runCatching ip
+                    }
+                    if (fallback == null) fallback = ip
+                }
+            }
+            fallback
+        }.getOrNull()
 
         /** 198.18.0.0/15, the range proxy apps put their tunnel in; never a home network. */
         private fun isBenchmark(address: java.net.InetAddress): Boolean {

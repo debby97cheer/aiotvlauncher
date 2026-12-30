@@ -157,10 +157,16 @@ fun TopTabBar(
 
     val measurer = rememberTextMeasurer()
     val density = LocalDensity.current
-    val allItems = remember(tabs, externalTabs) {
+    val unifiedOrder = TopNavPrefs.unifiedOrder
+    val allItems = remember(tabs, externalTabs, unifiedOrder) {
+        val coreByKey = tabs.associateBy { TopNavPrefs.coreKey(it) }
+        val extByKey = externalTabs.associateBy { TopNavPrefs.extKey(it.first) }
+        val keys = TopNavPrefs.resolvedUnifiedKeys(tabs, externalTabs.map { it.first })
         buildList<NavBarItem> {
-            tabs.forEach { add(NavBarItem.Core(it)) }
-            externalTabs.forEach { (id, label) -> add(NavBarItem.Ext(id, label)) }
+            keys.forEach { k ->
+                coreByKey[k]?.let { add(NavBarItem.Core(it)) }
+                extByKey[k]?.let { (id, label) -> add(NavBarItem.Ext(id, label)) }
+            }
         }
     }
     val denseTabs = allItems.size > 9
@@ -382,36 +388,46 @@ fun TopTabBar(
                     horizontalArrangement = Arrangement.spacedBy(5.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    items(tabs, key = { it.name }) { tab ->
-                        TabPill(
-                            label = tab.label,
-                            selected = selectedExternalId == null && tab == selected,
-                            focusable = focusable,
-                            horizontalPad = pillHorizontalPad,
-                            compact = true,
-                            requester = if (selectedExternalId == null && tab == selected) barFocus else null,
-                            onClick = { onSelect(tab) },
-                            onFocused = { focused ->
-                                if (focused && TopNavPrefs.focusSwitch && (selectedExternalId != null || tab != selected)) onSelect(tab)
-                            },
-                        )
-                    }
-                    items(externalTabs, key = { "ext_${it.first}" }) { (extId, extLabel) ->
-                        TabPill(
-                            label = extLabel,
-                            selected = selectedExternalId == extId,
-                            focusable = focusable,
-                            horizontalPad = pillHorizontalPad,
-                            compact = true,
-                            requester = if (selectedExternalId == extId) barFocus else null,
-                            onClick = { onSelectExternal(extId) },
-                            onFocused = { focused ->
-                                if (focused) {
-                                    com.aiotvlauncher.data.plugin.FeaturePluginManager.prewarmPlugin(navCtx, extId)
-                                    if (TopNavPrefs.focusSwitch && selectedExternalId != extId) onSelectExternal(extId)
-                                }
-                            },
-                        )
+                    items(allItems, key = { item ->
+                        when (item) {
+                            is NavBarItem.Core -> "core_${item.tab.name}"
+                            is NavBarItem.Ext -> "ext_${item.id}"
+                        }
+                    }) { item ->
+                        when (item) {
+                            is NavBarItem.Core -> {
+                                val tab = item.tab
+                                TabPill(
+                                    label = tab.label,
+                                    selected = selectedExternalId == null && tab == selected,
+                                    focusable = focusable,
+                                    horizontalPad = pillHorizontalPad,
+                                    compact = true,
+                                    requester = if (selectedExternalId == null && tab == selected) barFocus else null,
+                                    onClick = { onSelect(tab) },
+                                    onFocused = { focused ->
+                                        if (focused && TopNavPrefs.focusSwitch && (selectedExternalId != null || tab != selected)) onSelect(tab)
+                                    },
+                                )
+                            }
+                            is NavBarItem.Ext -> {
+                                TabPill(
+                                    label = item.label,
+                                    selected = selectedExternalId == item.id,
+                                    focusable = focusable,
+                                    horizontalPad = pillHorizontalPad,
+                                    compact = true,
+                                    requester = if (selectedExternalId == item.id) barFocus else null,
+                                    onClick = { onSelectExternal(item.id) },
+                                    onFocused = { focused ->
+                                        if (focused) {
+                                            com.aiotvlauncher.data.plugin.FeaturePluginManager.prewarmPlugin(navCtx, item.id)
+                                            if (TopNavPrefs.focusSwitch && selectedExternalId != item.id) onSelectExternal(item.id)
+                                        }
+                                    },
+                                )
+                            }
+                        }
                     }
                 }
             } else {
