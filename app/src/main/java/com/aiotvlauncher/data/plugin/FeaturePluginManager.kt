@@ -229,6 +229,38 @@ object FeaturePluginManager {
     fun hasEnabledPlugin(pluginId: String): Boolean =
         externalPlugins.any { it.manifest.id == pluginId && it.enabled && it.loadError == null }
 
+    /**
+     * 检查插件是否已安装（不要求在顶栏显示）：
+     * 适用于 `official.asr` 等后台能力型插件，用户可隐藏顶栏 Tab 但依然在播放器中使用离线语音字幕。
+     */
+    fun hasInstalledPlugin(pluginId: String): Boolean =
+        externalPlugins.any { it.manifest.id == pluginId && it.loadError == null }
+
+    /**
+     * 同步按需加载并返回指定已安装插件的 ClassLoader（含 `.so` 原生库路径），
+     * 供宿主后台能力模块（如离线语音字幕）无耦合调用插件引擎。
+     */
+    fun loadPluginClassLoaderSync(context: Context, pluginId: String): Result<ClassLoader> {
+        synchronized(instances) { pluginClassLoaders[pluginId] }?.let { return Result.success(it) }
+        val app = context.applicationContext
+        if (externalPlugins.isEmpty()) {
+            runCatching { scanExternalPlugins(app) }
+        }
+        val entry = externalPlugins.firstOrNull { it.manifest.id == pluginId && it.loadError == null }
+            ?: return Result.failure(IllegalStateException("未安装插件 $pluginId"))
+        val file = File(entry.filePath)
+        if (!file.isFile) {
+            return Result.failure(IllegalStateException("插件文件不存在：${file.name}"))
+        }
+        return runCatching {
+            val inst = instantiatePlugin(app, file, entry.manifest)
+            synchronized(instances) {
+                instances[pluginId] = inst
+                pluginClassLoaders[pluginId]
+            } ?: error("插件 $pluginId 类加载器初始化失败")
+        }
+    }
+
     fun pluginTabLabel(pluginId: String): String =
         externalPlugins.firstOrNull { it.manifest.id == pluginId }?.manifest?.tabLabel ?: pluginId
 

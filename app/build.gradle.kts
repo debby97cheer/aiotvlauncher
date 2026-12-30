@@ -17,8 +17,8 @@ plugins {
  * 「包名是 5.7.19、文件名是 5.7.18」这种对不上的情况。
  * 之所以保留 ABI 后缀：一次构建出三个 ABI 包，同名会把前一个覆盖掉。
  */
-val appVersionName = "1.3.26"
-val appVersionCode = 63
+val appVersionName = "1.3.27"
+val appVersionCode = 64
 
 android {
     namespace = "com.aiotvlauncher"
@@ -134,9 +134,7 @@ android {
 }
 
 dependencies {
-    // sherpa-onnx：离线语音识别（实时语音字幕）。JitPack 发布，含各 ABI 的 ONNX Runtime so。
-    // 只在 setRepo 里对 k2-fsa 组开放 JitPack；不内置模型，语言包由用户在设置页下载。
-    implementation("com.github.k2-fsa:sherpa-onnx:v1.12.29")
+    // 离线语音字幕（sherpa-onnx）已剥离为独立功能插件 official.asr，按需安装，主壳不再内置 9.4MB ONNX 运行库。
 
     implementation(platform("androidx.compose:compose-bom:2025.11.01"))
     implementation("androidx.compose.ui:ui")
@@ -196,13 +194,7 @@ dependencies {
     // 媒体会话：音乐 Tab 的后台播放与通知栏控制必需
     implementation("androidx.media3:media3-session:1.4.1")
 
-    // 红果短剧官方形态的 Kotlin SDK（openhongguo，Apache-2.0）。
-    // 它是 Go 核心 + gomobile 绑定，AAR 里带 4 个 ABI 的 .so（各约 7.5–8 MB）。
-    // 用 abiFilters 只留 TV 上真实存在的两种，避免把 x86 也打进包。
-    // 0.2.0 自带「播放接口自动换设备（deviceResets）+ 并发去重」；0.1.0 完全没有。
-    // 因此工程层撤销自写的「命中 ANONYMOUS_LIMITED 就 resetDevice() 重试」，
-    // 外层再换只会和 SDK 抢同一份设备档案、把档案清成半写状态。
-    implementation("io.github.beilunyang:openhongguo:0.4.1")
+    // 红果旧桥接（openhongguo:0.4.1，含 2.8MB libgojni.so）已剥离，红果短剧统一由独立功能插件 official.hongguo 提供。
 
     // ── Legado 书源引擎（P3）──
     // jsoup：CSS 选择器 + DOM。书源规则里 @css: 和 Default 规则都靠它。

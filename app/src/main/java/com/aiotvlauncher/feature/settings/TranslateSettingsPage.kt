@@ -59,6 +59,22 @@ fun TranslateSettingsPage() {
 
         Spacer(Modifier.height(12.dp))
         SectionLabel("语音识别引擎与语言包")
+        val asrPluginInstalled = com.aiotvlauncher.data.plugin.FeaturePluginManager.hasInstalledPlugin(
+            com.aiotvlauncher.data.asr.LiveSpeechRecognizer.ASR_PLUGIN_ID,
+        )
+        SettingRow(
+            "离线语音字幕插件",
+            if (asrPluginInstalled) "已安装 · 就绪" else "未安装（使用本地离线字幕需安装插件）",
+        ) {
+            result = if (asrPluginInstalled) {
+                "离线语音字幕插件（official.asr）已就绪；即使在导航栏隐藏「语音」Tab 也可正常使用。"
+            } else {
+                "提示：本地离线语音字幕内核已独立为插件以大幅精简安装包，请前往「设置 → 界面与桌面 → 功能插件」安装「离线语音字幕」插件；云端语音识别免插件可直接用。"
+            }
+        }
+        if (!asrPluginInstalled) {
+            Caption("提醒：使用本地离线语音字幕前，请先到「设置 → 界面与桌面 → 功能插件」安装「离线语音字幕」插件（云端模式免插件可直接用）。")
+        }
         val lang = prefs.language
         val cloudAsrCfg = prefs.effectiveCloudAsrConfig()
         val ready = AsrModelCatalog.isReady(context, lang.code).also { readyTick }
