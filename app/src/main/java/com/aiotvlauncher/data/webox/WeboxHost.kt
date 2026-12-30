@@ -135,6 +135,21 @@ object WeboxHost {
             .readTimeout(20, TimeUnit.SECONDS)
             .followRedirects(true)
             .cookieJar(cookieJar)
+            .apply {
+                // 第三方影视/WeBox 野站普遍存在自签证书、过期证书或中间证书链不全（如荐片 Chain validation failed），
+                // 脚本出站客户端统一启用宽容 TLS 信任，避免证书校验拦截正常片源。
+                runCatching {
+                    val trustAll = object : javax.net.ssl.X509TrustManager {
+                        override fun checkClientTrusted(chain: Array<java.security.cert.X509Certificate>, authType: String) = Unit
+                        override fun checkServerTrusted(chain: Array<java.security.cert.X509Certificate>, authType: String) = Unit
+                        override fun getAcceptedIssuers(): Array<java.security.cert.X509Certificate> = emptyArray()
+                    }
+                    val sc = javax.net.ssl.SSLContext.getInstance("TLS")
+                    sc.init(null, arrayOf<javax.net.ssl.TrustManager>(trustAll), java.security.SecureRandom())
+                    sslSocketFactory(sc.socketFactory, trustAll)
+                    hostnameVerifier { _, _ -> true }
+                }
+            }
             // 优先 IPv4。
             // 这台机器（以及不少电视盒子）有 IPv6 地址但没有可用的 IPv6 出口：
             // 站点同时给出 A 与 AAAA 时，OkHttp 默认按解析顺序先连 IPv6，

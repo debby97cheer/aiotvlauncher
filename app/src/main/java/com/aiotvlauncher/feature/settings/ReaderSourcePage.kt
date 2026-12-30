@@ -99,6 +99,12 @@ internal fun ReaderSourcePage() {
         }
     }
 
+    LaunchedEffect(Unit) {
+        kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+            runCatching { com.aiotvlauncher.data.reader.ReaderSettings.init(context) }
+            runCatching { ReaderHub.init(context) }
+        }
+    }
     LaunchedEffect(ReaderHub.activeKey) { result = null }
 
     val active = ReaderHub.active

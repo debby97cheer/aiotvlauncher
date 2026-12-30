@@ -54,6 +54,11 @@ import androidx.compose.foundation.lazy.items
 internal fun DramaSourcePage() {
     val context = androidx.compose.ui.platform.LocalContext.current
     val scope = rememberCoroutineScope()
+    LaunchedEffect(Unit) {
+        kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+            runCatching { DramaHub.init(context) }
+        }
+    }
 
     // 站源注册表：可增删多条，当前条目决定下面的编辑区
     val active = DramaHub.active

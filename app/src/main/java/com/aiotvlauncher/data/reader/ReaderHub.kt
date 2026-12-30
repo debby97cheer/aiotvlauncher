@@ -291,11 +291,18 @@ object ReaderHub {
      */
     fun sourceBar(): List<Entry> = sources.filter { it.ready && it.inSourceBar }
 
-    /** 当前源。永远非 null。 */
+    /** 当前源。永远非 null（即使懒初始化尚未完成也安全兜底，绝不抛 NoSuchElementException）。 */
     val active: Entry
         get() = sources.firstOrNull { it.key == activeKey }
             ?: sourceBar().firstOrNull()
-            ?: sources.first()
+            ?: sources.firstOrNull()
+            ?: Entry(
+                key = "txt:empty",
+                name = "未配置书源",
+                kind = MediaKind.NOVEL,
+                location = "",
+                origin = Origin.TXT,
+            )
 
     /** 按 key 造实例；配不完整返回 null。 */
     fun source(key: String = activeKey): ReaderSource? {
