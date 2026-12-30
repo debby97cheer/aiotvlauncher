@@ -1,27 +1,27 @@
 {
-    "versionName":  "1.3.32",
-    "versionCode":  69,
-    "tag":  "v1.3.32",
-    "publishedAt":  "2026-12-30T15:51:31+08:00",
-    "changelog":  "v1.3.32 更新说明：\n1. 新增本机第三方代理实时自动感知（NetProxy 默认升级为智能「自动识别」模式）：通过系统网络回调实时识别第三方 VPN/TUN 透明代理（Clash/Mihomo/v2rayNG 等）、系统 HTTP 代理及本机 7890/7897/10808/10809 等常见入站端口，关闭代理软件后自动摘除恢复直连；\n2. WeBox 脚本源出站客户端自动联动全局代理（未单独配置脚本代理时自动跟随全局识别结果）；\n3. 设置 → 网络与刮削顶部新增「本机代理自动识别」实时状态行与点击重检功能。",
+    "versionName":  "1.3.33",
+    "versionCode":  70,
+    "tag":  "v1.3.33",
+    "publishedAt":  "2026-12-30T16:29:48+08:00",
+    "changelog":  "v1.3.33 紧急修复：\n1. 彻底根治 WeBox 脚本源「内置 cheerio / crypto-js 读取失败」：修复盒子管家等外置插件导源时反射调用 WeboxStore.init(pluginCtx) 覆盖宿主 AssetManager 上下文的问题，WeboxHost 现自动剥离插件 ContextWrapper 始终锁定宿主 assets。",
     "apks":  {
                  "arm64-v8a":  {
-                                   "file":  "app_v1.3.32_arm64-v8a.apk",
-                                   "url":  "https://github.com/debby97cheer/aiotvlauncher/releases/download/v1.3.32/app_v1.3.32_arm64-v8a.apk",
-                                   "size":  21723911,
-                                   "sha256":  "37b95d669d75c0ce925de89001f04551359e8f4cf0d7754451db40c7672616bd"
+                                   "file":  "app_v1.3.33_arm64-v8a.apk",
+                                   "url":  "https://github.com/debby97cheer/aiotvlauncher/releases/download/v1.3.33/app_v1.3.33_arm64-v8a.apk",
+                                   "size":  21724578,
+                                   "sha256":  "e6aa70075073042f5aba789c7d160c0458f631a669c558263c332ee6a2a85c65"
                                },
                  "armeabi-v7a":  {
-                                     "file":  "app_v1.3.32_armeabi-v7a.apk",
-                                     "url":  "https://github.com/debby97cheer/aiotvlauncher/releases/download/v1.3.32/app_v1.3.32_armeabi-v7a.apk",
-                                     "size":  21672751,
-                                     "sha256":  "e156d5e6bbc6c67ba1385fa228776fecc7395b987de93a998317c0ff4b7a5686"
+                                     "file":  "app_v1.3.33_armeabi-v7a.apk",
+                                     "url":  "https://github.com/debby97cheer/aiotvlauncher/releases/download/v1.3.33/app_v1.3.33_armeabi-v7a.apk",
+                                     "size":  21673417,
+                                     "sha256":  "e3fa22ebd4578f628c2dba2b6d3b8627eaef5f042067d9142ab941f6d66caa31"
                                  },
                  "universal":  {
-                                   "file":  "app_v1.3.32_universal.apk",
-                                   "url":  "https://github.com/debby97cheer/aiotvlauncher/releases/download/v1.3.32/app_v1.3.32_universal.apk",
-                                   "size":  22046380,
-                                   "sha256":  "d52bc336ea0c6930c93712066589c02b2e7019ee160e1ec3ca64c2a466732bb6"
+                                   "file":  "app_v1.3.33_universal.apk",
+                                   "url":  "https://github.com/debby97cheer/aiotvlauncher/releases/download/v1.3.33/app_v1.3.33_universal.apk",
+                                   "size":  22047050,
+                                   "sha256":  "66c25068b0ac21be5932e7227eac12bb52b63fb62ac02f97af87f781e99740ea"
                                }
              }
 }
