@@ -1,27 +1,27 @@
 {
-    "versionName":  "1.3.23",
-    "versionCode":  60,
-    "tag":  "v1.3.23",
-    "publishedAt":  "2026-12-30T09:45:49+08:00",
-    "changelog":  "### v1.3.23 更新说明\n- 极致冷启动优化（插件真·按需懒加载）：启动扫描仅读取插件清单（~70ms 完成），不再冷启动一次性 DexClassLoader 全部插件（含 28MB KTV），彻底根除 N1 等 2GB 低配设备冷启动慢、顶栏插件迟迟不出以及 ANR/OOM 闪退\n- 点击进入任意插件 Tab 时才在后台 IO 线程按需加载该单个插件，已加载过的插件 0ms 秒开\n- 将 MainActivity 主线程中的 ExtensionLoader / ExtensionStore 磁盘初始化迁移至后台 IO 线程，并去除重复的 TlsCompat 初始化，进一步缩短首帧时间",
+    "versionName":  "1.3.24",
+    "versionCode":  61,
+    "tag":  "v1.3.24",
+    "publishedAt":  "2026-12-30T10:46:31+08:00",
+    "changelog":  "v1.3.24 更新说明：\n1. 扩展插件支持遥控器主页键两段式返回：在插件子页/全屏浮层按主页键先退回插件主页，在插件主页再按主页键回到「应用」桌面；\n2. 同步修复资源库插件（official.ltx v1.0.4）在线更新失败（aiotv-plugin.json 语法错误）。",
     "apks":  {
                  "arm64-v8a":  {
-                                   "file":  "app_v1.3.23_arm64-v8a.apk",
-                                   "url":  "https://github.com/debby97cheer/aiotvlauncher/releases/download/v1.3.23/app_v1.3.23_arm64-v8a.apk",
-                                   "size":  36509953,
-                                   "sha256":  "f29a7511feb2aad478aa0f586b2084a61caabddf212b9ea00c57359e42f5dcbd"
+                                   "file":  "app_v1.3.24_arm64-v8a.apk",
+                                   "url":  "https://github.com/debby97cheer/aiotvlauncher/releases/download/v1.3.24/app_v1.3.24_arm64-v8a.apk",
+                                   "size":  36510117,
+                                   "sha256":  "4f3f1f6900ff2248955e4868e5fa807d120fdf3af7548ee61b19d2e057efe244"
                                },
                  "armeabi-v7a":  {
-                                     "file":  "app_v1.3.23_armeabi-v7a.apk",
-                                     "url":  "https://github.com/debby97cheer/aiotvlauncher/releases/download/v1.3.23/app_v1.3.23_armeabi-v7a.apk",
-                                     "size":  35870889,
-                                     "sha256":  "65a896b68c9ceff28a6f111a769d05a9272e89ff20e1a8438900189ef6694bbd"
+                                     "file":  "app_v1.3.24_armeabi-v7a.apk",
+                                     "url":  "https://github.com/debby97cheer/aiotvlauncher/releases/download/v1.3.24/app_v1.3.24_armeabi-v7a.apk",
+                                     "size":  35871048,
+                                     "sha256":  "0faad319edc11f1514a398b9c0086bf004b60bf8ab7b6ae93a1d4dbe1ac99fe4"
                                  },
                  "universal":  {
-                                   "file":  "app_v1.3.23_universal.apk",
-                                   "url":  "https://github.com/debby97cheer/aiotvlauncher/releases/download/v1.3.23/app_v1.3.23_universal.apk",
-                                   "size":  48731214,
-                                   "sha256":  "7d8c83c074b389a877eb9a7a32a06d225edfcb74717ba590d3fdc7aaee1d51d9"
+                                   "file":  "app_v1.3.24_universal.apk",
+                                   "url":  "https://github.com/debby97cheer/aiotvlauncher/releases/download/v1.3.24/app_v1.3.24_universal.apk",
+                                   "size":  48731374,
+                                   "sha256":  "e781b17a4e5da85ddef97a80e5990f9c69f602bfcd33f08f37a66a2d6f5fe8ad"
                                }
              }
 }
