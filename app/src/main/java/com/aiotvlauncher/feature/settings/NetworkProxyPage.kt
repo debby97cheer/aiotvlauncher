@@ -63,9 +63,26 @@ internal fun NetworkProxyPage() {
     } ?: "无（直连）"
 
     Column(Modifier.fillMaxWidth()) {
+        SectionLabel("本机代理自动识别")
+        SettingRow(
+            label = "当前识别状态",
+            value = NetProxy.detectedSummary,
+            onClick = {
+                NetProxy.recheckNow()
+                settle++
+            },
+        )
+        Text(
+            "点击上方可立即重新探测；开启或关闭第三方代理 App（Clash / Mihomo / v2rayNG 等）时桌面也会自动实时感知。",
+            color = Palette.TextMuted,
+            fontSize = 11.sp,
+            lineHeight = 16.sp,
+        )
+        Spacer(Modifier.height(14.dp))
+
         SectionLabel("代理模式")
         Text(
-            "默认直连。只有你在这里明确选择「自动」或「手动指定」时，应用才会把请求交给代理。",
+            "默认「自动识别」：检测到系统代理、VPN 透明代理或本机常见代理端口时自动生效，关闭代理软件后自动恢复直连。",
             color = Palette.TextMuted,
             fontSize = 12.sp,
             lineHeight = 18.sp,

@@ -552,7 +552,7 @@ private fun WeboxScriptSection() {
     Caption("脚本目录：${webox.dirLabel()}（点下方行切换启停，支持扫码上传）")
     SettingRow(
         label = "脚本出站代理",
-        value = webox.proxy().ifBlank { "直连（点此设置，被墙的源需挂代理）" },
+        value = webox.proxy().ifBlank { "自动跟随全局（${com.aiotvlauncher.data.net.NetProxy.detectedSummary}）" },
         onClick = { weboxProxyDialog = true },
     )
     SettingRow(

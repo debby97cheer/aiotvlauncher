@@ -128,8 +128,14 @@ object WeboxHost {
 
     /** 内存 HLS 分片代理复用同一个客户端，出站代理/DNS/Cookie 配置才不会两套。 */
     internal fun client(): OkHttpClient {
-        val proxyRaw = runCatching { WeboxStore.proxy() }.getOrDefault("").trim()
-        httpCache?.let { (key, c) -> if (key == proxyRaw) return c }
+        val manualProxy = runCatching { WeboxStore.proxy() }.getOrDefault("").trim()
+        val globalProxy = if (manualProxy.isBlank()) {
+            runCatching { com.aiotvlauncher.data.net.NetProxy.current() }.getOrNull()
+        } else null
+        val globalKey = (globalProxy?.address() as? java.net.InetSocketAddress)
+            ?.let { "${it.hostString}:${it.port}" }.orEmpty()
+        val cacheKey = if (manualProxy.isNotBlank()) "m:$manualProxy" else "g:$globalKey"
+        httpCache?.let { (key, c) -> if (key == cacheKey) return c }
         val builder = OkHttpClient.Builder()
             .connectTimeout(15, TimeUnit.SECONDS)
             .readTimeout(20, TimeUnit.SECONDS)
@@ -160,16 +166,19 @@ object WeboxHost {
                     okhttp3.Dns.SYSTEM.lookup(hostname)
                         .sortedBy { if (it.address.size == 4) 0 else 1 }
             })
-        if (proxyRaw.isNotBlank()) {
-            val host = proxyRaw.substringBeforeLast(':', proxyRaw).ifBlank { "127.0.0.1" }
-            val port = proxyRaw.substringAfterLast(':', "7890").toIntOrNull() ?: 7890
+        if (manualProxy.isNotBlank()) {
+            val host = manualProxy.substringBeforeLast(':', manualProxy).ifBlank { "127.0.0.1" }
+            val port = manualProxy.substringAfterLast(':', "7890").toIntOrNull() ?: 7890
             builder.proxy(
                 java.net.Proxy(java.net.Proxy.Type.HTTP, java.net.InetSocketAddress(host, port)),
             )
-            Log.i(TAG, "脚本 HTTP 走代理 $host:$port")
+            Log.i(TAG, "脚本 HTTP 走手动代理 $host:$port")
+        } else if (globalProxy != null) {
+            builder.proxy(globalProxy)
+            Log.i(TAG, "脚本 HTTP 自动跟随全局代理 $globalKey")
         }
         val built = builder.build()
-        httpCache = proxyRaw to built
+        httpCache = cacheKey to built
         return built
     }
 

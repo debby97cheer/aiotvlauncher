@@ -1,7 +1,14 @@
 package com.aiotvlauncher.data.net
 
 import android.content.Context
+import android.net.ConnectivityManager
+import android.net.Network
+import android.net.NetworkCapabilities
+import android.os.Build
 import android.provider.Settings
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import okhttp3.OkHttpClient
 import java.io.IOException
 import java.net.InetSocketAddress
@@ -34,14 +41,13 @@ object NetProxy {
      * 所有请求（含国内采集站、海报、播放）一起失败，且用户完全不知道发生了什么。
      */
     enum class Mode(val label: String, val hint: String) {
-        DIRECT(
-            "直连（默认）",
-            "所有请求都不经过代理。国内源、采集站、直播都可正常用；访问墙外源会超时。",
-        ),
         AUTO(
-            "自动",
-            "先看系统代理，再看下面填的地址，最后探测本机常见端口（7890/7891/1080…）。" +
-                "适合「代理软件开着就想自动生效」。",
+            "自动识别（推荐·默认）",
+            "实时感知第三方代理软件（Clash/Mihomo/v2rayNG 等 VPN 透明代理、系统 HTTP 代理或本机 7890/7897/10808 等端口）；代理关闭后自动恢复直连。",
+        ),
+        DIRECT(
+            "强制直连",
+            "不主动挂 HTTP 代理（系统级 VPN 透明代理仍按代理软件自身分流规则生效）。",
         ),
         MANUAL(
             "手动指定",
@@ -53,17 +59,23 @@ object NetProxy {
     private const val KEY_MODE = "proxy_mode"
     private const val KEY_MANUAL = "manual_proxy"
 
-    /** 当前模式。只有 [loadMode] / [setMode] 会改它。 */
+    /** 当前模式。默认 AUTO（自动识别本机第三方代理）。 */
     @Volatile
-    var mode: Mode = Mode.DIRECT
+    var mode: Mode = Mode.AUTO
+        private set
+
+    /** 实时可观察的本机代理识别结果（供设置页与 WeBox 等界面实时展示）。 */
+    var detectedVpn by mutableStateOf(false)
+        private set
+    var detectedSummary by mutableStateOf("正在检测本机代理…")
         private set
 
     fun loadMode(context: Context) {
         val raw = runCatching {
             context.applicationContext.getSharedPreferences(PREF, Context.MODE_PRIVATE)
-                .getString(KEY_MODE, Mode.DIRECT.name)
+                .getString(KEY_MODE, Mode.AUTO.name)
         }.getOrNull()
-        mode = runCatching { Mode.valueOf(raw ?: Mode.DIRECT.name) }.getOrDefault(Mode.DIRECT)
+        mode = runCatching { Mode.valueOf(raw ?: Mode.AUTO.name) }.getOrDefault(Mode.AUTO)
     }
 
     /** 切换模式：立即清缓存、重装全局选择器，不需要重启 App。 */
@@ -118,11 +130,13 @@ object NetProxy {
      * 不写回用户配置，也不碰 TMDB 专用代理语义；用户一旦手填就永远优先手填值。
      */
     private val LOCAL_CANDIDATES = listOf(
-        "127.0.0.1:7890", "127.0.0.1:7891", "127.0.0.1:7892",
-        "127.0.0.1:1080", "127.0.0.1:10809", "127.0.0.1:2080",
-        "127.0.0.1:8787", "127.0.0.1:9090", "10.0.2.2:7890",
+        "127.0.0.1:7890", "127.0.0.1:7897", "127.0.0.1:7891", "127.0.0.1:7892",
+        "127.0.0.1:10808", "127.0.0.1:10809", "127.0.0.1:1080",
+        "127.0.0.1:2080", "127.0.0.1:2081", "127.0.0.1:8787", "127.0.0.1:9090", "10.0.2.2:7890",
     )
-    private const val PROBE_INTERVAL_MS = 60_000L
+    private const val PROBE_INTERVAL_MS = 30_000L
+    @Volatile
+    private var netCallbackRegistered = false
 
     /** 自动发现到的本机代理（只存内存，不落盘、不改用户设置）。 */
     @Volatile
@@ -179,15 +193,87 @@ object NetProxy {
 
     fun init(context: Context) {
         appContext = context.applicationContext
-        // 模式必须在任何请求之前读回来：默认直连，用户改成自动/手动才走代理
         loadMode(context)
-        // 先记下系统原本的选择器：之后代理关掉时要还原，不能把我们的装回去。
         if (systemDefault == null) {
             systemDefault = runCatching { ProxySelector.getDefault() }.getOrNull()
         }
+        registerNetworkWatcher(context.applicationContext)
         cachedAt = 0L
-        // 启动就把代理装到全局（JVM 属性 + ProxySelector），见 installGlobal 的说明。
         current()
+        refreshDetectionSummary()
+    }
+
+    /** 监听系统网络/VPN 切换：用户开启或关闭第三方代理 App 时毫秒级自动感知。 */
+    private fun registerNetworkWatcher(ctx: Context) {
+        if (netCallbackRegistered || Build.VERSION.SDK_INT < Build.VERSION_CODES.N) return
+        val cm = runCatching {
+            ctx.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
+        }.getOrNull() ?: return
+        runCatching {
+            cm.registerDefaultNetworkCallback(object : ConnectivityManager.NetworkCallback() {
+                override fun onAvailable(network: Network) = onNetworkChanged()
+                override fun onLost(network: Network) = onNetworkChanged()
+                override fun onCapabilitiesChanged(network: Network, caps: NetworkCapabilities) = onNetworkChanged()
+            })
+            netCallbackRegistered = true
+        }
+    }
+
+    private fun onNetworkChanged() {
+        autoProxy = null
+        lastProbeAt = 0L
+        invalidate()
+        Thread({
+            detectLocal()
+            refreshDetectionSummary()
+        }, "netproxy-netchange").apply { isDaemon = true }.start()
+    }
+
+    /** 供设置页「立即重新检测」按钮调用。 */
+    fun recheckNow() {
+        autoProxy = null
+        lastProbeAt = 0L
+        invalidate()
+        Thread({
+            detectLocal()
+            current()
+            refreshDetectionSummary()
+        }, "netproxy-recheck").apply { isDaemon = true }.start()
+    }
+
+    fun refreshDetectionSummary() {
+        val ctx = appContext ?: return
+        val vpn = hasActiveVpn()
+        detectedVpn = vpn
+        val sys = readSystemHttpProxy(ctx)
+        val appMan = appProxySetting()
+        val local = autoProxy.orEmpty()
+        detectedSummary = when {
+            forceDirect -> "排障强制直连"
+            mode == Mode.MANUAL && appMan.isNotBlank() -> "手动指定代理 $appMan"
+            sys.isNotBlank() -> if (vpn) "已识别第三方 VPN + 系统代理 $sys" else "已识别系统代理 $sys"
+            vpn -> if (local.isNotBlank()) "已识别第三方 VPN 透明代理（本机端口 $local）" else "已识别第三方 VPN 透明代理（按代理软件规则分流）"
+            local.isNotBlank() -> "已自动识别本机代理端口 $local"
+            appMan.isNotBlank() && mode == Mode.AUTO -> "使用已配置代理 $appMan"
+            else -> "未检测到第三方代理（直连）"
+        }
+    }
+
+    private fun readSystemHttpProxy(ctx: Context): String {
+        val global = runCatching {
+            Settings.Global.getString(ctx.contentResolver, Settings.Global.HTTP_PROXY)
+        }.getOrNull()?.trim().orEmpty()
+        if (parseProxy(global) != null) return global
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+            val cm = runCatching {
+                ctx.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
+            }.getOrNull()
+            val dp = runCatching { cm?.defaultProxy }.getOrNull()
+            val host = dp?.host?.trim().orEmpty()
+            val port = dp?.port ?: -1
+            if (host.isNotBlank() && port in 1..65535) return "$host:$port"
+        }
+        return ""
     }
 
     fun invalidate() {
@@ -225,24 +311,24 @@ object NetProxy {
         val now = System.currentTimeMillis()
         if (now - cachedAt < TTL_MS) return cached
         val ctx = appContext ?: return null
-        val system = runCatching {
-            Settings.Global.getString(ctx.contentResolver, Settings.Global.HTTP_PROXY)
-        }.getOrNull()?.trim().orEmpty()
+        val system = readSystemHttpProxy(ctx)
 
-        // 5.7.18：默认直连。
-        //
-        // 之前「系统没代理、用户没手填」时会自动去探 127.0.0.1:7890 并挂上 ——
-        // 那是为了在模拟器里跑通墙外源的临时手段，放到真机上就是「用户什么都没配，
-        // App 却自己把全部请求塞进本机代理」，代理软件没开/节点挂了时整机断网，
-        // 而界面上完全看不出来。现在改成显式三档（设置 → 网络 → 代理模式），
-        // 默认 DIRECT，只有用户自己选了 AUTO/MANUAL 才碰代理。
         val proxy: Proxy? = when (mode) {
             Mode.DIRECT -> null
             Mode.MANUAL -> parseProxy(appProxySetting())
             Mode.AUTO -> {
-                val manual = parseProxy(system) ?: parseProxy(appProxySetting())
-                if (manual == null) maybeProbeAsync()
-                manual ?: parseProxy(autoProxy.orEmpty())
+                val explicit = parseProxy(system) ?: parseProxy(appProxySetting())
+                if (explicit != null) {
+                    explicit
+                } else if (hasActiveVpn()) {
+                    // 已开启第三方 VPN / TUN 透明代理（Clash/Mihomo/v2rayNG 等）：
+                    // 流量已由系统 tun0 接管并按代理软件规则分流，不再强套 HTTP 代理避免双重绕路。
+                    detectedVpn = true
+                    null
+                } else {
+                    maybeProbeAsync()
+                    parseProxy(autoProxy.orEmpty())
+                }
             }
         }
         cached = proxy
@@ -276,18 +362,33 @@ object NetProxy {
         }
     }
 
-    /** 探活一次本机代理口；成功后清缓存，让下一个请求立刻用上新代理。 */
+    /** 探活一次本机代理口；若先前发现的端口已关闭则自动摘除恢复直连。 */
     fun detectLocal() {
-        // 只有「自动」模式才允许探测本机口；直连/手动都不该偷偷改出网路径
-        if (mode != Mode.AUTO) return
-        if (forceDirect || autoProxy != null || hasManualProxy()) return
+        val ctx = appContext
+        if (ctx != null) detectedVpn = hasActiveVpn()
+        if (mode != Mode.AUTO || forceDirect) {
+            refreshDetectionSummary()
+            return
+        }
+        // 已缓存的本地端口若已关停（代理软件退出），立刻清掉恢复直连
+        val curAuto = autoProxy
+        if (curAuto != null && !probeConnect(curAuto)) {
+            autoProxy = null
+            invalidate()
+            com.aiotvlauncher.data.diag.LogFacade.i(TAG, "本机代理 $curAuto 已停止，自动恢复直连")
+        }
+        if (autoProxy != null || hasManualProxy()) {
+            refreshDetectionSummary()
+            return
+        }
         for (c in LOCAL_CANDIDATES) {
             if (!probeConnect(c)) continue
             autoProxy = c
             invalidate()
-            com.aiotvlauncher.data.diag.LogFacade.i(TAG, "自动发现本机代理：$c（系统/手填代理为空时兜底）")
-            return
+            com.aiotvlauncher.data.diag.LogFacade.i(TAG, "自动发现本机代理：$c")
+            break
         }
+        refreshDetectionSummary()
     }
 
     /** 系统或用户已经指定了代理时，不需要再做本机兜底探测。 */
