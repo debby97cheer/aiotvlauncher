@@ -113,12 +113,13 @@ internal fun SourcesPage() {
                     Spacer(Modifier.height(3.dp))
                     Text(
                         when {
-                            sub.error != null -> "拉取失败 · 点此删除"
+                            sub.error != null && sub.sites > 0 -> "旧缓存 ${sub.sites} 站 · ${sub.error.substringBefore('：').take(16)} · 点此删除"
+                            sub.error != null -> "${sub.error.substringBefore('：').take(18)} · 点此删除"
                             else -> "${sub.sites} 个站点 · 点此删除"
                         },
                         color = if (sub.error != null) Color(0xFFFF9C9C) else Palette.TextMuted,
                         fontSize = 11.sp,
-                        maxLines = 1,
+                        maxLines = 2,
                         overflow = TextOverflow.Ellipsis,
                     )
                 }
@@ -212,6 +213,9 @@ internal fun ProvidersPage() {
     var result by remember { mutableStateOf<String?>(null) }
     var testing by remember { mutableStateOf(false) }
     val config = TvBoxStore.config
+
+    WeboxScriptSection()
+    Spacer(Modifier.height(20.dp))
 
     SectionLabel("Stremio 插件")
     if (ProviderHub.stremioAddons.isEmpty()) {
@@ -520,8 +524,6 @@ internal fun ProvidersPage() {
         )
         null -> Unit
     }
-
-    WeboxScriptSection()
 }
 
 @Composable
@@ -546,7 +548,6 @@ private fun WeboxScriptSection() {
     LaunchedEffect(Unit) {
         if (weboxList.isEmpty()) withContext(Dispatchers.IO) { webox.scan() }
     }
-    Spacer(Modifier.height(18.dp))
     SectionLabel("脚本源（WeBox）")
     Caption("脚本目录：${webox.dirLabel()}（点下方行切换启停，支持扫码上传）")
     SettingRow(

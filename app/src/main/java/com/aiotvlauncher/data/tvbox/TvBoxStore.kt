@@ -205,7 +205,7 @@ object TvBoxStore {
         error = null
         val sub = Sub(target, labelOf(target), fileNameFor(target))
         return try {
-            val text = withContext(Dispatchers.IO) { Http.getText(target) }
+            val text = withContext(Dispatchers.IO) { fetchSubText(target) }
             val parsed = TvBoxConfigParser.parse(text)
             withContext(Dispatchers.IO) { File(context.filesDir, sub.file).writeText(text) }
             subs = subs + sub.copy(sites = parsed.sites.size, error = null)
@@ -287,11 +287,11 @@ object TvBoxStore {
         val updated = ArrayList<Sub>()
         for (sub in subs) {
             val result = runCatching {
-                val text = withContext(Dispatchers.IO) { Http.getText(sub.url) }
+                val text = withContext(Dispatchers.IO) { fetchSubText(sub.url) }
                 val parsed = TvBoxConfigParser.parse(text)
                 withContext(Dispatchers.IO) { File(context.filesDir, sub.file).writeText(text) }
                 sub.copy(sites = parsed.sites.size, error = null)
-            }.getOrElse { sub.copy(error = it.message ?: "刷新失败") }
+            }.getOrElse { sub.copy(error = subErrorMessage(sub.url, (it as? Exception) ?: Exception(it.message, it))) }
             if (result.error == null) anyOk = true
             updated += result
         }
@@ -301,6 +301,31 @@ object TvBoxStore {
         loading = false
         if (!anyOk) error = "所有订阅都刷新失败"
         return anyOk
+    }
+
+    /**
+     * 拉取订阅文本：对 GitHub / raw.githubusercontent.com 链接在直连失败时自动回退国内加速镜像，
+     * 避免国内网络下 GitHub 社区仓直接报拉取失败。
+     */
+    private suspend fun fetchSubText(url: String): String {
+        val isGithub = url.startsWith("https://raw.githubusercontent.com/", true) ||
+            url.startsWith("https://github.com/", true)
+        if (!isGithub) return Http.getText(url)
+        val candidates = listOf(
+            url,
+            "https://gh-proxy.com/$url",
+            "https://ghfast.top/$url",
+        )
+        var lastErr: Throwable? = null
+        for (u in candidates) {
+            try {
+                val text = Http.getText(u)
+                if (text.isNotBlank()) return text
+            } catch (t: Throwable) {
+                lastErr = t
+            }
+        }
+        throw lastErr ?: IllegalStateException("GitHub 订阅拉取失败")
     }
 
     /** 兼容旧调用点：等价于「刷新全部订阅」。 */
