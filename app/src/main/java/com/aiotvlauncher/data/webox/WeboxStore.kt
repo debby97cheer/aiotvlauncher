@@ -199,8 +199,33 @@ object WeboxStore {
     /** 可用（解析成功且未被停用）的脚本。 */
     fun active(): List<WeboxScript> = scripts.filter { enabled(it) }
 
-    fun delete(script: WeboxScript): Boolean =
-        runCatching { script.file.delete() }.getOrDefault(false)
+    fun delete(script: WeboxScript): Boolean {
+        val deleted = runCatching { !script.file.exists() || script.file.delete() }.getOrDefault(false)
+        if (deleted) {
+            app?.let { ctx ->
+                if (script.id.isNotBlank()) {
+                    val ids = disabledIds().toMutableSet()
+                    if (ids.remove(script.id)) {
+                        ctx.getSharedPreferences(PREF, Context.MODE_PRIVATE).edit()
+                            .putStringSet(K_DISABLED, ids).apply()
+                    }
+                }
+            }
+            scripts = scripts.filterNot { it.file.absolutePath == script.file.absolutePath }
+        }
+        return deleted
+    }
+
+    /** 一键清空目录下全部 WeBox 脚本文件并刷新列表。 */
+    fun clearAll(): Int {
+        var count = 0
+        scripts.forEach { s ->
+            if (runCatching { s.file.delete() }.getOrDefault(false)) count++
+        }
+        app?.getSharedPreferences(PREF, Context.MODE_PRIVATE)?.edit()?.remove(K_DISABLED)?.apply()
+        scripts = emptyList()
+        return count
+    }
 
     // ───────────────────── 脚本级设置 / 持久化 store ─────────────────────
 

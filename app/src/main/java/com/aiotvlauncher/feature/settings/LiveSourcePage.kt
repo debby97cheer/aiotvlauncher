@@ -1,5 +1,8 @@
 package com.aiotvlauncher.feature.settings
 
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.draw.clip
+
 import androidx.compose.foundation.background
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
@@ -136,48 +139,51 @@ internal fun CustomLiveSourcesSection(
             color = Palette.TextSecondary,
             fontSize = 12.sp,
         )
-        Spacer(Modifier.height(4.dp))
-        customList.forEach { item ->
-            Row(
-                modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
-                verticalAlignment = Alignment.CenterVertically,
+        Spacer(Modifier.height(6.dp))
+        ThreeColGrid(customList) { item ->
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(Palette.Glass)
+                    .padding(horizontal = 12.dp, vertical = 10.dp),
             ) {
-                Column(Modifier.weight(1f)) {
-                    Text(
-                        item.name,
-                        color = Palette.TextPrimary,
-                        fontSize = 13.sp,
-                        fontWeight = FontWeight.Medium,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                    Text(
-                        item.url,
-                        color = Palette.TextMuted,
-                        fontSize = 10.sp,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                    Text(
-                        "User-Agent：${item.userAgent.ifBlank { "默认" }}",
-                        color = if (item.userAgent.isNotBlank()) Palette.Accent else Palette.TextMuted,
-                        fontSize = 10.sp,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
-                Spacer(Modifier.width(8.dp))
-                SmallButton("编辑") {
-                    editingOriginalUrl = item.url
-                    draftName = item.name
-                    draftUrl = item.url
-                    draftUa = item.userAgent
-                    editorOpen = true
-                }
-                Spacer(Modifier.width(6.dp))
-                SmallButton("删除") {
-                    ProviderHub.removeCustomLive(context, item.url)
-                    onNotice("已删除自定义源「${item.name}」")
+                Text(
+                    item.name,
+                    color = Palette.TextPrimary,
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.Medium,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Spacer(Modifier.height(2.dp))
+                Text(
+                    item.url,
+                    color = Palette.TextMuted,
+                    fontSize = 10.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Text(
+                    "UA：${item.userAgent.ifBlank { "默认" }}",
+                    color = if (item.userAgent.isNotBlank()) Palette.Accent else Palette.TextMuted,
+                    fontSize = 10.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Spacer(Modifier.height(8.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    SmallButton("编辑") {
+                        editingOriginalUrl = item.url
+                        draftName = item.name
+                        draftUrl = item.url
+                        draftUa = item.userAgent
+                        editorOpen = true
+                    }
+                    SmallButton("删除") {
+                        ProviderHub.removeCustomLive(context, item.url)
+                        onNotice("已删除自定义源「${item.name}」")
+                    }
                 }
             }
         }

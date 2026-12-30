@@ -90,33 +90,31 @@ internal fun DramaSourcePage() {
     SectionLabel("短剧站源")
     Spacer(Modifier.height(6.dp))
 
-    // 站源列表：用 LazyRow 容纳红果 + 22 套 quange-lab-dist 源，遥控器焦点左右顺滑滚动
-    LazyRow(
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-        contentPadding = androidx.compose.foundation.layout.PaddingValues(end = 8.dp),
-    ) {
-        items(DramaHub.visibleSources, key = { it.id }) { entry ->
-            val selected = entry.id == active.id
-            FocusableTile(
-                corner = 16.dp,
-                focusedScale = 1.04f,
-                baseColor = if (selected) Palette.TextPrimary else Color(0x14FFFFFF),
-                focusedColor = if (selected) Palette.TextPrimary else Color(0x26FFFFFF),
-                borderColor = Color.Transparent,
-                focusedBorderColor = Palette.FocusGreen,
-                onClick = {
-                    DramaHub.setActive(context, entry.id)
-                    testResult = "已切换到「${entry.name}」"
-                },
-            ) {
-                Text(
-                    entry.name,
-                    color = if (selected) Palette.Ink else Palette.TextSecondary,
-                    fontSize = 13.sp,
-                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
-                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
-                )
-            }
+    // 站源列表：三列网格紧凑展示全部已添加短剧源，遥控器上下左右直达
+    ThreeColGrid(DramaHub.visibleSources) { entry ->
+        val selected = entry.id == active.id
+        FocusableTile(
+            modifier = Modifier.fillMaxWidth(),
+            corner = 12.dp,
+            focusedScale = 1.02f,
+            baseColor = if (selected) Color(0x3322C55E) else Color(0x14FFFFFF),
+            focusedColor = Palette.FocusGreenSoft,
+            borderColor = if (selected) Palette.FocusGreen else Color.Transparent,
+            focusedBorderColor = Palette.FocusGreen,
+            onClick = {
+                DramaHub.setActive(context, entry.id)
+                testResult = "已切换到「${entry.name}」"
+            },
+        ) {
+            Text(
+                if (selected) "✓ ${entry.name}" else entry.name,
+                color = if (selected) Palette.FocusGreen else Palette.TextPrimary,
+                fontSize = 13.sp,
+                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                maxLines = 1,
+                overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp),
+            )
         }
     }
     Spacer(Modifier.height(10.dp))

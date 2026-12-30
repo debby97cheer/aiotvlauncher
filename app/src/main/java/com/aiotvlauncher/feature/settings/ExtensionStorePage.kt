@@ -133,58 +133,55 @@ fun ExtensionStorePage() {
         Caption("暂未添加任何扩展仓库。点击「＋ 添加仓库」可粘贴单条或多行仓库地址（也兼容盒子管家批量导入）。")
     } else {
         Spacer(Modifier.height(10.dp))
-        Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            customRepos.forEach { repoUrl ->
-                val st = ExtensionStore.customRepoStatus[repoUrl]
-                val testing = repoUrl in ExtensionStore.testingCustomRepos
-                val label = ExtensionStore.inferRepoLabel(repoUrl)
-                Row(
-                    Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(12.dp))
-                        .background(Palette.Glass)
-                        .border(1.dp, Color(0x14FFFFFF), RoundedCornerShape(12.dp))
-                        .padding(horizontal = 14.dp, vertical = 10.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Column(Modifier.weight(1f)) {
-                        Text(
-                            label,
-                            color = Palette.TextPrimary,
-                            fontSize = 14.sp,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                        Text(
-                            repoUrl.substringAfter("://").take(68),
-                            color = Palette.TextMuted,
-                            fontSize = 11.sp,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                        Text(
-                            when {
-                                testing -> "测试与拉取索引中…"
-                                st == null -> "未测试 · 点右侧「测试」拉取该仓库"
-                                st.ok -> "✓ ${st.count} 条 · ${st.ms} ms · ${st.message}"
-                                else -> "✗ ${st.message}"
-                            },
-                            color = when {
-                                testing -> Palette.Accent
-                                st == null -> Palette.TextMuted
-                                st.ok -> Palette.Accent
-                                else -> Color(0xFFFF9C9C)
-                            },
-                            fontSize = 11.5.sp,
-                            maxLines = 2,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                    }
-                    Spacer(Modifier.width(8.dp))
+        ThreeColGrid(customRepos) { repoUrl ->
+            val st = ExtensionStore.customRepoStatus[repoUrl]
+            val testing = repoUrl in ExtensionStore.testingCustomRepos
+            val label = ExtensionStore.inferRepoLabel(repoUrl)
+            Column(
+                Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(Palette.Glass)
+                    .border(1.dp, Color(0x14FFFFFF), RoundedCornerShape(12.dp))
+                    .padding(horizontal = 12.dp, vertical = 10.dp),
+            ) {
+                Text(
+                    label,
+                    color = Palette.TextPrimary,
+                    fontSize = 13.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Text(
+                    repoUrl.substringAfter("://").take(42),
+                    color = Palette.TextMuted,
+                    fontSize = 10.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Spacer(Modifier.height(2.dp))
+                Text(
+                    when {
+                        testing -> "测试与拉取索引中…"
+                        st == null -> "未测试 · 点下方测试"
+                        st.ok -> "✓ ${st.count} 条 · ${st.ms} ms"
+                        else -> "✗ ${st.message}"
+                    },
+                    color = when {
+                        testing -> Palette.Accent
+                        st == null -> Palette.TextMuted
+                        st.ok -> Palette.Accent
+                        else -> Color(0xFFFF9C9C)
+                    },
+                    fontSize = 11.sp,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Spacer(Modifier.height(8.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     SmallButton(if (testing) "…" else "测试", enabled = !testing) {
                         scope.launch { ExtensionStore.testCustomRepo(context, repoUrl) }
                     }
-                    Spacer(Modifier.width(6.dp))
                     SmallButton("删除") {
                         ExtensionStore.removeCustomRepo(context, repoUrl)
                     }
@@ -263,51 +260,48 @@ fun ExtensionStorePage() {
     if (installedEntries.isEmpty()) {
         Caption("暂未安装任何扩展插件。可在下方列表中按需安装，或点击上方「安装 APK 扩展」手动导入。")
     } else {
-        Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            installedEntries.forEach { item ->
-                val testing = item.key in ExtensionStore.testingInstalled
-                val st = ExtensionStore.installedTestStatus[item.key]
-                Row(
-                    Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(12.dp))
-                        .background(Palette.Glass)
-                        .border(1.dp, Color(0x14FFFFFF), RoundedCornerShape(12.dp))
-                        .padding(horizontal = 14.dp, vertical = 10.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Column(Modifier.weight(1f)) {
-                        Text(
-                            item.name,
-                            color = Palette.TextPrimary,
-                            fontSize = 14.sp,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                        Text(
-                            when {
-                                testing -> "${item.kindLabel} · 正在测试接口连通性…"
-                                st == null -> "${item.kindLabel} · 未测试"
-                                st.ok -> "✓ ${st.message} · ${st.ms} ms · ${item.kindLabel}"
-                                else -> "✗ ${st.message} · ${item.kindLabel}"
-                            },
-                            color = when {
-                                testing -> Palette.Accent
-                                st?.ok == true -> Palette.FocusGreen
-                                st?.ok == false -> Color(0xFFFF9C9C)
-                                else -> Palette.TextMuted
-                            },
-                            fontSize = 11.sp,
-                            lineHeight = 15.sp,
-                            maxLines = 2,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                    }
-                    Spacer(Modifier.width(10.dp))
-                    SmallButton(if (testing) "测试中…" else "测试", enabled = !testing) {
+        ThreeColGrid(installedEntries) { item ->
+            val testing = item.key in ExtensionStore.testingInstalled
+            val st = ExtensionStore.installedTestStatus[item.key]
+            Column(
+                Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(Palette.Glass)
+                    .border(1.dp, Color(0x14FFFFFF), RoundedCornerShape(12.dp))
+                    .padding(horizontal = 12.dp, vertical = 10.dp),
+            ) {
+                Text(
+                    item.name,
+                    color = Palette.TextPrimary,
+                    fontSize = 13.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Spacer(Modifier.height(2.dp))
+                Text(
+                    when {
+                        testing -> "${item.kindLabel} · 测试中…"
+                        st == null -> "${item.kindLabel} · 未测试"
+                        st.ok -> "✓ ${st.message} · ${st.ms} ms"
+                        else -> "✗ ${st.message}"
+                    },
+                    color = when {
+                        testing -> Palette.Accent
+                        st?.ok == true -> Palette.FocusGreen
+                        st?.ok == false -> Color(0xFFFF9C9C)
+                        else -> Palette.TextMuted
+                    },
+                    fontSize = 11.sp,
+                    lineHeight = 14.sp,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Spacer(Modifier.height(8.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    SmallButton(if (testing) "…" else "测试", enabled = !testing) {
                         scope.launch { ExtensionStore.testInstalled(context, item.key, item.isZangetsu) }
                     }
-                    Spacer(Modifier.width(8.dp))
                     SmallButton("移除", enabled = !testing) {
                         ExtensionStore.removeByKey(context, item.key, item.name, item.isZangetsu)
                     }
@@ -386,69 +380,60 @@ fun ExtensionStorePage() {
         )
     }
 
-    // 只渲染当前页（最多 PAGE_SIZE 行）；行本身不进焦点树，焦点落在按钮上。
-    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        pageItems.forEach { p ->
-            val installed = p.key in ExtensionStore.installedAll
-            Row(
-                Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(12.dp))
-                    .background(Palette.Glass)
-                    .border(1.dp, Color(0x14FFFFFF), RoundedCornerShape(12.dp))
-                    .padding(horizontal = 14.dp, vertical = 10.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Column(Modifier.weight(1f)) {
-                    Text(
-                        buildString {
-                            append(p.name)
-                            if (p.version > 1) append("  v${p.version}")
-                            if (p.nsfw) append("  · NSFW")
-                        },
-                        color = Palette.TextPrimary,
-                        fontSize = 14.sp,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                    Text(
-                        listOfNotNull(
-                            p.repoName?.let { "来源 · $it" },
-                            p.description.takeIf { it.isNotBlank() },
-                            p.tvTypes.takeIf { it.isNotBlank() },
-                            p.authors.takeIf { it.isNotBlank() }?.let { "by $it" },
-                        ).joinToString(" · ").ifBlank { p.url.substringAfter("://").take(60) },
-                        color = Palette.TextMuted,
-                        fontSize = 11.sp,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
-                Spacer(Modifier.width(12.dp))
-                // ── 每行**恒定**是同一个可聚焦按钮，只改文案 / 颜色 / 使能 ──────────
-                // 以前这里按状态切组件（安装中 → Text、仅索引 → Text、否则按钮）：
-                // 点「安装」的瞬间按钮被换成一段 Text，焦点目标从组合树里消失，
-                // 系统就把焦点甩到最近的邻居上——用户实测跳到过「关于与赞助」和搜索放大镜。
-                // 现在四种状态共用同一个 SmallButton 节点，焦点不移位。
-                val installing = ExtensionStore.busy == p.key
-                val label = when {
-                    installing -> "安装中…"
-                    installed -> "移除"
-                    !p.installable -> "仅索引"
-                    else -> "安装"
-                }
-                SmallButton(label, enabled = !installing && (installed || p.installable)) {
-                    when {
-                        installed -> {
-                            if (p.ext == "js") {
-                                com.aiotvlauncher.data.zangetsu.ZangetsuStore.remove(context, p.key)
-                                ExtensionStore.notice = "已移除 ${p.name}"
-                            } else {
-                                ExtensionStore.remove(context, p)
-                            }
+    // 只渲染当前页（最多 PAGE_SIZE 条），按三列网格紧凑展示，焦点落在每卡恒定按钮上。
+    ThreeColGrid(pageItems) { p ->
+        val installed = p.key in ExtensionStore.installedAll
+        Column(
+            Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(12.dp))
+                .background(Palette.Glass)
+                .border(1.dp, Color(0x14FFFFFF), RoundedCornerShape(12.dp))
+                .padding(horizontal = 12.dp, vertical = 10.dp),
+        ) {
+            Text(
+                buildString {
+                    append(p.name)
+                    if (p.version > 1) append("  v${p.version}")
+                    if (p.nsfw) append(" · NSFW")
+                },
+                color = Palette.TextPrimary,
+                fontSize = 13.sp,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Spacer(Modifier.height(2.dp))
+            Text(
+                listOfNotNull(
+                    p.repoName?.let { "来源 · $it" },
+                    p.description.takeIf { it.isNotBlank() },
+                    p.tvTypes.takeIf { it.isNotBlank() },
+                    p.authors.takeIf { it.isNotBlank() }?.let { "by $it" },
+                ).joinToString(" · ").ifBlank { p.url.substringAfter("://").take(42) },
+                color = Palette.TextMuted,
+                fontSize = 10.5.sp,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Spacer(Modifier.height(8.dp))
+            val installing = ExtensionStore.busy == p.key
+            val label = when {
+                installing -> "安装中…"
+                installed -> "移除"
+                !p.installable -> "仅索引"
+                else -> "安装"
+            }
+            SmallButton(label, enabled = !installing && (installed || p.installable)) {
+                when {
+                    installed -> {
+                        if (p.ext == "js") {
+                            com.aiotvlauncher.data.zangetsu.ZangetsuStore.remove(context, p.key)
+                            ExtensionStore.notice = "已移除 ${p.name}"
+                        } else {
+                            ExtensionStore.remove(context, p)
                         }
-                        p.installable -> scope.launch { ExtensionStore.install(context, p) }
                     }
+                    p.installable -> scope.launch { ExtensionStore.install(context, p) }
                 }
             }
         }

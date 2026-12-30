@@ -158,3 +158,41 @@ internal fun Caption(text: String) {
         modifier = Modifier.padding(top = 8.dp).fillMaxWidth().widthIn(max = 820.dp),
     )
 }
+
+/**
+ * 设置页通用三列卡片网格：
+ * - 大屏/电视端按 3 列紧凑展示（每行等宽，尾行自动补齐占位保持卡片对齐），大幅减少遥控器上下翻页；
+ * - 手机/窄屏自动回落为 1 列避免挤压截断。
+ */
+@Composable
+internal fun <T> ThreeColGrid(
+    items: List<T>,
+    columns: Int = if (com.aiotvlauncher.ui.theme.Metrics.compact()) 1 else 3,
+    horizontalGap: androidx.compose.ui.unit.Dp = 8.dp,
+    verticalGap: androidx.compose.ui.unit.Dp = 8.dp,
+    itemContent: @Composable (T) -> Unit,
+) {
+    if (items.isEmpty()) return
+    val cols = columns.coerceAtLeast(1)
+    Column(
+        modifier = Modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(verticalGap),
+    ) {
+        items.chunked(cols).forEach { rowItems ->
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(horizontalGap),
+                verticalAlignment = Alignment.Top,
+            ) {
+                rowItems.forEach { item ->
+                    Box(Modifier.weight(1f)) {
+                        itemContent(item)
+                    }
+                }
+                repeat(cols - rowItems.size) {
+                    Spacer(Modifier.weight(1f))
+                }
+            }
+        }
+    }
+}

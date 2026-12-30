@@ -475,121 +475,122 @@ private fun ImportedList(
     val imported = ReaderHub.sources.filter {
         it.origin == ReaderHub.Origin.LEGADO && (unlocked || !ReaderHub.isFactorySource(it))
     }
-    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        imported.forEach { e ->
-            val book = ReaderHub.legadoSources[e.key]
-            val probe = probes[e.key]
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                FocusableTile(
-                    modifier = Modifier.weight(1f),
-                    corner = 12.dp,
-                    focusedScale = 1.01f,
-                    baseColor = Color(0x12FFFFFF),
-                    focusedColor = Color(0x26FFFFFF),
-                    borderColor = Color.Transparent,
-                    focusedBorderColor = Palette.FocusGreen,
-                    onClick = { expanded = if (expanded == e.key) null else e.key },
-                ) {
-                    Column(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 9.dp)) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
+    ThreeColGrid(imported) { e ->
+        val book = ReaderHub.legadoSources[e.key]
+        val probe = probes[e.key]
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(12.dp))
+                .background(Color(0x12FFFFFF))
+                .padding(horizontal = 12.dp, vertical = 10.dp),
+        ) {
+            FocusableTile(
+                modifier = Modifier.fillMaxWidth(),
+                corner = 8.dp,
+                focusedScale = 1.0f,
+                baseColor = Color.Transparent,
+                focusedColor = Color(0x1FFFFFFF),
+                borderColor = Color.Transparent,
+                focusedBorderColor = Palette.FocusGreen,
+                onClick = { expanded = if (expanded == e.key) null else e.key },
+            ) {
+                Column(Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 3.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(
+                            e.name,
+                            color = Palette.TextPrimary,
+                            fontSize = 13.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f),
+                        )
+                        if (probe != null) {
                             Text(
-                                e.name,
-                                color = Palette.TextPrimary,
-                                fontSize = 13.sp,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.weight(1f),
+                                when {
+                                    probe.readable -> "可读 ✓ ${probe.tocCount}章"
+                                    probe.searchOk -> "部分可用"
+                                    else -> "不可用"
+                                },
+                                color = when {
+                                    probe.readable -> Color(0xFF7FD08A)
+                                    probe.searchOk -> Palette.Warm
+                                    else -> Color(0xFFE06C6C)
+                                },
+                                fontSize = 10.sp,
                             )
-                            // 自检的结果直接标在这里：用户不用点进去就知道能不能读
-                            if (probe != null) {
-                                Text(
-                                    when {
-                                        probe.readable -> "可读 ✓  ${probe.tocCount} 章"
-                                        probe.searchOk -> "部分可用"
-                                        else -> "不可用"
-                                    },
-                                    color = when {
-                                        probe.readable -> Color(0xFF7FD08A)
-                                        probe.searchOk -> Palette.Warm
-                                        else -> Color(0xFFE06C6C)
-                                    },
-                                    fontSize = 10.sp,
-                                )
-                            } else {
-                                Text(
-                                    buildString {
-                                        append(if (e.kind == MediaKind.COMIC) "漫画" else "小说")
-                                        if (book != null && !book.enabled) append(" · 已禁用")
-                                        if (book != null && !book.canSearch) append(" · 无搜索")
-                                    },
-                                    color = Palette.TextMuted,
-                                    fontSize = 10.sp,
-                                )
-                            }
-                        }
-                        if (expanded == e.key) {
-                            val limits = book?.let {
-                                runCatching { LegadoReaderSource(it).limitations() }.getOrDefault(emptyList())
-                            }.orEmpty()
+                        } else {
                             Text(
-                                "地址：${e.location}",
+                                buildString {
+                                    append(if (e.kind == MediaKind.COMIC) "漫画" else "小说")
+                                    if (book != null && !book.enabled) append(" · 禁用")
+                                },
                                 color = Palette.TextMuted,
                                 fontSize = 10.sp,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.padding(top = 4.dp),
                             )
-                            if (limits.isNotEmpty()) {
-                                Text(
-                                    "限制：${limits.joinToString("；")}",
-                                    color = Palette.Warm,
-                                    fontSize = 10.sp,
-                                    modifier = Modifier.padding(top = 3.dp),
-                                )
+                        }
+                    }
+                    if (expanded == e.key) {
+                        val limits = book?.let {
+                            runCatching { LegadoReaderSource(it).limitations() }.getOrDefault(emptyList())
+                        }.orEmpty()
+                        Text(
+                            "地址：${e.location}",
+                            color = Palette.TextMuted,
+                            fontSize = 10.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.padding(top = 4.dp),
+                        )
+                        if (limits.isNotEmpty()) {
+                            Text(
+                                "限制：${limits.joinToString("；")}",
+                                color = Palette.Warm,
+                                fontSize = 10.sp,
+                                modifier = Modifier.padding(top = 3.dp),
+                            )
+                        }
+                        probe?.let { p ->
+                            val steps = buildList {
+                                add("搜索" + if (p.searchOk) "✓${p.searchCount}" else "✗")
+                                add("详情" + if (p.detailOk) "✓" else "✗")
+                                add("目录" + if (p.tocOk) "✓${p.tocCount}" else "✗")
+                                add("正文" + if (p.contentOk) "✓" else "✗")
                             }
-                            probe?.let { p ->
-                                val steps = buildList {
-                                    add("搜索" + if (p.searchOk) "✓${p.searchCount}" else "✗")
-                                    add("详情" + if (p.detailOk) "✓" else "✗")
-                                    add("目录" + if (p.tocOk) "✓${p.tocCount}" else "✗")
-                                    add("正文" + if (p.contentOk) "✓" else "✗")
-                                }
+                            Text(
+                                "检测：${steps.joinToString(" ")}",
+                                color = if (p.readable) Color(0xFF7FD08A) else Palette.Warm,
+                                fontSize = 10.sp,
+                                modifier = Modifier.padding(top = 3.dp),
+                            )
+                            p.firstFailure?.let {
                                 Text(
-                                    "自检：${steps.joinToString("  ")}",
-                                    color = if (p.readable) Color(0xFF7FD08A) else Palette.Warm,
+                                    "卡在：$it",
+                                    color = Color(0xFFE06C6C),
                                     fontSize = 10.sp,
-                                    modifier = Modifier.padding(top = 3.dp),
+                                    modifier = Modifier.padding(top = 2.dp),
                                 )
-                                p.firstFailure?.let {
-                                    Text(
-                                        "卡在：$it",
-                                        color = Color(0xFFE06C6C),
-                                        fontSize = 10.sp,
-                                        modifier = Modifier.padding(top = 2.dp),
-                                    )
-                                }
                             }
                         }
                     }
                 }
-                Spacer(Modifier.width(8.dp))
+            }
+            Spacer(Modifier.height(6.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
                 SmallButton("启用") { onPick(e.key) }
                 if (book != null) {
-                    Spacer(Modifier.width(6.dp))
                     SmallButton(if (book.enabled) "禁用" else "恢复") {
                         ReaderHub.setEnabled(ctx, e.key, !book.enabled)
                     }
                 }
-                Spacer(Modifier.width(6.dp))
-                SmallButton(if (probing == e.key) "检测中" else "自检") {
-                    // 串行自检：同时打多个源的网络会让电视上的请求互相拖慢
+                SmallButton(if (probing == e.key) "…" else "检测") {
                     if (probing == null) {
                         val src = ReaderHub.source(e.key)
                         if (src is LegadoReaderSource) {
                             probing = e.key
                             scope.launch {
                                 val p = runCatching { LegadoSelfCheck.probe(src) }.getOrDefault(
-                                    LegadoSelfCheck.Probe(firstFailure = "自检异常")
+                                    LegadoSelfCheck.Probe(firstFailure = "检测异常")
                                 )
                                 probes = probes + (e.key to p)
                                 probing = null
@@ -597,8 +598,7 @@ private fun ImportedList(
                         }
                     }
                 }
-                Spacer(Modifier.width(6.dp))
-                SmallButton("删除") { onRemove(e.key) }
+                SmallButton("删") { onRemove(e.key) }
             }
         }
     }

@@ -87,19 +87,44 @@ internal fun SourcesPage() {
             onClick = { SubscribeHub.open() },
         )
     } else {
-        subs.forEach { sub ->
-            SettingRow(
-                label = sub.label,
-                value = when {
-                    sub.error != null -> "拉取失败 · 点此删除"
-                    else -> "${sub.sites} 个站点 · 点此删除"
-                },
+        ThreeColGrid(subs) { sub ->
+            FocusableTile(
+                modifier = Modifier.fillMaxWidth(),
+                corner = 12.dp,
+                focusedScale = 1.01f,
+                baseColor = Palette.Glass,
+                focusedColor = Palette.FocusGreenSoft,
+                borderColor = Color(0x14FFFFFF),
+                focusedBorderColor = Palette.FocusGreen,
                 onClick = {
                     TvBoxStore.removeSubscription(context, sub.url)
                     result = "已删除订阅「${sub.label}」"
                 },
-            )
+            ) {
+                Column(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp)) {
+                    Text(
+                        sub.label,
+                        color = Palette.TextPrimary,
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.Medium,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    Spacer(Modifier.height(3.dp))
+                    Text(
+                        when {
+                            sub.error != null -> "拉取失败 · 点此删除"
+                            else -> "${sub.sites} 个站点 · 点此删除"
+                        },
+                        color = if (sub.error != null) Color(0xFFFF9C9C) else Palette.TextMuted,
+                        fontSize = 11.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
         }
+        Spacer(Modifier.height(6.dp))
         SettingRow(
             label = "合并结果",
             value = "${config?.sites?.size ?: 0} 个站点（去重后）",
@@ -539,20 +564,54 @@ private fun WeboxScriptSection() {
     if (weboxList.isEmpty()) {
         SettingRow("未发现脚本", webox.lastError ?: "点下面「扫描目录」")
     } else {
-        weboxList.forEach { s ->
+        Spacer(Modifier.height(6.dp))
+        ThreeColGrid(weboxList) { s ->
+            val enabled = webox.enabled(s)
             val testResult = weboxTestResults[s.id]
-            SettingRow(
-                label = (if (webox.enabled(s)) "✓ " else "○ ") + s.name,
-                value = if (testResult != null) "${s.summary}  |  $testResult" else s.summary,
-                onClick = {
-                    if (s.ok) {
-                        webox.setEnabled(s, !webox.enabled(s))
-                        weboxMsg = if (webox.enabled(s)) "已启用「${s.name}」" else "已停用「${s.name}」"
-                    } else {
-                        weboxMsg = "「${s.name}」：${s.error}"
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(Palette.Glass)
+                    .padding(horizontal = 12.dp, vertical = 10.dp),
+            ) {
+                Text(
+                    (if (enabled) "✓ " else "○ ") + s.name,
+                    color = if (enabled) Palette.TextPrimary else Palette.TextMuted,
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Spacer(Modifier.height(3.dp))
+                Text(
+                    if (testResult != null) "${s.summary} · $testResult" else s.summary,
+                    color = when {
+                        !s.ok -> Color(0xFFFF9C9C)
+                        testResult?.startsWith("✓") == true -> Palette.FocusGreen
+                        testResult?.startsWith("✗") == true -> Color(0xFFFF9C9C)
+                        else -> Palette.TextMuted
+                    },
+                    fontSize = 11.sp,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Spacer(Modifier.height(8.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    SmallButton(if (enabled) "停用" else "启用") {
+                        if (s.ok) {
+                            webox.setEnabled(s, !enabled)
+                            weboxMsg = if (!enabled) "已启用「${s.name}」" else "已停用「${s.name}」"
+                        } else {
+                            weboxMsg = "「${s.name}」：${s.error}"
+                        }
                     }
-                },
-            )
+                    SmallButton("删除") {
+                        val ok = webox.delete(s)
+                        weboxMsg = if (ok) "已删除脚本「${s.name}」" else "删除失败：${s.file.name}"
+                    }
+                }
+            }
         }
     }
     // 结果放在按钮**上方**：按钮在页面最底部，文字放它下面就永远被裁在屏幕外。
@@ -624,6 +683,15 @@ private fun WeboxScriptSection() {
             } else {
                 val u = upload.start(context)
                 weboxMsg = if (u != null) "手机扫码打开：$u" else upload.lastResult
+            }
+        }
+        if (weboxList.isNotEmpty()) {
+            Spacer(Modifier.width(10.dp))
+            SmallButton("清空全部") {
+                if (weboxBusy) return@SmallButton
+                val n = webox.clearAll()
+                weboxTestResults = emptyMap()
+                weboxMsg = "已清空全部 WeBox 脚本（共删除 $n 个文件）"
             }
         }
     }
