@@ -193,7 +193,30 @@ object WeboxHost {
     private var cryptoCache: String? = null
 
     fun init(context: android.content.Context) {
-        appCtx = context.applicationContext
+        // 剥离外置插件的 ContextWrapper，始终持有真正包含 assets/webox/cheerio.js 的宿主 ApplicationContext；
+        // 绝不允许 plugin-boxmanager 等插件反射调用 WeboxStore.init(pluginCtx) 时把宿主 appCtx 覆盖掉！
+        val resolved = resolveHostContext(context)
+        if (appCtx == null || hasWeboxAssets(resolved)) {
+            appCtx = resolved
+        }
+    }
+
+    private fun hasWeboxAssets(ctx: android.content.Context): Boolean = runCatching {
+        ctx.assets.open("webox/cheerio.js").use { true }
+    }.getOrDefault(false)
+
+    private fun resolveHostContext(ctx: android.content.Context): android.content.Context {
+        if (hasWeboxAssets(ctx)) return ctx.applicationContext.takeIf { hasWeboxAssets(it) } ?: ctx
+        var cur: android.content.Context? = ctx
+        var guard = 0
+        while (cur is android.content.ContextWrapper && guard < 8) {
+            cur = cur.baseContext
+            guard++
+            if (cur != null && hasWeboxAssets(cur)) {
+                return cur.applicationContext.takeIf { hasWeboxAssets(it) } ?: cur
+            }
+        }
+        return ctx.applicationContext
     }
 
     /** 给 [WeboxMediaProxy] 起本地服务用（只取 applicationContext，不持有 Activity）。 */

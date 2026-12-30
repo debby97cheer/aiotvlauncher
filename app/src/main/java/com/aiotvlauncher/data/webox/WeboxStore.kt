@@ -51,13 +51,22 @@ object WeboxStore {
         private set
 
     fun init(context: Context) {
-        app = context.applicationContext
-        // 脚本源自己保证 JS 引擎可用：QuickJsBridge 原本只在 UI 外壳里 init，
-        // 走 adb 自检（--es webox test）或后台调用时还没初始化，会白跑一次。
-        // 这个 init 只是存 applicationContext，幂等且无开销。
-        com.aiotvlauncher.data.js.QuickJsBridge.init(context)
-        // 宿主要读内置的 cheerio / crypto-js（assets），同样只是存 context。
-        WeboxHost.init(context)
+        // 避免外置插件反射传入 pluginCtx 覆盖宿主 ApplicationContext
+        if (app == null) {
+            var base: Context = context
+            var guard = 0
+            while (base is android.content.ContextWrapper &&
+                base.applicationContext === base &&
+                guard < 6
+            ) {
+                base = base.baseContext ?: break
+                guard++
+            }
+            app = base.applicationContext
+        }
+        val hostCtx = app ?: context.applicationContext
+        com.aiotvlauncher.data.js.QuickJsBridge.init(hostCtx)
+        WeboxHost.init(hostCtx)
         // 冷启动在后台做两件事：首次把内置脚本释放到脚本目录，再扫一次。
         // 影视页「源设置」直接读 scripts 构造源列表，不能等用户先进设置页才出现。
         Thread({

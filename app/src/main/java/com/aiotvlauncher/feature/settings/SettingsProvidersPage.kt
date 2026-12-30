@@ -546,6 +546,7 @@ private fun WeboxScriptSection() {
         onDispose { upload.stop() }
     }
     LaunchedEffect(Unit) {
+        com.aiotvlauncher.data.webox.WeboxHost.init(context)
         if (weboxList.isEmpty()) withContext(Dispatchers.IO) { webox.scan() }
     }
     SectionLabel("脚本源（WeBox）")
