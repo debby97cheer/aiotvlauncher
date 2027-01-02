@@ -1,27 +1,27 @@
 {
-    "versionName":  "1.3.39",
-    "versionCode":  76,
-    "tag":  "v1.3.39",
-    "publishedAt":  "2027-01-02T19:28:45+08:00",
-    "changelog":  "### v1.3.39\n- 根治创维等开启无障碍/语音服务电视加载红果等 Compose 外置插件时触发 Resources\\ (#0x7f1100c9) 闪退的问题：为插件 Resources 新增 PluginFallbackResources 自动回退宿主资源\n- 优化「最近一次崩溃」弹窗：新增遥控器 ↑↓ 方向键/翻页键实时滚动、「▲ 上翻 / ▼ 下翻」按钮与滚动进度百分比显示",
+    "versionName":  "1.3.40",
+    "versionCode":  77,
+    "tag":  "v1.3.40",
+    "publishedAt":  "2027-01-02T21:13:14+08:00",
+    "changelog":  "### v1.3.40 扩展插件多任务高速下载引擎\n- 支持多插件同时并发下载与安装，不再单线程阻塞；有多个可更新插件时支持「全部更新(N)」一键并发更新\n- 新增暂停 / 继续（基于 HTTP Range 断点续传，保留 .part 进度不重下）与即时取消（中断连接并清理临时文件）\n- 扩充 7 条国内镜像与直连候选通道，支持下载中实时测速、连续低速（\u003c 40 KB/s）自动切镜续传，以及手动一键「换源」",
     "apks":  {
                  "arm64-v8a":  {
-                                   "file":  "app_v1.3.39_arm64-v8a.apk",
-                                   "url":  "https://github.com/debby97cheer/aiotvlauncher/releases/download/v1.3.39/app_v1.3.39_arm64-v8a.apk",
-                                   "size":  21762685,
-                                   "sha256":  "89b5c951c933e9f32dc1bb57959b8655910294cde440430237000c978159bb83"
+                                   "file":  "app_v1.3.40_arm64-v8a.apk",
+                                   "url":  "https://github.com/debby97cheer/aiotvlauncher/releases/download/v1.3.40/app_v1.3.40_arm64-v8a.apk",
+                                   "size":  21776962,
+                                   "sha256":  "2bca74cc2c65bd278a8845130e7ca2e8451f50708e9da2496be2dd04b756efbd"
                                },
                  "armeabi-v7a":  {
-                                     "file":  "app_v1.3.39_armeabi-v7a.apk",
-                                     "url":  "https://github.com/debby97cheer/aiotvlauncher/releases/download/v1.3.39/app_v1.3.39_armeabi-v7a.apk",
-                                     "size":  21711529,
-                                     "sha256":  "007ea031cdb8544df5acdfe6f568c1caddc427ddd46684bb1c4530242d8cdebd"
+                                     "file":  "app_v1.3.40_armeabi-v7a.apk",
+                                     "url":  "https://github.com/debby97cheer/aiotvlauncher/releases/download/v1.3.40/app_v1.3.40_armeabi-v7a.apk",
+                                     "size":  21725806,
+                                     "sha256":  "21c613d2bf27b0c7ddaf2fc375bbdb9a80ebc57e4c9afd90913f1c87a8a69911"
                                  },
                  "universal":  {
-                                   "file":  "app_v1.3.39_universal.apk",
-                                   "url":  "https://github.com/debby97cheer/aiotvlauncher/releases/download/v1.3.39/app_v1.3.39_universal.apk",
-                                   "size":  22085150,
-                                   "sha256":  "c128a641d7d8d00475d405bd1405f4a5050f23bc19a0935954ee71525b1830a2"
+                                   "file":  "app_v1.3.40_universal.apk",
+                                   "url":  "https://github.com/debby97cheer/aiotvlauncher/releases/download/v1.3.40/app_v1.3.40_universal.apk",
+                                   "size":  22099431,
+                                   "sha256":  "7e4f70cd8ea17ec5ef4a8fd3121c43d091d0a746b507d92d8cb67f5fd98506f1"
                                }
              }
 }
