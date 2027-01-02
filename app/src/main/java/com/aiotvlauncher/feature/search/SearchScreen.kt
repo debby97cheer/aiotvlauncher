@@ -381,9 +381,47 @@ fun SearchScreen(
     /** 搜索轮次：慢源迟到的回调不能混进新关键词的结果里。 */
     val searchGen = remember { intArrayOf(0) }
 
+    fun clearSearch() {
+        searchJobRef.getAndSet(null)?.cancel()
+        searchGen[0] = searchGen[0] + 1
+        keyword = ""
+        searched = false
+        searching = false
+        error = null
+        headerCollapsed = false
+        historyOpen = false
+        movies = emptyList()
+        hits = emptyList()
+        books = emptyList()
+        localBooks = emptyList()
+        dramas = emptyList()
+        providerHits = emptyList()
+        musicTracks = emptyList()
+        biliVideos = emptyList()
+        acfunVideos = emptyList()
+        bookSources = 0
+        bookHint = null
+        dramaHint = null
+        musicHint = null
+        biliHint = null
+        acfunHint = null
+        providerHint = null
+        abbrQuery = null
+        abbrWord = null
+        abbrSuggest = emptyList()
+        abbrMatches = emptyList()
+        SearchSession.snapshot = null
+        SearchSession.scrollIndex = 0
+        SearchSession.scrollOffset = 0
+        scope.launch { runCatching { gridState.scrollToItem(0) } }
+    }
+
     fun runSearch(raw: String, force: Boolean = false) {
         val q = raw.trim()
-        if (q.isBlank()) return
+        if (q.isBlank()) {
+            clearSearch()
+            return
+        }
         if (!force && !submitGate.allow(q.lowercase(), System.currentTimeMillis(), 350L)) return
 
         // 上一轮还在跑就取消：结果已经没人要了，留着只会占住连接池
@@ -863,6 +901,8 @@ fun SearchScreen(
                 }
                 if (keyword.isNotBlank()) {
                     Spacer(Modifier.width(10.dp))
+                    SmallButton("清空") { clearSearch() }
+                    Spacer(Modifier.width(10.dp))
                     SmallButton("重新搜索") { runSearch(keyword, force = true) }
                 }
                 // 历史搜索入口：常驻在搜索框右边。
@@ -1094,7 +1134,11 @@ fun SearchScreen(
             onDismiss = { inputOpen = false },
             onSubmit = { value ->
                 inputOpen = false
-                runSearch(value)
+                if (value.isBlank()) {
+                    clearSearch()
+                } else {
+                    runSearch(value)
+                }
             },
         )
     }
