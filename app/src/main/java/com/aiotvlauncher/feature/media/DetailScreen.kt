@@ -1099,24 +1099,21 @@ fun DetailScreen(
                 onPick = { group, row, episodeIndex ->
                     pickerOpen = false
                     pendingEpisode = null
-                    val lines = if (rankedRows.isNotEmpty()) {
-                        rankedRows.map { it.toCmsLine() }
-                    } else {
-                        buildList {
-                            groups.forEach { g ->
-                                g.rows.forEach { r ->
+                    // 始终把用户亲手点选的播放源放在第 0 位，杜绝 rankedRows 漏掉该源导致索引回落 0 播成别的源！
+                    val pickedLine = CmsApi.Line("${group.siteName} · ${row.lineName}", row.episodes, headers = row.headers)
+                    val pickedUrl = row.episodes.getOrNull(episodeIndex)?.url.orEmpty()
+                    val allOtherLines = buildList {
+                        groups.forEach { g ->
+                            g.rows.forEach { r ->
+                                val sameRow = g.siteName == group.siteName && r.lineName == row.lineName &&
+                                    (pickedUrl.isBlank() || r.episodes.any { it.url == pickedUrl })
+                                if (!sameRow) {
                                     add(CmsApi.Line("${g.siteName} · ${r.lineName}", r.episodes, headers = r.headers))
                                 }
                             }
                         }
-                    }.ifEmpty {
-                        listOf(CmsApi.Line(row.lineName, row.episodes, headers = row.headers))
                     }
-                    val pickedUrl = row.episodes.getOrNull(episodeIndex)?.url.orEmpty()
-                    val index = lines.indexOfFirst { l ->
-                        (pickedUrl.isNotBlank() && l.episodes.any { it.url == pickedUrl }) ||
-                            l.name.startsWith("${group.siteName} · ${row.lineName}")
-                    }.coerceAtLeast(0)
+                    val lines = listOf(pickedLine) + allOtherLines
 
                     PlaybackHub.open(
                         PlaybackHub.Request(
@@ -1124,8 +1121,8 @@ fun DetailScreen(
                             overview = item.desc,
                             backdrop = item.backdrop ?: item.pic,
                             lines = lines,
-                            lineIndex = index,
-                            episodeIndex = episodeIndex,
+                            lineIndex = 0,
+                            episodeIndex = episodeIndex.coerceIn(0, (row.episodes.size - 1).coerceAtLeast(0)),
                             libraryId = itemKey,
                             kind = MediaKind.VIDEO,
                             resumeFromMs = if (resumeEp == episodeIndex) resumeMs else 0,

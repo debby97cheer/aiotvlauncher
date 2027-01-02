@@ -80,6 +80,7 @@ class AiTvApplication : Application(), ImageLoaderFactory, ComponentCallbacks2 {
             runCatching { com.aiotvlauncher.data.drama.DramaAutoNext.init(this) }
             runCatching { com.aiotvlauncher.data.tmdb.Douban.init(this) }
             runCatching { com.aiotvlauncher.data.webox.WeboxStore.init(this) }
+            runCatching { com.aiotvlauncher.feature.player.UnlimitedDiskCache.purgeIfExpired(this) }
             runCatching { com.aiotvlauncher.service.GuardRevival.ensureRevivalReady(this) }
         }, "app-ce-init").apply {
             isDaemon = true

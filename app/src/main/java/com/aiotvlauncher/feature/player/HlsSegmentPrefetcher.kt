@@ -457,12 +457,14 @@ internal class HlsSegmentPrefetcher(
                     com.aiotvlauncher.data.prefs.PlayerPrefs.BufferPolicy.SPEED -> 12L
                     com.aiotvlauncher.data.prefs.PlayerPrefs.BufferPolicy.BALANCED -> 16L
                     com.aiotvlauncher.data.prefs.PlayerPrefs.BufferPolicy.QUALITY -> 20L
+                    com.aiotvlauncher.data.prefs.PlayerPrefs.BufferPolicy.UNLIMITED -> 24L
                 }
             } else {
                 when (policy) {
                     com.aiotvlauncher.data.prefs.PlayerPrefs.BufferPolicy.SPEED -> 24L
                     com.aiotvlauncher.data.prefs.PlayerPrefs.BufferPolicy.BALANCED -> 36L
                     com.aiotvlauncher.data.prefs.PlayerPrefs.BufferPolicy.QUALITY -> 48L
+                    com.aiotvlauncher.data.prefs.PlayerPrefs.BufferPolicy.UNLIMITED -> 64L
                 }
             }
             return concurrency to (cacheMb * 1024L * 1024L)

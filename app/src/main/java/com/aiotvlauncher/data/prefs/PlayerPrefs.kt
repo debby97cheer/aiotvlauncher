@@ -38,7 +38,10 @@ object PlayerPrefs {
         SPEED("极速起播（2 路预读）", 15_000, 45_000, 1_200, 2_500, 2),
         BALANCED("平衡流畅（3 路预读·默认）", 30_000, 90_000, 1_800, 3_500, 3),
         QUALITY("深度抗卡顿（4 路预读）", 45_000, 150_000, 2_500, 5_000, 4),
+        UNLIMITED("无限缓冲（暂停持续缓·5h自动清）", 60_000, 300_000, 1_800, 3_500, 5),
         ;
+
+        val isUnlimited: Boolean get() = this == UNLIMITED
 
         fun next(): BufferPolicy = entries[(ordinal + 1) % entries.size]
 

@@ -56,6 +56,7 @@ import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onKeyEvent
+import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
@@ -579,7 +580,12 @@ fun PlayerScreen(request: PlaybackHub.Request, onClose: () -> Unit) {
         // 不在这里静默吞掉——用户需要知道为什么黑屏。
         // 用 DefaultDataSource 兜住 file:// 与 content://：
         // 短剧解密后是本地文件，只挂 HttpDataSource 会直接报 MalformedURLException。
-        val dataSource = androidx.media3.datasource.DefaultDataSource.Factory(context, http)
+        val baseHttp = if (PlayerPrefs.bufferPolicy.isUnlimited && !isLiveStream) {
+            UnlimitedDiskCache.wrapDataSourceFactory(appContext, http)
+        } else {
+            http
+        }
+        val dataSource = androidx.media3.datasource.DefaultDataSource.Factory(context, baseHttp)
 
         val keyBytes = request.drmKeyHex?.let { parseHexKey(it) }
         val drmManager = keyBytes?.let { bytes ->
@@ -1460,8 +1466,44 @@ fun PlayerScreen(request: PlaybackHub.Request, onClose: () -> Unit) {
         }
     }
 
+    // 无限缓冲：切换影片/片源时自动清空旧缓存并启动新片后台持续预缓存（暂停时也持续缓冲）；
+    // 退出播放器（看完电影）时通过 DisposableEffect 自动清理全部磁盘缓存。
+    LaunchedEffect(currentUrl, bufferPolicy, isLiveStream) {
+        if (isLiveStream || !bufferPolicy.isUnlimited || currentUrl.isBlank()) {
+            UnlimitedDiskCache.stopPreload()
+            return@LaunchedEffect
+        }
+        UnlimitedDiskCache.purgeIfExpired(appContext)
+        val upstreamFactory = object : DataSource.Factory {
+            override fun createDataSource(): DataSource {
+                val f = androidx.media3.datasource.okhttp.OkHttpDataSource.Factory(playbackClientRef.get())
+                val hdrs = request.queue?.headers.orEmpty().ifEmpty { activeHeadersRef.get() }
+                val uaEntry = hdrs.entries.firstOrNull { it.key.equals("User-Agent", ignoreCase = true) }
+                f.setUserAgent(uaEntry?.value?.takeIf { it.isNotBlank() } ?: eu.kanade.tachiyomi.network.NetworkHelper.DEFAULT_USER_AGENT)
+                val props = hdrs.filter { !it.key.equals("User-Agent", true) && it.value.isNotBlank() }
+                if (props.isNotEmpty()) f.setDefaultRequestProperties(props)
+                return f.createDataSource()
+            }
+        }
+        UnlimitedDiskCache.startPreload(
+            context = appContext,
+            url = currentUrl,
+            headers = currentHeaders(),
+            upstreamFactory = upstreamFactory,
+            client = playbackClientRef.get(),
+        )
+    }
+
+    DisposableEffect(Unit) {
+        onDispose {
+            UnlimitedDiskCache.clear(appContext)
+        }
+    }
+
+    var overlayOpenedAtMs by remember { mutableStateOf(0L) }
     LaunchedEffect(overlay) {
         if (overlay != null) {
+            overlayOpenedAtMs = android.os.SystemClock.elapsedRealtime()
             // 略晚一点再抢焦点：让「打开浮层」那一次按键的 KeyUp 先落在根节点，
             // 由下面的 swallowNextConfirmUp 消费掉，别被浮层的「关闭」按钮接走。
             // 慢设备首帧可能还没挂上，重试几次确保焦点落入浮层。
@@ -1506,6 +1548,9 @@ fun PlayerScreen(request: PlaybackHub.Request, onClose: () -> Unit) {
         var lastPlayerBytes = transferMeter.totalBytes()
         var lastUidBytes = android.net.TrafficStats.getUidRxBytes(uid)
         val window = ArrayDeque<Long>()
+        var zeroStallSec = 0
+        var lastHealedEp = -1
+        var healCount = 0
         while (true) {
             delay(1000)
             val nowPlayer = transferMeter.totalBytes()
@@ -1519,6 +1564,29 @@ fun PlayerScreen(request: PlaybackHub.Request, onClose: () -> Unit) {
                 nowPlayer > 0L -> deltaPlayer
                 deltaUid >= 0L -> deltaUid
                 else -> -1L
+            }
+            // 短剧/红果连播 0 B/s 停滞自愈：直链临时签名失效或 CDN 单连接卡死时，连续 10 秒 0 流量自动失效缓存重取全新直链续播
+            val q = queue
+            if (q != null && buffering && isPlaying && !ended && (sample <= 1024L)) {
+                zeroStallSec++
+                if (lastHealedEp != episodeIndex) {
+                    lastHealedEp = episodeIndex
+                    healCount = 0
+                }
+                if (zeroStallSec >= 10 && healCount < 2) {
+                    zeroStallSec = 0
+                    healCount++
+                    val keepPos = player.currentPosition.coerceAtLeast(0L)
+                    runCatching { (q as? MemoQueue)?.invalidate(episodeIndex) }
+                    if (keepPos > 2_000L) {
+                        pendingSeek = keepPos
+                        pendingPlay = true
+                    }
+                    switchHint = "连接停滞，正在自动刷新本集最新直链（第 $healCount 次）…"
+                    switchTo(episodeIndex, auto = false)
+                }
+            } else {
+                zeroStallSec = 0
             }
             if (sample < 0L) {
                 netText = "—"
@@ -1816,6 +1884,28 @@ fun PlayerScreen(request: PlaybackHub.Request, onClose: () -> Unit) {
                 }
             },
         )
+        if (!isLiveStream) {
+            val unlimitedOn = PlayerPrefs.bufferPolicy.isUnlimited
+            val cachedMb = UnlimitedDiskCache.cachedBytes / (1024L * 1024L)
+            add(
+                CtrlItem(
+                    if (unlimitedOn) {
+                        if (cachedMb > 0L) "无限缓冲 ${cachedMb}MB" else "无限缓冲 · 开"
+                    } else {
+                        "无限缓冲 · 关"
+                    },
+                ) {
+                    val next = if (unlimitedOn) PlayerPrefs.BufferPolicy.BALANCED else PlayerPrefs.BufferPolicy.UNLIMITED
+                    PlayerPrefs.setBufferPolicy(context, next)
+                    gestureHint = if (next.isUnlimited) {
+                        "已开启无限缓冲（暂停时持续后台落盘，退出/切片/5h 自动清理）"
+                    } else {
+                        "已关闭无限缓冲，恢复平衡流畅模式"
+                    }
+                    gestureHintTick++
+                },
+            )
+        }
         add(CtrlItem("媒体信息") { overlay = Overlay.MediaInfo })
         // 尾键：返回详情页。位置固定在最右，找得到、退得出
         add(CtrlItem("✕ 返回") { onClose() })
@@ -1827,6 +1917,23 @@ fun PlayerScreen(request: PlaybackHub.Request, onClose: () -> Unit) {
             .background(Color.Black)
             .focusRequester(rootFocus)
             .onFocusChanged { if (it.isFocused) gotFocus = true }
+            // 捕获阶段拦截：打开「选集」等浮层时，焦点会在几十毫秒内切到浮层里的首个按钮，
+            // 遥控器松手时的 KeyUp 若留到冒泡阶段会被浮层子项的 clickable 先吃掉导致浮层秒关！
+            // 在 onPreviewKeyEvent 拦截该次 KeyUp 即可 100% 保证浮层稳定常驻。
+            .onPreviewKeyEvent { event ->
+                val isConfirm = event.key == Key.DirectionCenter ||
+                    event.key == Key.Enter ||
+                    event.key == Key.NumPadEnter
+                if (event.type == KeyEventType.KeyUp && isConfirm) {
+                    val withinGuard = overlay != null &&
+                        (android.os.SystemClock.elapsedRealtime() - overlayOpenedAtMs) < 350L
+                    if (swallowNextConfirmUp || withinGuard) {
+                        swallowNextConfirmUp = false
+                        return@onPreviewKeyEvent true
+                    }
+                }
+                false
+            }
             .onKeyEvent { event ->
                 // 必须放在所有早退之前：overlay 分支对非返回键一律 return false，
                 // 若排在它后面，这次 KeyUp 就永远轮不到这里消费。
