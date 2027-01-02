@@ -1,27 +1,27 @@
 {
-    "versionName":  "1.3.38",
-    "versionCode":  75,
-    "tag":  "v1.3.38",
-    "publishedAt":  "2027-01-02T19:18:37+08:00",
-    "changelog":  "### v1.3.38\n- 修复全库搜索页删空搜索词点「保存」后搜索框仍残留旧影片名、无法回到热门推荐的问题\n- 在搜索框右侧新增一键「清空」按钮，点击即可清除搜索词与结果快照并恢复显示热门推荐",
+    "versionName":  "1.3.39",
+    "versionCode":  76,
+    "tag":  "v1.3.39",
+    "publishedAt":  "2027-01-02T19:28:45+08:00",
+    "changelog":  "### v1.3.39\n- 根治创维等开启无障碍/语音服务电视加载红果等 Compose 外置插件时触发 Resources\\ (#0x7f1100c9) 闪退的问题：为插件 Resources 新增 PluginFallbackResources 自动回退宿主资源\n- 优化「最近一次崩溃」弹窗：新增遥控器 ↑↓ 方向键/翻页键实时滚动、「▲ 上翻 / ▼ 下翻」按钮与滚动进度百分比显示",
     "apks":  {
                  "arm64-v8a":  {
-                                   "file":  "app_v1.3.38_arm64-v8a.apk",
-                                   "url":  "https://github.com/debby97cheer/aiotvlauncher/releases/download/v1.3.38/app_v1.3.38_arm64-v8a.apk",
-                                   "size":  21757713,
-                                   "sha256":  "0856440ae91ea06f63527a2f797f17e510dded060e491d5a28aa6eded2aff87e"
+                                   "file":  "app_v1.3.39_arm64-v8a.apk",
+                                   "url":  "https://github.com/debby97cheer/aiotvlauncher/releases/download/v1.3.39/app_v1.3.39_arm64-v8a.apk",
+                                   "size":  21762685,
+                                   "sha256":  "89b5c951c933e9f32dc1bb57959b8655910294cde440430237000c978159bb83"
                                },
                  "armeabi-v7a":  {
-                                     "file":  "app_v1.3.38_armeabi-v7a.apk",
-                                     "url":  "https://github.com/debby97cheer/aiotvlauncher/releases/download/v1.3.38/app_v1.3.38_armeabi-v7a.apk",
-                                     "size":  21706553,
-                                     "sha256":  "62ead01e67792e480d10f2f24e3d6e26674b4ac05d311e4cd6a25749db0316a6"
+                                     "file":  "app_v1.3.39_armeabi-v7a.apk",
+                                     "url":  "https://github.com/debby97cheer/aiotvlauncher/releases/download/v1.3.39/app_v1.3.39_armeabi-v7a.apk",
+                                     "size":  21711529,
+                                     "sha256":  "007ea031cdb8544df5acdfe6f568c1caddc427ddd46684bb1c4530242d8cdebd"
                                  },
                  "universal":  {
-                                   "file":  "app_v1.3.38_universal.apk",
-                                   "url":  "https://github.com/debby97cheer/aiotvlauncher/releases/download/v1.3.38/app_v1.3.38_universal.apk",
-                                   "size":  22080184,
-                                   "sha256":  "48dda25aab0979a502c5af957de74268a9d1fe782f70388de757fd1a767eb848"
+                                   "file":  "app_v1.3.39_universal.apk",
+                                   "url":  "https://github.com/debby97cheer/aiotvlauncher/releases/download/v1.3.39/app_v1.3.39_universal.apk",
+                                   "size":  22085150,
+                                   "sha256":  "c128a641d7d8d00475d405bd1405f4a5050f23bc19a0935954ee71525b1830a2"
                                }
              }
 }
