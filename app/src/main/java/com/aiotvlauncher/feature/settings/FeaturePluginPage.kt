@@ -3,9 +3,11 @@ package com.aiotvlauncher.feature.settings
 import android.widget.Toast
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -66,18 +68,26 @@ internal fun FeaturePluginPage() {
     val communityUpdates = FeaturePluginManager.communityUpdates
     val downloadingId = FeaturePluginManager.downloadingPluginId
     val dlProgress = FeaturePluginManager.downloadProgress
+    val downloadTasks = FeaturePluginManager.downloadTasks
+    val activeDlCount = downloadTasks.values.count {
+        it.status == FeaturePluginManager.DownloadStatus.DOWNLOADING ||
+            it.status == FeaturePluginManager.DownloadStatus.INSTALLING
+    }
 
     Column(Modifier.fillMaxWidth()) {
         SectionLabel("极简核心 + 在线插件仓库")
         Text(
-            text = "主程序仅保留「应用、影视、我的、设置」，所有扩展插件均独立托管在 GitHub 插件仓库按需在线下载（自动适配直连 / 国内镜像），本地不预装多余模块。",
+            text = "主程序仅保留「应用、影视、我的、设置」，所有扩展插件均独立托管在 GitHub 插件仓库按需在线下载（支持多插件同时下载、暂停断点续传、低速自动换源与即时取消）。",
             color = Palette.TextMuted,
             fontSize = 12.sp,
             lineHeight = 18.sp,
             modifier = Modifier.padding(horizontal = 4.dp, vertical = 4.dp),
         )
         Text(
-            text = "当前网络通道：${FeaturePluginManager.activeChannelLabel}   ·   已装插件：${installedList.size} 个",
+            text = buildString {
+                append("当前网络通道：${FeaturePluginManager.activeChannelLabel}   ·   已装插件：${installedList.size} 个")
+                if (activeDlCount > 0) append("   ·   并发下载中：$activeDlCount 个")
+            },
             color = Palette.Accent,
             fontSize = 12.sp,
             modifier = Modifier.padding(horizontal = 4.dp, vertical = 2.dp),
@@ -160,13 +170,34 @@ internal fun FeaturePluginPage() {
 
         // ── 分区 1：已安装扩展插件（三列网格展示，有新版自动高亮置顶）──
         Spacer(Modifier.height(16.dp))
-        SectionLabel(
-            if (updateCount > 0) {
-                "已安装扩展插件（${sortedInstalled.size} 个 · $updateCount 个可更新）"
-            } else {
-                "已安装扩展插件（${sortedInstalled.size} 个）"
-            },
-        )
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            SectionLabel(
+                if (updateCount > 0) {
+                    "已安装扩展插件（${sortedInstalled.size} 个 · $updateCount 个可更新）"
+                } else {
+                    "已安装扩展插件（${sortedInstalled.size} 个）"
+                },
+            )
+            if (updateCount > 1) {
+                CompactActionButton("全部更新($updateCount)") {
+                    sortedInstalled.forEach { local ->
+                        val remote = remoteMap[local.manifest.id]
+                        if (remote != null && local.manifest.version != remote.version) {
+                            FeaturePluginManager.startOrResumeDownload(context, remote) { res ->
+                                res.onSuccess { m ->
+                                    Toast.makeText(context, "已更新「${m.tabLabel}」至 v${m.version}", Toast.LENGTH_SHORT).show()
+                                }
+                            }
+                        }
+                    }
+                    Toast.makeText(context, "已开始并发更新 $updateCount 个插件", Toast.LENGTH_SHORT).show()
+                }
+            }
+        }
         Spacer(Modifier.height(6.dp))
 
         if (sortedInstalled.isEmpty()) {
@@ -184,7 +215,7 @@ internal fun FeaturePluginPage() {
                 ) {
                     rowItems.forEach { local ->
                         val remote = remoteMap[local.manifest.id]
-                        val isDownloading = downloadingId == local.manifest.id
+                        val dlTask = downloadTasks[local.manifest.id]
                         val hasUpdate = remote != null && local.manifest.version != remote.version
                         val displayName = remote?.name ?: local.manifest.tabLabel
 
@@ -248,29 +279,45 @@ internal fun FeaturePluginPage() {
                                 overflow = TextOverflow.Ellipsis,
                             )
                             Spacer(Modifier.height(8.dp))
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                            ) {
-                                if (isDownloading) {
-                                    Text(
-                                        text = if (dlProgress >= 0) "更新中 $dlProgress%" else "更新中…",
-                                        color = Palette.Accent,
-                                        fontSize = 12.sp,
-                                        fontWeight = FontWeight.Medium,
-                                    )
-                                } else {
+                            if (dlTask != null) {
+                                PluginDownloadControlBar(
+                                    task = dlTask,
+                                    actionWord = "更新",
+                                    onPause = { FeaturePluginManager.pauseDownload(local.manifest.id) },
+                                    onResume = {
+                                        FeaturePluginManager.startOrResumeDownload(context, dlTask.info) { res ->
+                                            res.onSuccess { m ->
+                                                Toast.makeText(context, "已更新「${m.tabLabel}」至 v${m.version}", Toast.LENGTH_SHORT).show()
+                                            }.onFailure { err ->
+                                                if (err.message != "已暂停") {
+                                                    Toast.makeText(context, "更新失败：${err.message}", Toast.LENGTH_LONG).show()
+                                                }
+                                            }
+                                        }
+                                    },
+                                    onSwitchMirror = {
+                                        FeaturePluginManager.switchMirrorAndRetry(context, local.manifest.id) { res ->
+                                            res.onSuccess { m ->
+                                                Toast.makeText(context, "已更新「${m.tabLabel}」至 v${m.version}", Toast.LENGTH_SHORT).show()
+                                            }
+                                        }
+                                    },
+                                    onCancel = { FeaturePluginManager.cancelDownload(context, local.manifest.id) },
+                                )
+                            } else {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                ) {
                                     if (hasUpdate && remote != null) {
                                         SmallButton(label = "更新") {
-                                            if (downloadingId != null) return@SmallButton
-                                            scope.launch {
-                                                busyHint = "正在更新「${remote.name}」至 v${remote.version}…"
-                                                val res = FeaturePluginManager.installRemotePlugin(context, remote)
-                                                busyHint = null
+                                            FeaturePluginManager.startOrResumeDownload(context, remote) { res ->
                                                 res.onSuccess { m ->
                                                     Toast.makeText(context, "已更新「${m.tabLabel}」至 v${m.version}", Toast.LENGTH_SHORT).show()
                                                 }.onFailure { err ->
-                                                    Toast.makeText(context, "更新失败：${err.message}", Toast.LENGTH_LONG).show()
+                                                    if (err.message != "已暂停") {
+                                                        Toast.makeText(context, "更新失败：${err.message}", Toast.LENGTH_LONG).show()
+                                                    }
                                                 }
                                             }
                                         }
@@ -324,7 +371,7 @@ internal fun FeaturePluginPage() {
                     horizontalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
                     rowItems.forEach { remote ->
-                        val isDownloading = downloadingId == remote.id
+                        val dlTask = downloadTasks[remote.id]
                         val sizeMb = if (remote.sizeBytes > 0) {
                             if (remote.sizeBytes >= 1024 * 1024) {
                                 "%.1fMB".format(remote.sizeBytes / (1024.0 * 1024.0))
@@ -385,24 +432,40 @@ internal fun FeaturePluginPage() {
                                 overflow = TextOverflow.Ellipsis,
                             )
                             Spacer(Modifier.height(8.dp))
-                            if (isDownloading) {
-                                Text(
-                                    text = if (dlProgress >= 0) "下载中 $dlProgress%" else "下载中…",
-                                    color = Palette.Accent,
-                                    fontSize = 12.sp,
-                                    fontWeight = FontWeight.Medium,
+                            if (dlTask != null) {
+                                PluginDownloadControlBar(
+                                    task = dlTask,
+                                    actionWord = "下载",
+                                    onPause = { FeaturePluginManager.pauseDownload(remote.id) },
+                                    onResume = {
+                                        FeaturePluginManager.startOrResumeDownload(context, remote) { res ->
+                                            res.onSuccess { m ->
+                                                Toast.makeText(context, "已安装「${m.tabLabel}」v${m.version}，已加入顶栏", Toast.LENGTH_SHORT).show()
+                                            }.onFailure { err ->
+                                                if (err.message != "已暂停") {
+                                                    Toast.makeText(context, "安装失败：${err.message}", Toast.LENGTH_LONG).show()
+                                                }
+                                            }
+                                        }
+                                    },
+                                    onSwitchMirror = {
+                                        FeaturePluginManager.switchMirrorAndRetry(context, remote.id) { res ->
+                                            res.onSuccess { m ->
+                                                Toast.makeText(context, "已安装「${m.tabLabel}」v${m.version}，已加入顶栏", Toast.LENGTH_SHORT).show()
+                                            }
+                                        }
+                                    },
+                                    onCancel = { FeaturePluginManager.cancelDownload(context, remote.id) },
                                 )
                             } else {
                                 SmallButton(label = "在线安装") {
-                                    if (downloadingId != null) return@SmallButton
-                                    scope.launch {
-                                        busyHint = "正在在线下载「${remote.name}」…"
-                                        val res = FeaturePluginManager.installRemotePlugin(context, remote)
-                                        busyHint = null
+                                    FeaturePluginManager.startOrResumeDownload(context, remote) { res ->
                                         res.onSuccess { m ->
                                             Toast.makeText(context, "已安装「${m.tabLabel}」v${m.version}，已加入顶栏", Toast.LENGTH_SHORT).show()
                                         }.onFailure { err ->
-                                            Toast.makeText(context, "安装失败：${err.message}", Toast.LENGTH_LONG).show()
+                                            if (err.message != "已暂停") {
+                                                Toast.makeText(context, "安装失败：${err.message}", Toast.LENGTH_LONG).show()
+                                            }
                                         }
                                     }
                                 }
@@ -556,6 +619,108 @@ internal fun FeaturePluginPage() {
                     }
                 }
             },
+        )
+    }
+}
+
+@Composable
+private fun PluginDownloadControlBar(
+    task: FeaturePluginManager.PluginDownloadTask,
+    actionWord: String,
+    onPause: () -> Unit,
+    onResume: () -> Unit,
+    onSwitchMirror: () -> Unit,
+    onCancel: () -> Unit,
+) {
+    val pct = task.progress.coerceAtLeast(0)
+    val frac = if (task.totalBytes > 0L) {
+        (task.downloadedBytes.toFloat() / task.totalBytes.toFloat()).coerceIn(0f, 1f)
+    } else 0f
+    val speedStr = when {
+        task.speedBytesPerSec >= 1024L * 1024L -> "%.1fMB/s".format(task.speedBytesPerSec / (1024.0 * 1024.0))
+        task.speedBytesPerSec >= 1024L -> "${task.speedBytesPerSec / 1024}KB/s"
+        else -> ""
+    }
+    val statusText = when (task.status) {
+        FeaturePluginManager.DownloadStatus.DOWNLOADING -> buildString {
+            append(if (task.progress >= 0) "${actionWord}中 $pct%" else "${actionWord}中…")
+            if (speedStr.isNotEmpty()) append(" · $speedStr")
+            if (task.channelLabel.isNotBlank()) append(" · ${task.channelLabel}")
+        }
+        FeaturePluginManager.DownloadStatus.PAUSED -> "已暂停 $pct%（断点已保留）"
+        FeaturePluginManager.DownloadStatus.INSTALLING -> "校验安装中…"
+        FeaturePluginManager.DownloadStatus.FAILED -> "失败：${task.error.orEmpty().take(28)}"
+    }
+    Column(Modifier.fillMaxWidth()) {
+        Text(
+            text = statusText,
+            color = if (task.status == FeaturePluginManager.DownloadStatus.FAILED) Palette.Warn else Palette.Accent,
+            fontSize = 11.sp,
+            fontWeight = FontWeight.Medium,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+        Spacer(Modifier.height(4.dp))
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(4.dp)
+                .clip(RoundedCornerShape(2.dp))
+                .background(Color(0x28FFFFFF)),
+        ) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth(if (task.status == FeaturePluginManager.DownloadStatus.INSTALLING) 1f else frac)
+                    .fillMaxHeight()
+                    .background(if (task.status == FeaturePluginManager.DownloadStatus.FAILED) Palette.Warn else Palette.Accent),
+            )
+        }
+        Spacer(Modifier.height(6.dp))
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            when (task.status) {
+                FeaturePluginManager.DownloadStatus.DOWNLOADING -> {
+                    CompactActionButton("暂停", onPause)
+                    CompactActionButton("换源", onSwitchMirror)
+                    CompactActionButton("取消", onCancel)
+                }
+                FeaturePluginManager.DownloadStatus.PAUSED -> {
+                    CompactActionButton("继续", onResume)
+                    CompactActionButton("换源", onSwitchMirror)
+                    CompactActionButton("取消", onCancel)
+                }
+                FeaturePluginManager.DownloadStatus.FAILED -> {
+                    CompactActionButton("重试", onResume)
+                    CompactActionButton("换源", onSwitchMirror)
+                    CompactActionButton("取消", onCancel)
+                }
+                FeaturePluginManager.DownloadStatus.INSTALLING -> {
+                    Text("即将完成…", color = Palette.TextMuted, fontSize = 11.sp)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun CompactActionButton(label: String, onClick: () -> Unit) {
+    FocusableTile(
+        corner = 8.dp,
+        focusedScale = 1.04f,
+        baseColor = Palette.Glass,
+        focusedColor = Palette.GlassStrong,
+        borderColor = Color(0x28FFFFFF),
+        focusedBorderColor = Palette.FocusRing,
+        onClick = onClick,
+    ) {
+        Text(
+            text = label,
+            color = Palette.TextPrimary,
+            fontSize = 11.sp,
+            fontWeight = FontWeight.Medium,
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
         )
     }
 }

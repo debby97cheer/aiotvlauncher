@@ -60,13 +60,33 @@ object FeaturePluginManager {
     const val DEFAULT_REGISTRY_URL =
         "https://raw.githubusercontent.com/debby97cheer/aiotv-plugins/main/registry.json"
 
-    /** 网络路由候选前缀：优先国内常用镜像，直连自动兜底；命中后记住当前最优通道。 */
+    /** 网络路由候选前缀：优先国内高速镜像，直连自动兜底；命中后记住当前最优通道，慢镜自动切换。 */
     private val MIRROR_PREFIXES = listOf(
         "https://gh-proxy.com/",
+        "https://gh-proxy.org/",
+        "https://hk.gh-proxy.com/",
         "https://ghfast.top/",
+        "https://ghproxy.net/",
         "https://mirror.ghproxy.com/",
         "", // GitHub 直连
     )
+
+    /** 单个插件下载任务状态。 */
+    enum class DownloadStatus { DOWNLOADING, PAUSED, INSTALLING, FAILED }
+
+    data class PluginDownloadTask(
+        val info: RemotePluginInfo,
+        val status: DownloadStatus,
+        val downloadedBytes: Long = 0L,
+        val totalBytes: Long = info.sizeBytes,
+        val speedBytesPerSec: Long = 0L,
+        val channelLabel: String = "",
+        val currentPrefix: String = "",
+        val error: String? = null,
+    ) {
+        val progress: Int
+            get() = if (totalBytes > 0L) ((downloadedBytes * 100L) / totalBytes).toInt().coerceIn(0, 99) else -1
+    }
 
     /** 核心底座常驻 Tab（极简默认保留：应用、影视、我的、设置）。 */
     val CORE_TABS: Set<HomeTab> = setOf(
@@ -138,11 +158,30 @@ object FeaturePluginManager {
     var registryError by mutableStateOf<String?>(null)
         private set
 
-    /** 当前正在下载安装的插件 ID 与进度（0..100，-1 表示未知长度）。 */
+    /** 当前正在下载安装的插件 ID 与进度（兼容旧调用方，并发下载以 [downloadTasks] 为准）。 */
     var downloadingPluginId by mutableStateOf<String?>(null)
         private set
     var downloadProgress by mutableStateOf(0)
         private set
+
+    /** 多插件并发下载任务表（pluginId -> PluginDownloadTask），支持同时下载多个插件、暂停续传、换源与取消。 */
+    var downloadTasks by mutableStateOf<Map<String, PluginDownloadTask>>(emptyMap())
+        private set
+
+    private val downloadTaskLock = Any()
+    private val activeDownloadJobs = ConcurrentHashMap<String, Job>()
+    private val activeDownloadCalls = ConcurrentHashMap<String, okhttp3.Call>()
+    private val pausedPluginIds = ConcurrentHashMap<String, Boolean>()
+    private val skippedMirrorPrefixes = ConcurrentHashMap<String, MutableSet<String>>()
+    private val pluginDlScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+
+    private val sharedDownloadClient: okhttp3.OkHttpClient by lazy {
+        TlsCompat.builder()
+            .connectTimeout(10, TimeUnit.SECONDS)
+            .readTimeout(25, TimeUnit.SECONDS)
+            .followRedirects(true)
+            .build()
+    }
 
     /** 当前配置的插件仓库地址。 */
     var registryUrl by mutableStateOf(DEFAULT_REGISTRY_URL)
@@ -451,95 +490,360 @@ object FeaturePluginManager {
         Result.failure(IllegalStateException(lastErr))
     }
 
+    private fun partFileFor(app: Context, pluginId: String): File =
+        File(app.cacheDir, "plug_dl_${pluginId.hashCode()}.apk.part")
+
+    private fun updateDownloadTask(pluginId: String, task: PluginDownloadTask?) {
+        synchronized(downloadTaskLock) {
+            val next = LinkedHashMap(downloadTasks)
+            if (task == null) next.remove(pluginId) else next[pluginId] = task
+            downloadTasks = next
+            val active = next.values.firstOrNull {
+                it.status == DownloadStatus.DOWNLOADING || it.status == DownloadStatus.INSTALLING
+            }
+            downloadingPluginId = active?.info?.id
+            downloadProgress = active?.progress ?: 0
+        }
+    }
+
     /**
-     * 从在线插件仓库下载并安装指定插件（自动走直连/镜像，校验 SHA-256 与清单，实时加载挂载到顶栏）。
+     * 启动或继续下载指定插件（支持多插件并发下载、HTTP Range 断点续传、实时测速与低速自动切镜）。
+     */
+    fun startOrResumeDownload(
+        context: Context,
+        info: RemotePluginInfo,
+        onComplete: ((Result<AioPluginManifest>) -> Unit)? = null,
+    ) {
+        val app = context.applicationContext
+        val existing = downloadTasks[info.id]
+        if (existing != null && (existing.status == DownloadStatus.DOWNLOADING || existing.status == DownloadStatus.INSTALLING)) {
+            return
+        }
+        pausedPluginIds.remove(info.id)
+        activeDownloadJobs.remove(info.id)?.cancel()
+        activeDownloadCalls.remove(info.id)?.cancel()
+
+        val partFile = partFileFor(app, info.id)
+        val initialBytes = if (partFile.isFile) partFile.length() else 0L
+        updateDownloadTask(
+            info.id,
+            PluginDownloadTask(
+                info = info,
+                status = DownloadStatus.DOWNLOADING,
+                downloadedBytes = initialBytes,
+                totalBytes = info.sizeBytes.coerceAtLeast(initialBytes),
+                channelLabel = "测速选源中…",
+            ),
+        )
+
+        val job = pluginDlScope.launch {
+            val res = executeResumableDownload(app, info)
+            if (pausedPluginIds[info.id] == true) return@launch
+            if (res.isSuccess) {
+                skippedMirrorPrefixes.remove(info.id)
+                updateDownloadTask(info.id, null)
+            } else {
+                val errMsg = res.exceptionOrNull()?.message ?: "下载失败"
+                val cur = downloadTasks[info.id]
+                if (cur != null) {
+                    updateDownloadTask(
+                        info.id,
+                        cur.copy(
+                            status = DownloadStatus.FAILED,
+                            speedBytesPerSec = 0L,
+                            error = errMsg,
+                        ),
+                    )
+                }
+            }
+            if (onComplete != null) {
+                withContext(Dispatchers.Main) { onComplete(res) }
+            }
+        }
+        activeDownloadJobs[info.id] = job
+    }
+
+    /** 暂停下载：立即中断当前网络流，保留 `.part` 临时文件供后续 HTTP Range 断点续传。 */
+    fun pauseDownload(pluginId: String) {
+        pausedPluginIds[pluginId] = true
+        activeDownloadCalls.remove(pluginId)?.cancel()
+        activeDownloadJobs.remove(pluginId)?.cancel()
+        val cur = downloadTasks[pluginId] ?: return
+        if (cur.status == DownloadStatus.DOWNLOADING) {
+            updateDownloadTask(
+                pluginId,
+                cur.copy(status = DownloadStatus.PAUSED, speedBytesPerSec = 0L, error = null),
+            )
+        }
+    }
+
+    /** 取消下载：立即中断网络流、清理 `.part` 临时文件并移除下载任务。 */
+    fun cancelDownload(context: Context, pluginId: String) {
+        pausedPluginIds.remove(pluginId)
+        skippedMirrorPrefixes.remove(pluginId)
+        activeDownloadCalls.remove(pluginId)?.cancel()
+        activeDownloadJobs.remove(pluginId)?.cancel()
+        runCatching { partFileFor(context.applicationContext, pluginId).delete() }
+        updateDownloadTask(pluginId, null)
+    }
+
+    /** 手动跳过当前慢速镜像，保留已下载进度并立即切换下一个候选镜像断点续传。 */
+    fun switchMirrorAndRetry(
+        context: Context,
+        pluginId: String,
+        onComplete: ((Result<AioPluginManifest>) -> Unit)? = null,
+    ) {
+        val cur = downloadTasks[pluginId] ?: return
+        val skipped = skippedMirrorPrefixes.getOrPut(pluginId) { ConcurrentHashMap.newKeySet() }
+        if (cur.currentPrefix.isNotEmpty() || cur.channelLabel.isNotBlank()) {
+            skipped += cur.currentPrefix
+        }
+        if (skipped.size >= MIRROR_PREFIXES.size) skipped.clear()
+        pausedPluginIds.remove(pluginId)
+        activeDownloadCalls.remove(pluginId)?.cancel()
+        activeDownloadJobs.remove(pluginId)?.cancel()
+        updateDownloadTask(
+            pluginId,
+            cur.copy(status = DownloadStatus.PAUSED, speedBytesPerSec = 0L, error = null),
+        )
+        startOrResumeDownload(context, cur.info, onComplete)
+    }
+
+    /**
+     * 从在线插件仓库下载并安装指定插件（挂起兼容入口，内部复用可断点续传/自动切镜引擎）。
      */
     suspend fun installRemotePlugin(
         context: Context,
         info: RemotePluginInfo,
     ): Result<AioPluginManifest> = withContext(Dispatchers.IO) {
-        downloadingPluginId = info.id
-        downloadProgress = 0
+        val app = context.applicationContext
+        pausedPluginIds.remove(info.id)
+        val partFile = partFileFor(app, info.id)
+        val initialBytes = if (partFile.isFile) partFile.length() else 0L
+        updateDownloadTask(
+            info.id,
+            PluginDownloadTask(
+                info = info,
+                status = DownloadStatus.DOWNLOADING,
+                downloadedBytes = initialBytes,
+                totalBytes = info.sizeBytes.coerceAtLeast(initialBytes),
+                channelLabel = "连接中…",
+            ),
+        )
         try {
-            val app = context.applicationContext
-            val candidates = buildCandidateUrls(info.downloadUrl)
-            val client = buildHttpClient(connectSec = 12, readSec = 60)
-            var lastErr = "所有镜像与直连均下载失败"
-            for ((prefix, url) in candidates) {
-                val tmp = File(app.cacheDir, "plug_dl_${info.id.hashCode()}_${System.currentTimeMillis()}.apk")
-                try {
-                    val req = Request.Builder()
-                        .url(url)
-                        .header("User-Agent", "AioTVLauncher-PluginClient/1.3")
-                        .get()
-                        .build()
-                    client.newCall(req).execute().use { resp ->
-                        if (!resp.isSuccessful) {
-                            lastErr = "HTTP ${resp.code} (${labelForPrefix(prefix)})"
-                            return@use
-                        }
-                        val body = resp.body ?: run {
-                            lastErr = "空响应体"
-                            return@use
-                        }
-                        val total = body.contentLength().takeIf { it > 0 } ?: info.sizeBytes
-                        val digest = MessageDigest.getInstance("SHA-256")
-                        var copied = 0L
-                        body.byteStream().use { input ->
-                            tmp.outputStream().use { out ->
-                                val buf = ByteArray(16 * 1024)
-                                while (true) {
-                                    val n = input.read(buf)
-                                    if (n < 0) break
-                                    out.write(buf, 0, n)
-                                    digest.update(buf, 0, n)
-                                    copied += n
-                                    downloadProgress = if (total > 0) {
-                                        ((copied * 100L) / total).toInt().coerceIn(0, 99)
-                                    } else {
-                                        -1
+            val res = executeResumableDownload(app, info)
+            if (res.isSuccess) {
+                skippedMirrorPrefixes.remove(info.id)
+                updateDownloadTask(info.id, null)
+            } else if (pausedPluginIds[info.id] != true) {
+                updateDownloadTask(info.id, null)
+            }
+            res
+        } finally {
+            activeDownloadCalls.remove(info.id)
+        }
+    }
+
+    private suspend fun executeResumableDownload(
+        app: Context,
+        info: RemotePluginInfo,
+    ): Result<AioPluginManifest> {
+        val allCandidates = buildCandidateUrls(info.downloadUrl)
+        val skipped = skippedMirrorPrefixes[info.id].orEmpty()
+        val candidates = allCandidates.filterNot { it.first in skipped }.ifEmpty {
+            skippedMirrorPrefixes.remove(info.id)
+            allCandidates
+        }
+        val partFile = partFileFor(app, info.id)
+        var lastErr = "所有镜像与直连均下载失败"
+
+        for ((idx, pair) in candidates.withIndex()) {
+            val (prefix, url) = pair
+            if (pausedPluginIds[info.id] == true) {
+                return Result.failure(IllegalStateException("已暂停"))
+            }
+            val channelName = labelForPrefix(prefix)
+            val existingLen = if (partFile.isFile) partFile.length() else 0L
+            // 若已有完整文件直接走校验，免去无意义 Range 416
+            if (info.sizeBytes > 0L && existingLen == info.sizeBytes) {
+                val quickInstall = verifyAndInstallPart(app, info, partFile, prefix)
+                if (quickInstall.isSuccess) return quickInstall
+                runCatching { partFile.delete() }
+            }
+            val resumeFrom = if (partFile.isFile && (info.sizeBytes <= 0L || partFile.length() < info.sizeBytes)) {
+                partFile.length()
+            } else {
+                0L
+            }
+            updateDownloadTask(
+                info.id,
+                PluginDownloadTask(
+                    info = info,
+                    status = DownloadStatus.DOWNLOADING,
+                    downloadedBytes = resumeFrom,
+                    totalBytes = info.sizeBytes.coerceAtLeast(resumeFrom),
+                    speedBytesPerSec = 0L,
+                    channelLabel = channelName,
+                    currentPrefix = prefix,
+                ),
+            )
+            try {
+                val rb = Request.Builder()
+                    .url(url)
+                    .header("User-Agent", "AioTVLauncher-PluginClient/1.3")
+                    .get()
+                if (resumeFrom > 0L) {
+                    rb.header("Range", "bytes=$resumeFrom-")
+                }
+                val call = sharedDownloadClient.newCall(rb.build())
+                activeDownloadCalls[info.id] = call
+                call.execute().use { resp ->
+                    if (resp.code == 416) {
+                        // 本地 .part 超过远端长度，删掉从头重下
+                        runCatching { partFile.delete() }
+                        lastErr = "断点偏移失效，已自动重置"
+                        return@use
+                    }
+                    if (!resp.isSuccessful) {
+                        lastErr = "HTTP ${resp.code} ($channelName)"
+                        return@use
+                    }
+                    val body = resp.body ?: run {
+                        lastErr = "空响应体 ($channelName)"
+                        return@use
+                    }
+                    val isPartial = resp.code == 206 && resumeFrom > 0L
+                    val contentLen = body.contentLength()
+                    val total = when {
+                        isPartial && contentLen > 0L -> resumeFrom + contentLen
+                        contentLen > 0L -> contentLen
+                        else -> info.sizeBytes
+                    }
+                    var copied = if (isPartial) resumeFrom else 0L
+                    var lastTickAt = android.os.SystemClock.elapsedRealtime()
+                    var lastTickBytes = copied
+                    var slowStreakMs = 0L
+                    val startedAt = lastTickAt
+                    val hasMoreMirrors = idx < candidates.lastIndex
+
+                    body.byteStream().use { input ->
+                        java.io.FileOutputStream(partFile, isPartial).use { out ->
+                            val buf = ByteArray(32 * 1024)
+                            while (true) {
+                                if (pausedPluginIds[info.id] == true) {
+                                    out.flush()
+                                    return Result.failure(IllegalStateException("已暂停"))
+                                }
+                                val n = input.read(buf)
+                                if (n < 0) break
+                                out.write(buf, 0, n)
+                                copied += n
+                                val now = android.os.SystemClock.elapsedRealtime()
+                                val dt = now - lastTickAt
+                                if (dt >= 500L) {
+                                    val deltaBytes = (copied - lastTickBytes).coerceAtLeast(0L)
+                                    val speed = (deltaBytes * 1000L) / dt.coerceAtLeast(1L)
+                                    lastTickAt = now
+                                    lastTickBytes = copied
+                                    updateDownloadTask(
+                                        info.id,
+                                        PluginDownloadTask(
+                                            info = info,
+                                            status = DownloadStatus.DOWNLOADING,
+                                            downloadedBytes = copied,
+                                            totalBytes = total.coerceAtLeast(copied),
+                                            speedBytesPerSec = speed,
+                                            channelLabel = channelName,
+                                            currentPrefix = prefix,
+                                        ),
+                                    )
+                                    // 低速自动切镜：建立连接 4 秒后，若连续 6 秒均速 < 40 KB/s 且仍有备用镜像，自动切下一条线路断点续传
+                                    if (hasMoreMirrors && now - startedAt > 4_000L) {
+                                        if (speed < 40L * 1024L) {
+                                            slowStreakMs += dt
+                                            if (slowStreakMs >= 6_000L) {
+                                                out.flush()
+                                                call.cancel()
+                                                throw java.io.IOException("节点限速(${speed / 1024}KB/s)，自动切换更快镜像")
+                                            }
+                                        } else {
+                                            slowStreakMs = 0L
+                                        }
                                     }
                                 }
                             }
+                            out.flush()
                         }
-                        if (info.sha256.isNotBlank()) {
-                            val actual = digest.digest().joinToString("") { "%02x".format(it) }
-                            if (!actual.equals(info.sha256, ignoreCase = true)) {
-                                lastErr = "SHA-256 校验不匹配"
-                                return@use
-                            }
-                        }
-                        val manifest = readManifest(tmp)
-                            ?: run {
-                                lastErr = "无效的插件包（缺少 assets/aiotv-plugin.json）"
-                                return@use
-                            }
-                        val safeName = manifest.id.replace(Regex("[^a-zA-Z0-9._-]"), "_") + ".apk"
-                        val dest = File(internalPluginDir(app), safeName)
-                        tmp.copyTo(dest, overwrite = true)
-                        // 覆盖更新已有插件时清掉旧的懒加载实例与 View 缓存池，主线程去重销毁，下次打开加载新版本
-                        releasePluginResources(listOf(manifest.id), clearClassLoader = true)
-                        preferredPrefix = prefix
-                        activeChannelLabel = labelForPrefix(prefix)
-                        downloadProgress = 100
-                        // 确保新装插件处于启用状态
-                        removeDisabledFlag(app, manifest.id)
-                        scanExternalPlugins(app)
-                        Log.i(TAG, "在线安装插件成功：${manifest.id} v${manifest.version}（通道：$activeChannelLabel）")
-                        return@withContext Result.success(manifest)
                     }
-                } catch (t: Throwable) {
-                    lastErr = "${labelForPrefix(prefix)}: ${t.message ?: t.javaClass.simpleName}"
-                    Log.w(TAG, "下载插件 ${info.id} 失败 [$url]：$lastErr")
-                } finally {
-                    runCatching { tmp.delete() }
+
+                    updateDownloadTask(
+                        info.id,
+                        PluginDownloadTask(
+                            info = info,
+                            status = DownloadStatus.INSTALLING,
+                            downloadedBytes = copied,
+                            totalBytes = total.coerceAtLeast(copied),
+                            speedBytesPerSec = 0L,
+                            channelLabel = channelName,
+                            currentPrefix = prefix,
+                        ),
+                    )
+                    val installed = verifyAndInstallPart(app, info, partFile, prefix)
+                    if (installed.isSuccess) {
+                        return installed
+                    } else {
+                        lastErr = installed.exceptionOrNull()?.message ?: "校验失败"
+                        runCatching { partFile.delete() }
+                    }
+                }
+            } catch (t: Throwable) {
+                if (pausedPluginIds[info.id] == true || t is kotlinx.coroutines.CancellationException) {
+                    return Result.failure(IllegalStateException("已暂停"))
+                }
+                lastErr = "$channelName: ${t.message ?: t.javaClass.simpleName}"
+                Log.w(TAG, "下载插件 ${info.id} 失败 [$url]：$lastErr")
+            } finally {
+                activeDownloadCalls.remove(info.id)
+            }
+        }
+        return Result.failure(IllegalStateException(lastErr))
+    }
+
+    private fun verifyAndInstallPart(
+        app: Context,
+        info: RemotePluginInfo,
+        partFile: File,
+        prefix: String,
+    ): Result<AioPluginManifest> {
+        if (info.sha256.isNotBlank()) {
+            val digest = MessageDigest.getInstance("SHA-256")
+            partFile.inputStream().use { input ->
+                val buf = ByteArray(32 * 1024)
+                while (true) {
+                    val n = input.read(buf)
+                    if (n < 0) break
+                    digest.update(buf, 0, n)
                 }
             }
-            Result.failure(IllegalStateException(lastErr))
-        } finally {
-            downloadingPluginId = null
-            downloadProgress = 0
+            val actual = digest.digest().joinToString("") { "%02x".format(it) }
+            if (!actual.equals(info.sha256, ignoreCase = true)) {
+                return Result.failure(IllegalStateException("SHA-256 校验不匹配"))
+            }
         }
+        val manifest = readManifest(partFile)
+            ?: return Result.failure(IllegalStateException("无效的插件包（缺少 assets/aiotv-plugin.json）"))
+        val safeName = manifest.id.replace(Regex("[^a-zA-Z0-9._-]"), "_") + ".apk"
+        val dest = File(internalPluginDir(app), safeName)
+        partFile.copyTo(dest, overwrite = true)
+        runCatching { partFile.delete() }
+        // 覆盖更新已有插件时清掉旧的懒加载实例与 View 缓存池，主线程去重销毁，下次打开加载新版本
+        releasePluginResources(listOf(manifest.id), clearClassLoader = true)
+        preferredPrefix = prefix
+        activeChannelLabel = labelForPrefix(prefix)
+        removeDisabledFlag(app, manifest.id)
+        scanExternalPlugins(app)
+        Log.i(TAG, "在线安装插件成功：${manifest.id} v${manifest.version}（通道：$activeChannelLabel）")
+        return Result.success(manifest)
     }
 
     /**
