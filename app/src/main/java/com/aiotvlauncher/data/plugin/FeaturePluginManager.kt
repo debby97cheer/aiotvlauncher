@@ -1112,11 +1112,11 @@ object FeaturePluginManager {
             pluginResourcesCache[pluginId] ?: runCatching {
                 val am = AssetManager::class.java.getDeclaredConstructor().newInstance()
                 val addAssetPath = AssetManager::class.java.getMethod("addAssetPath", String::class.java)
-                // 仅挂载插件 APK 路径，避免与宿主 APK 的 0x7f 资源 ID 发生碰撞
-                // （系统 framework-res.apk 的 0x01 资源已由 AssetManager 默认内置）
+                // 仅挂载插件 APK 路径，避免与宿主 APK 的 0x7f 资源 ID 发生碰撞；
+                // 同时通过 PluginFallbackResources 在插件内未命中时自动回退到宿主 Resources，
+                // 防止创维等开启无障碍/语音服务的电视触发 Compose 无障碍 delegate 读取宿主 R.string.* 报 Resources$NotFoundException 闪退。
                 addAssetPath.invoke(am, apkPath)
-                @Suppress("DEPRECATION")
-                val res = Resources(am, base.resources.displayMetrics, base.resources.configuration)
+                val res = PluginFallbackResources(am, base.applicationContext.resources)
                 (am to res).also { pluginResourcesCache[pluginId] = it }
             }.getOrNull()
         } ?: return base
@@ -1226,4 +1226,148 @@ object FeaturePluginManager {
         }
         return plugin
     }
+}
+
+/**
+ * 插件专属 Resources 包装器：
+ * 优先查找外置插件 APK 自身资源；若未命中（抛出 [Resources.NotFoundException]），
+ * 自动无缝回退至宿主 [hostRes]（解决 Compose 无障碍 delegate、Material3、AppCompat
+ * 在创维等开启无障碍/语音服务的电视上通过插件 Context 读取宿主 R.string.* 崩溃的问题）。
+ */
+@Suppress("DEPRECATION")
+private class PluginFallbackResources(
+    pluginAssets: AssetManager,
+    private val hostRes: Resources,
+) : Resources(pluginAssets, hostRes.displayMetrics, hostRes.configuration) {
+
+    private inline fun <T> withFallback(primary: () -> T, fallback: () -> T): T =
+        try {
+            primary()
+        } catch (_: NotFoundException) {
+            fallback()
+        }
+
+    override fun getText(id: Int): CharSequence =
+        withFallback({ super.getText(id) }, { hostRes.getText(id) })
+
+    override fun getText(id: Int, def: CharSequence?): CharSequence? =
+        withFallback({ super.getText(id, def) }, { hostRes.getText(id, def) })
+
+    override fun getString(id: Int): String =
+        withFallback({ super.getString(id) }, { hostRes.getString(id) })
+
+    override fun getString(id: Int, vararg formatArgs: Any?): String =
+        withFallback({ super.getString(id, *formatArgs) }, { hostRes.getString(id, *formatArgs) })
+
+    override fun getQuantityText(id: Int, quantity: Int): CharSequence =
+        withFallback({ super.getQuantityText(id, quantity) }, { hostRes.getQuantityText(id, quantity) })
+
+    override fun getQuantityString(id: Int, quantity: Int): String =
+        withFallback({ super.getQuantityString(id, quantity) }, { hostRes.getQuantityString(id, quantity) })
+
+    override fun getQuantityString(id: Int, quantity: Int, vararg formatArgs: Any?): String =
+        withFallback(
+            { super.getQuantityString(id, quantity, *formatArgs) },
+            { hostRes.getQuantityString(id, quantity, *formatArgs) },
+        )
+
+    override fun getTextArray(id: Int): Array<CharSequence> =
+        withFallback({ super.getTextArray(id) }, { hostRes.getTextArray(id) })
+
+    override fun getStringArray(id: Int): Array<String> =
+        withFallback({ super.getStringArray(id) }, { hostRes.getStringArray(id) })
+
+    override fun getIntArray(id: Int): IntArray =
+        withFallback({ super.getIntArray(id) }, { hostRes.getIntArray(id) })
+
+    override fun getBoolean(id: Int): Boolean =
+        withFallback({ super.getBoolean(id) }, { hostRes.getBoolean(id) })
+
+    override fun getInteger(id: Int): Int =
+        withFallback({ super.getInteger(id) }, { hostRes.getInteger(id) })
+
+    override fun getDimension(id: Int): Float =
+        withFallback({ super.getDimension(id) }, { hostRes.getDimension(id) })
+
+    override fun getDimensionPixelOffset(id: Int): Int =
+        withFallback({ super.getDimensionPixelOffset(id) }, { hostRes.getDimensionPixelOffset(id) })
+
+    override fun getDimensionPixelSize(id: Int): Int =
+        withFallback({ super.getDimensionPixelSize(id) }, { hostRes.getDimensionPixelSize(id) })
+
+    override fun getFraction(id: Int, base: Int, pbase: Int): Float =
+        withFallback({ super.getFraction(id, base, pbase) }, { hostRes.getFraction(id, base, pbase) })
+
+    override fun getColor(id: Int): Int =
+        withFallback({ super.getColor(id) }, { hostRes.getColor(id) })
+
+    override fun getColor(id: Int, theme: Theme?): Int =
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+            withFallback({ super.getColor(id, theme) }, { hostRes.getColor(id, theme) })
+        } else {
+            getColor(id)
+        }
+
+    override fun getColorStateList(id: Int): android.content.res.ColorStateList =
+        withFallback({ super.getColorStateList(id) }, { hostRes.getColorStateList(id) })
+
+    override fun getColorStateList(id: Int, theme: Theme?): android.content.res.ColorStateList =
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+            withFallback({ super.getColorStateList(id, theme) }, { hostRes.getColorStateList(id, theme) })
+        } else {
+            getColorStateList(id)
+        }
+
+    override fun getDrawable(id: Int): android.graphics.drawable.Drawable =
+        withFallback({ super.getDrawable(id) }, { hostRes.getDrawable(id) })
+
+    override fun getDrawable(id: Int, theme: Theme?): android.graphics.drawable.Drawable =
+        withFallback({ super.getDrawable(id, theme) }, { hostRes.getDrawable(id, theme) })
+
+    override fun getDrawableForDensity(id: Int, density: Int): android.graphics.drawable.Drawable? =
+        withFallback({ super.getDrawableForDensity(id, density) }, { hostRes.getDrawableForDensity(id, density) })
+
+    override fun getDrawableForDensity(id: Int, density: Int, theme: Theme?): android.graphics.drawable.Drawable? =
+        withFallback(
+            { super.getDrawableForDensity(id, density, theme) },
+            { hostRes.getDrawableForDensity(id, density, theme) },
+        )
+
+    override fun getXml(id: Int): android.content.res.XmlResourceParser =
+        withFallback({ super.getXml(id) }, { hostRes.getXml(id) })
+
+    override fun getLayout(id: Int): android.content.res.XmlResourceParser =
+        withFallback({ super.getLayout(id) }, { hostRes.getLayout(id) })
+
+    override fun getAnimation(id: Int): android.content.res.XmlResourceParser =
+        withFallback({ super.getAnimation(id) }, { hostRes.getAnimation(id) })
+
+    override fun openRawResource(id: Int): java.io.InputStream =
+        withFallback({ super.openRawResource(id) }, { hostRes.openRawResource(id) })
+
+    override fun openRawResource(id: Int, value: android.util.TypedValue?): java.io.InputStream =
+        withFallback({ super.openRawResource(id, value) }, { hostRes.openRawResource(id, value) })
+
+    override fun getValue(id: Int, outValue: android.util.TypedValue?, resolveRefs: Boolean) {
+        withFallback({ super.getValue(id, outValue, resolveRefs) }, { hostRes.getValue(id, outValue, resolveRefs) })
+    }
+
+    override fun getValueForDensity(id: Int, density: Int, outValue: android.util.TypedValue?, resolveRefs: Boolean) {
+        withFallback(
+            { super.getValueForDensity(id, density, outValue, resolveRefs) },
+            { hostRes.getValueForDensity(id, density, outValue, resolveRefs) },
+        )
+    }
+
+    override fun getResourceName(resid: Int): String =
+        withFallback({ super.getResourceName(resid) }, { hostRes.getResourceName(resid) })
+
+    override fun getResourcePackageName(resid: Int): String =
+        withFallback({ super.getResourcePackageName(resid) }, { hostRes.getResourcePackageName(resid) })
+
+    override fun getResourceTypeName(resid: Int): String =
+        withFallback({ super.getResourceTypeName(resid) }, { hostRes.getResourceTypeName(resid) })
+
+    override fun getResourceEntryName(resid: Int): String =
+        withFallback({ super.getResourceEntryName(resid) }, { hostRes.getResourceEntryName(resid) })
 }

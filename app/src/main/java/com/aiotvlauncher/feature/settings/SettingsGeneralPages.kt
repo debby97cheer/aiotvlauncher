@@ -478,23 +478,64 @@ internal fun AboutPage() {
     SettingRow("播放 / 图片 / 界面 / 书源", "Media3 · Coil · Compose · jsoup · QuickJS")
 
 
-    // 崩溃堆栈查看：整段文本可滚动，方便用户直接拍照/截图反馈
+    // 崩溃堆栈查看：支持遥控器 ↑↓ 方向键翻页、按钮翻页与触屏滚动，方便电视用户完整查看并拍照反馈
     crashText?.let { text ->
         androidx.compose.ui.window.Dialog(
             onDismissRequest = { crashText = null },
             properties = androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false),
         ) {
+            val crashScroll = rememberScrollState()
+            val crashScope = rememberCoroutineScope()
             GlassPanel(
-                modifier = Modifier.fillMaxWidth(0.94f).widthIn(max = 980.dp).fillMaxHeight(0.92f),
+                modifier = Modifier
+                    .fillMaxWidth(0.94f)
+                    .widthIn(max = 980.dp)
+                    .fillMaxHeight(0.92f)
+                    .onPreviewKeyEvent { ev ->
+                        if (ev.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+                        when (ev.key) {
+                            Key.DirectionDown, Key.PageDown -> {
+                                if (crashScroll.value < crashScroll.maxValue) {
+                                    crashScope.launch {
+                                        crashScroll.animateScrollTo((crashScroll.value + 280).coerceAtMost(crashScroll.maxValue))
+                                    }
+                                    true
+                                } else false
+                            }
+                            Key.DirectionUp, Key.PageUp -> {
+                                if (crashScroll.value > 0) {
+                                    crashScope.launch {
+                                        crashScroll.animateScrollTo((crashScroll.value - 280).coerceAtLeast(0))
+                                    }
+                                    true
+                                } else false
+                            }
+                            else -> false
+                        }
+                    },
                 corner = 22.dp,
                 color = Color(0xFF14151A),
                 borderColor = Palette.Hairline,
             ) {
                 Column(Modifier.fillMaxSize().padding(18.dp)) {
-                    Text("最近一次崩溃", color = Palette.TextPrimary, fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
+                    Row(
+                        Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text("最近一次崩溃", color = Palette.TextPrimary, fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
+                        Spacer(Modifier.weight(1f))
+                        val pct = if (crashScroll.maxValue > 0) {
+                            (crashScroll.value * 100 / crashScroll.maxValue).coerceIn(0, 100)
+                        } else 100
+                        Text(
+                            "遥控器 ↑↓ 滚动 · $pct%",
+                            color = Palette.TextMuted,
+                            fontSize = 12.sp,
+                        )
+                    }
                     Spacer(Modifier.height(10.dp))
                     Column(
-                        Modifier.weight(1f).verticalScroll(rememberScrollState()),
+                        Modifier.weight(1f).verticalScroll(crashScroll),
                     ) {
                         Text(
                             text,
@@ -506,6 +547,16 @@ internal fun AboutPage() {
                     Spacer(Modifier.height(10.dp))
                     Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                         SmallButton("关闭") { crashText = null }
+                        SmallButton("▲ 上翻") {
+                            crashScope.launch {
+                                crashScroll.animateScrollTo((crashScroll.value - 320).coerceAtLeast(0))
+                            }
+                        }
+                        SmallButton("▼ 下翻") {
+                            crashScope.launch {
+                                crashScroll.animateScrollTo((crashScroll.value + 320).coerceAtMost(crashScroll.maxValue))
+                            }
+                        }
                         SmallButton("清空记录") {
                             com.aiotvlauncher.data.diag.CrashGuard.clear(ctx)
                             crashText = null
