@@ -1,27 +1,27 @@
 {
-    "versionName":  "1.3.37",
-    "versionCode":  74,
-    "tag":  "v1.3.37",
-    "publishedAt":  "2027-01-02T13:53:11+08:00",
-    "changelog":  "### v1.3.37 全面稳定性巡检与 14 项实锤 Bug 修复\n- 插件宿主：修复非复用插件（电视/KTV/直播/抖音）二次进入复用已销毁实例；统一主线程去重执行 onDestroy() 避免跨线程崩溃/双销毁；卸载同步取消预热并清理 .so 缓存\n- 顶栏与导航：修复点击「设置」Tab 误触发 reset() 清空全部顶栏配置；修复外置插件/搜索覆盖时 AppNav.goSettings 跳转无效；修复滚动顶栏自动定位索引偏移\n- 播放器与无限缓冲：修复 UnlimitedDiskCache 异步 clear() 与活跃 SimpleCache 竞态释放、切集/中途开无限缓冲实时读盘、prefetcher/thumbExtractor 泄漏、短剧收起控制条时上下键切集失效、退出播放器未恢复系统亮度\n- 影视/搜索：修复多仓同名站点打开选源面板重复 Key 崩溃、CMS 自带线路未合并进选源面板、全局搜索取消竞态报错与重复 Key、硬件返回键退出分类/片库页清理浏览记忆及防乱序翻页\n- 网络与更新：修复 NetProxy WiFi 波动频繁清空代理与线程泄漏、WeboxHost 代理带 http:// 协议头解析失败、Http 端口越界崩溃与内网 .lan/Tailscale 绕行、AppUpdater 自定义 GitHub 仓库 URL 解析失败与取消下载竞态、QuickJsBridge 跨线程 WebView 泄漏、WeboxUploadServer 断流写坏文件",
+    "versionName":  "1.3.38",
+    "versionCode":  75,
+    "tag":  "v1.3.38",
+    "publishedAt":  "2027-01-02T19:18:37+08:00",
+    "changelog":  "### v1.3.38\n- 修复全库搜索页删空搜索词点「保存」后搜索框仍残留旧影片名、无法回到热门推荐的问题\n- 在搜索框右侧新增一键「清空」按钮，点击即可清除搜索词与结果快照并恢复显示热门推荐",
     "apks":  {
                  "arm64-v8a":  {
-                                   "file":  "app_v1.3.37_arm64-v8a.apk",
-                                   "url":  "https://github.com/debby97cheer/aiotvlauncher/releases/download/v1.3.37/app_v1.3.37_arm64-v8a.apk",
-                                   "size":  21755694,
-                                   "sha256":  "c673610ef6a4154d774bafcd61eeedb3aad85a388d3d77a634fa5b477a2a222b"
+                                   "file":  "app_v1.3.38_arm64-v8a.apk",
+                                   "url":  "https://github.com/debby97cheer/aiotvlauncher/releases/download/v1.3.38/app_v1.3.38_arm64-v8a.apk",
+                                   "size":  21757713,
+                                   "sha256":  "0856440ae91ea06f63527a2f797f17e510dded060e491d5a28aa6eded2aff87e"
                                },
                  "armeabi-v7a":  {
-                                     "file":  "app_v1.3.37_armeabi-v7a.apk",
-                                     "url":  "https://github.com/debby97cheer/aiotvlauncher/releases/download/v1.3.37/app_v1.3.37_armeabi-v7a.apk",
-                                     "size":  21704537,
-                                     "sha256":  "99b56d7af430deecafb70a182ae4e710a0cb8714e8cfa546141beebcc712bc0f"
+                                     "file":  "app_v1.3.38_armeabi-v7a.apk",
+                                     "url":  "https://github.com/debby97cheer/aiotvlauncher/releases/download/v1.3.38/app_v1.3.38_armeabi-v7a.apk",
+                                     "size":  21706553,
+                                     "sha256":  "62ead01e67792e480d10f2f24e3d6e26674b4ac05d311e4cd6a25749db0316a6"
                                  },
                  "universal":  {
-                                   "file":  "app_v1.3.37_universal.apk",
-                                   "url":  "https://github.com/debby97cheer/aiotvlauncher/releases/download/v1.3.37/app_v1.3.37_universal.apk",
-                                   "size":  22078170,
-                                   "sha256":  "d837d6a8c96650542a6ed7ebea4a05bfaa10f6dde71a426be3d9af9f06990622"
+                                   "file":  "app_v1.3.38_universal.apk",
+                                   "url":  "https://github.com/debby97cheer/aiotvlauncher/releases/download/v1.3.38/app_v1.3.38_universal.apk",
+                                   "size":  22080184,
+                                   "sha256":  "48dda25aab0979a502c5af957de74268a9d1fe782f70388de757fd1a767eb848"
                                }
              }
 }
