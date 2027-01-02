@@ -1,27 +1,27 @@
 {
-    "versionName":  "1.3.35",
-    "versionCode":  72,
-    "tag":  "v1.3.35",
-    "publishedAt":  "2027-01-02T11:40:52+08:00",
-    "changelog":  "v1.3.35 更新说明：\n1. 修复影视详情页手动选择播放源乱跳的问题（始终将用户点选的播放源置于首位起播）；\n2. 修复播放器控制栏「选集 / 换源」按钮点了立马消失的问题（捕获阶段 onPreviewKeyEvent 拦截确认键松手 KeyUp 防止穿透误触关闭）；\n3. 新增「无限缓冲」功能（控制栏一键开关 + 设置页缓冲策略可选）：暂停时后台持续将 HLS/MP4 缓存落盘（最高 1.5GB），看完退出、切换影片或超过 5 小时自动清理缓存；\n4. 修复红果等短剧连播几集后卡在 0 B/s 缓冲不动的问题：连续 10 秒 0 流量自动失效过期直链并重取最新直链无缝续播。",
+    "versionName":  "1.3.36",
+    "versionCode":  73,
+    "tag":  "v1.3.36",
+    "publishedAt":  "2027-01-02T13:31:32+08:00",
+    "changelog":  "### v1.3.36\n- 修复影视分类页（CategoryPage）翻页后点开电影详情再返回时重新刷新回到第 1 页的问题，返回后保持原页码、原滚动位置并将焦点恢复到原电影海报\n- 修复采集站浏览页（SiteBrowseScreen）与脚本源/扩展源片库页（ProviderBrowseScreen，覆盖 WeBox/Aniyomi/CloudStream/Zangetsu/Spider/Stremio/fnOS）进入详情或选集再返回时重置回第 1 页的问题，同样保持原页码、滚动偏移与焦点位置",
     "apks":  {
                  "arm64-v8a":  {
-                                   "file":  "app_v1.3.35_arm64-v8a.apk",
-                                   "url":  "https://github.com/debby97cheer/aiotvlauncher/releases/download/v1.3.35/app_v1.3.35_arm64-v8a.apk",
-                                   "size":  21735955,
-                                   "sha256":  "89946b505421c8c5581c154092717997ac1adb255de97885bd2b9e642b75f435"
+                                   "file":  "app_v1.3.36_arm64-v8a.apk",
+                                   "url":  "https://github.com/debby97cheer/aiotvlauncher/releases/download/v1.3.36/app_v1.3.36_arm64-v8a.apk",
+                                   "size":  21751946,
+                                   "sha256":  "ddb6e1c6fe80cade8948b798f7150fa27455adbeb758b153b75c283990f28a18"
                                },
                  "armeabi-v7a":  {
-                                     "file":  "app_v1.3.35_armeabi-v7a.apk",
-                                     "url":  "https://github.com/debby97cheer/aiotvlauncher/releases/download/v1.3.35/app_v1.3.35_armeabi-v7a.apk",
-                                     "size":  21684787,
-                                     "sha256":  "035e85efc0a78b131f51461ff23588d6dcea50e83dbd20e03a790f6d515a7ac7"
+                                     "file":  "app_v1.3.36_armeabi-v7a.apk",
+                                     "url":  "https://github.com/debby97cheer/aiotvlauncher/releases/download/v1.3.36/app_v1.3.36_armeabi-v7a.apk",
+                                     "size":  21700779,
+                                     "sha256":  "0c14ac2ce18f5b93693267c5bb5380339a8cd10b9a37753beb400af988ece03f"
                                  },
                  "universal":  {
-                                   "file":  "app_v1.3.35_universal.apk",
-                                   "url":  "https://github.com/debby97cheer/aiotvlauncher/releases/download/v1.3.35/app_v1.3.35_universal.apk",
-                                   "size":  22058419,
-                                   "sha256":  "a39fb06d332ed5cab96015e7171107de20c5235b461184cff21339182b2f5fff"
+                                   "file":  "app_v1.3.36_universal.apk",
+                                   "url":  "https://github.com/debby97cheer/aiotvlauncher/releases/download/v1.3.36/app_v1.3.36_universal.apk",
+                                   "size":  22074411,
+                                   "sha256":  "304757ff515fc318665fdeb3880e14cd92fd4f9a9e010acc924d9ff039f0b8dd"
                                }
              }
 }
