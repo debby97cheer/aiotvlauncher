@@ -18,6 +18,8 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.grid.itemsIndexed
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -31,6 +33,8 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -54,11 +58,30 @@ import com.aiotvlauncher.ui.theme.Metrics
 import com.aiotvlauncher.ui.theme.Palette
 import kotlinx.coroutines.launch
 
+private data class ProviderBrowseSnapshot(
+    val catalogs: List<ProviderCatalog>,
+    val catalog: ProviderCatalog?,
+    val page: Int,
+    val query: String?,
+    val entries: List<ProviderEntry>,
+    val scrollIndex: Int,
+    val scrollOffset: Int,
+    val focusedIndex: Int,
+)
+
+private object ProviderBrowseMemory {
+    private val map = LinkedHashMap<String, ProviderBrowseSnapshot>()
+    fun get(key: String): ProviderBrowseSnapshot? = map[key]
+    fun put(key: String, snap: ProviderBrowseSnapshot) {
+        if (map.size > 24) map.remove(map.keys.first())
+        map[key] = snap
+    }
+    fun remove(key: String) { map.remove(key) }
+}
+
 /**
- * Stremio / 飞牛共用的片库浏览页。
- *
- * 只认 SourceProvider 这层抽象：目录、搜索、翻页、剧集展开、取流。
- * 取到的流送进 ProviderPlayback，复用影视页那套 Media3 播放器。
+ * Stremio / 飞牛 / WeBox 脚本源 / Aniyomi / CloudStream / Zangetsu / Spider 共用的片库浏览页。
+ * 支持跨页面与进出选集/播放器时记忆原分类、原页码、原列表、原滚动位置与原海报焦点。
  */
 @Composable
 fun ProviderBrowseScreen(
@@ -74,16 +97,44 @@ fun ProviderBrowseScreen(
     initialEntry: ProviderEntry? = null,
 ) {
     val scope = rememberCoroutineScope()
-    var catalogs by remember { mutableStateOf<List<ProviderCatalog>>(emptyList()) }
-    var catalog by remember { mutableStateOf<ProviderCatalog?>(null) }
-    var page by remember { mutableIntStateOf(1) }
-    var query by remember(provider.key, initialQuery) { mutableStateOf(initialQuery) }
-    var entries by remember { mutableStateOf<List<ProviderEntry>>(emptyList()) }
-    var loading by remember { mutableStateOf(true) }
-    var error by remember { mutableStateOf<String?>(null) }
+    val saved = remember(provider.key, initialQuery) {
+        if (initialQuery != null) null else ProviderBrowseMemory.get(provider.key)
+    }
+    val restored = saved != null && saved.entries.isNotEmpty()
+    var catalogs by remember(provider.key) { mutableStateOf(saved?.catalogs ?: emptyList()) }
+    var catalog by remember(provider.key) { mutableStateOf(saved?.catalog) }
+    var page by remember(provider.key) { mutableIntStateOf(saved?.page ?: 1) }
+    var query by remember(provider.key, initialQuery) { mutableStateOf(initialQuery ?: saved?.query) }
+    var entries by remember(provider.key) { mutableStateOf(saved?.entries ?: emptyList()) }
+    var loading by remember(provider.key) { mutableStateOf(!restored) }
+    var error by remember(provider.key) { mutableStateOf<String?>(null) }
     var reloadKey by remember { mutableIntStateOf(0) }
+    var skipInitialFetch by remember(provider.key, initialQuery) { mutableStateOf(restored) }
+    val gridState = rememberLazyGridState(
+        initialFirstVisibleItemIndex = if (restored) saved!!.scrollIndex else 0,
+        initialFirstVisibleItemScrollOffset = if (restored) saved!!.scrollOffset else 0,
+    )
+    var restoreFocusIndex by remember(provider.key) { mutableIntStateOf(if (restored) saved!!.focusedIndex else -1) }
+    var restoreFocusTick by remember { mutableIntStateOf(if (restored && saved!!.focusedIndex >= 0) 1 else 0) }
+    val restoreFocusRequester = remember { FocusRequester() }
     /** 空列表时才去探的「为什么空」，null 表示没探到（回落通用文案）。 */
     var diagnosis by remember { mutableStateOf<String?>(null) }
+
+    fun syncMemory(focusIdx: Int = restoreFocusIndex) {
+        ProviderBrowseMemory.put(
+            provider.key,
+            ProviderBrowseSnapshot(
+                catalogs = catalogs,
+                catalog = catalog,
+                page = page,
+                query = query,
+                entries = entries,
+                scrollIndex = gridState.firstVisibleItemIndex,
+                scrollOffset = gridState.firstVisibleItemScrollOffset,
+                focusedIndex = focusIdx,
+            )
+        )
+    }
 
     var episodesOf by remember { mutableStateOf<String?>(null) }
     var subEntries by remember { mutableStateOf<List<ProviderEntry>?>(null) }
@@ -116,6 +167,10 @@ fun ProviderBrowseScreen(
     }
 
     LaunchedEffect(provider.key) {
+        if (restored && catalogs.isNotEmpty() && catalog != null) {
+            loading = false
+            return@LaunchedEffect
+        }
         loading = true
         runCatching { provider.catalogs() }
             .onSuccess {
@@ -135,12 +190,21 @@ fun ProviderBrowseScreen(
 
     LaunchedEffect(provider.key, catalog?.key, page, query, reloadKey) {
         val cat = catalog ?: return@LaunchedEffect
+        if (skipInitialFetch) {
+            skipInitialFetch = false
+            return@LaunchedEffect
+        }
         loading = true
         error = null
         diagnosis = null
         var fetched: List<ProviderEntry>? = null
         runCatching { provider.entries(cat, page, query) }
-            .onSuccess { fetched = it; entries = it }
+            .onSuccess {
+                fetched = it
+                entries = it
+                runCatching { gridState.scrollToItem(0) }
+                syncMemory(focusIdx = -1)
+            }
             .onFailure { e ->
                 if (e is kotlinx.coroutines.CancellationException) throw e
                 error = e.message ?: "加载失败"
@@ -354,7 +418,11 @@ fun ProviderBrowseScreen(
             }
             if (episodesOf != null) {
                 Spacer(Modifier.width(8.dp))
-                SmallButton("返回片库") { subEntries = null; episodesOf = null }
+                SmallButton("返回片库") {
+                    subEntries = null
+                    episodesOf = null
+                    if (restoreFocusIndex in entries.indices) restoreFocusTick++
+                }
             }
         }
 
@@ -391,29 +459,50 @@ fun ProviderBrowseScreen(
                         else -> "这个目录暂时没有内容，点「刷新」再试一次"
                     }
                 )
-                else -> LazyVerticalGrid(
-                    columns = GridCells.Fixed(kind.gridColumns()),
-                    modifier = Modifier.fillMaxSize(),
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
-                    verticalArrangement = Arrangement.spacedBy(16.dp),
-                ) {
-                    items(list, key = { it.id + "|" + it.title + "|" + (it.extra ?: "") }) { entry ->
-                        val canFav = com.aiotvlauncher.data.db.LibraryStore.ready() &&
-                            !provider.isActionPanel &&
-                            !entry.isEpisode &&
-                            subEntries == null &&
-                            !entry.id.startsWith("action:")
-                        val favKey = com.aiotvlauncher.data.db.LibraryStore.providerKey(provider.key, entry.id)
-                        // 直接用 ProviderEntry 重载，它自带 kind/author/chapterCount，长按确认键可收藏
-                        PosterCard(
-                            entry = entry,
-                            width = 150,
-                            subtitle = entry.subtitle,
-                            badge = entry.rating?.let { "★%.1f".format(it) },
-                            favorited = canFav && favKeys.contains(favKey),
-                            onToggleFavorite = if (canFav) { { toggleFavorite(entry) } } else null,
-                            onClick = { openEntry(entry) },
-                        )
+                else -> {
+                    LaunchedEffect(restoreFocusTick, subEntries) {
+                        if (subEntries == null && restoreFocusTick > 0 && restoreFocusIndex in entries.indices) {
+                            kotlinx.coroutines.delay(90)
+                            runCatching { restoreFocusRequester.requestFocus() }
+                        }
+                    }
+                    LazyVerticalGrid(
+                        state = gridState,
+                        columns = GridCells.Fixed(kind.gridColumns()),
+                        modifier = Modifier.fillMaxSize(),
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        verticalArrangement = Arrangement.spacedBy(16.dp),
+                    ) {
+                        itemsIndexed(list, key = { idx, it -> "$idx|" + it.id + "|" + it.title + "|" + (it.extra ?: "") }) { idx, entry ->
+                            val canFav = com.aiotvlauncher.data.db.LibraryStore.ready() &&
+                                !provider.isActionPanel &&
+                                !entry.isEpisode &&
+                                subEntries == null &&
+                                !entry.id.startsWith("action:")
+                            val favKey = com.aiotvlauncher.data.db.LibraryStore.providerKey(provider.key, entry.id)
+                            val cardModifier = if (subEntries == null && idx == restoreFocusIndex) {
+                                Modifier.focusRequester(restoreFocusRequester)
+                            } else {
+                                Modifier
+                            }
+                            Box(cardModifier) {
+                                PosterCard(
+                                    entry = entry,
+                                    width = 150,
+                                    subtitle = entry.subtitle,
+                                    badge = entry.rating?.let { "★%.1f".format(it) },
+                                    favorited = canFav && favKeys.contains(favKey),
+                                    onToggleFavorite = if (canFav) { { toggleFavorite(entry) } } else null,
+                                    onClick = {
+                                        if (subEntries == null) {
+                                            restoreFocusIndex = idx
+                                            syncMemory(focusIdx = idx)
+                                        }
+                                        openEntry(entry)
+                                    },
+                                )
+                            }
+                        }
                     }
                 }
             }

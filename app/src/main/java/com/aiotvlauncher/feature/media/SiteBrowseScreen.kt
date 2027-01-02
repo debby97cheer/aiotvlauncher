@@ -17,6 +17,7 @@ import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.grid.itemsIndexed
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
@@ -30,6 +31,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -43,7 +45,28 @@ import com.aiotvlauncher.ui.theme.Metrics
 import com.aiotvlauncher.ui.theme.Palette
 import kotlinx.coroutines.launch
 
-/** 站点内容页：分类横向切换 + 海报网格 + 翻页。 */
+private data class SiteBrowseSnapshot(
+    val categories: List<CmsApi.Category>,
+    val selected: String?,
+    val page: Int,
+    val pageCount: Int,
+    val items: List<CmsApi.Item>,
+    val scrollIndex: Int,
+    val scrollOffset: Int,
+    val focusedIndex: Int,
+)
+
+private object SiteBrowseMemory {
+    private val map = LinkedHashMap<String, SiteBrowseSnapshot>()
+    fun get(key: String): SiteBrowseSnapshot? = map[key]
+    fun put(key: String, snap: SiteBrowseSnapshot) {
+        if (map.size > 16) map.remove(map.keys.first())
+        map[key] = snap
+    }
+    fun remove(key: String) { map.remove(key) }
+}
+
+/** 站点内容页：分类横向切换 + 海报网格 + 翻页（从详情页返回保留原页码、滚动位置与焦点）。 */
 @Composable
 fun SiteBrowseScreen(
     site: TvBoxSite,
@@ -51,13 +74,37 @@ fun SiteBrowseScreen(
     onOpenItem: (CmsApi.Item) -> Unit,
 ) {
     val scope = rememberCoroutineScope()
-    var categories by remember { mutableStateOf<List<CmsApi.Category>>(emptyList()) }
-    var selected by remember { mutableStateOf<String?>(null) }
-    var page by remember { mutableStateOf(1) }
-    var pageCount by remember { mutableStateOf(1) }
-    var items by remember { mutableStateOf<List<CmsApi.Item>>(emptyList()) }
-    var loading by remember { mutableStateOf(true) }
-    var error by remember { mutableStateOf<String?>(null) }
+    val saved = remember(site.key) { SiteBrowseMemory.get(site.key) }
+    val restored = saved != null && saved.items.isNotEmpty()
+    var categories by remember(site.key) { mutableStateOf(saved?.categories ?: emptyList()) }
+    var selected by remember(site.key) { mutableStateOf(saved?.selected) }
+    var page by remember(site.key) { mutableStateOf(saved?.page ?: 1) }
+    var pageCount by remember(site.key) { mutableStateOf(saved?.pageCount ?: 1) }
+    var items by remember(site.key) { mutableStateOf(saved?.items ?: emptyList()) }
+    var loading by remember(site.key) { mutableStateOf(!restored) }
+    var error by remember(site.key) { mutableStateOf<String?>(null) }
+    val gridState = rememberLazyGridState(
+        initialFirstVisibleItemIndex = if (restored) saved!!.scrollIndex else 0,
+        initialFirstVisibleItemScrollOffset = if (restored) saved!!.scrollOffset else 0,
+    )
+    val restoreItemIndex = remember(site.key) { if (restored) saved!!.focusedIndex else -1 }
+    val restoreFocusRequester = remember { FocusRequester() }
+
+    fun syncMemory(focusIdx: Int = -1) {
+        SiteBrowseMemory.put(
+            site.key,
+            SiteBrowseSnapshot(
+                categories = categories,
+                selected = selected,
+                page = page,
+                pageCount = pageCount,
+                items = items,
+                scrollIndex = gridState.firstVisibleItemIndex,
+                scrollOffset = gridState.firstVisibleItemScrollOffset,
+                focusedIndex = focusIdx,
+            )
+        )
+    }
 
     suspend fun load(typeId: String?, p: Int) {
         loading = true
@@ -67,19 +114,31 @@ fun SiteBrowseScreen(
                 items = it.items
                 pageCount = if (it.pageCount > 0) it.pageCount else 1
                 page = p
+                runCatching { gridState.scrollToItem(0) }
+                syncMemory(focusIdx = -1)
             }
             .onFailure { error = it.message ?: "加载失败" }
         loading = false
     }
 
     LaunchedEffect(site.key) {
+        if (restored) {
+            if (restoreItemIndex in items.indices) {
+                kotlinx.coroutines.delay(90)
+                runCatching { restoreFocusRequester.requestFocus() }
+            }
+            return@LaunchedEffect
+        }
         categories = runCatching { CmsApi.categories(site) }.getOrDefault(emptyList())
         load(null, 1)
     }
 
     Column(Modifier.fillMaxSize().padding(horizontal = Metrics.pagePad(), vertical = 24.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            SmallButton("‹ 返回") { onBack() }
+            SmallButton("‹ 返回") {
+                SiteBrowseMemory.remove(site.key)
+                onBack()
+            }
             Spacer(Modifier.width(16.dp))
             Text(site.name, color = Palette.TextPrimary, fontSize = 22.sp, fontWeight = FontWeight.SemiBold)
             Spacer(Modifier.width(14.dp))
@@ -117,13 +176,14 @@ fun SiteBrowseScreen(
         Spacer(Modifier.height(16.dp))
 
         LazyVerticalGrid(
+            state = gridState,
             columns = GridCells.Fixed(if (com.aiotvlauncher.ui.theme.Metrics.compact()) 3 else 6),
             modifier = Modifier.fillMaxSize(),
             horizontalArrangement = Arrangement.spacedBy(if (com.aiotvlauncher.ui.theme.Metrics.compact()) 8.dp else 12.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp),
         ) {
             // 同 CategoryPage：id 为空时退化成 name，重名条目会撞 key 直接崩，加下标兜住。
-            itemsIndexed(items, key = { index, item -> "$index:${item.id.ifBlank { item.name }}" }) { _, item ->
+            itemsIndexed(items, key = { index, item -> "$index:${item.id.ifBlank { item.name }}" }) { index, item ->
                 FocusableTile(
                     modifier = Modifier.fillMaxWidth(),
                     corner = 14.dp,
@@ -132,7 +192,11 @@ fun SiteBrowseScreen(
                     focusedColor = Palette.GlassStrong,
                     borderColor = Palette.Hairline,
                     focusedBorderColor = Palette.FocusRing,
-                    onClick = { onOpenItem(item) },
+                    focusRequester = if (index == restoreItemIndex) restoreFocusRequester else null,
+                    onClick = {
+                        syncMemory(focusIdx = index)
+                        onOpenItem(item)
+                    },
                 ) {
                     Column(Modifier.fillMaxWidth().padding(8.dp)) {
                         Box(

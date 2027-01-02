@@ -17,6 +17,7 @@ import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.grid.itemsIndexed
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
@@ -31,6 +32,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
@@ -59,6 +61,34 @@ private data class Cat(
     val tv: Boolean = false,
     val mode: Int = MODE_TMDB,
 )
+
+/**
+ * 分类页浏览快照：从分类页第 N 页点进影片详情再返回时，
+ * 0ms 还原原分类、原页码、原海报列表、原滚动位置与原海报焦点，不再重刷回第 1 页。
+ */
+private object CategoryBrowseMemory {
+    var envKey: String = ""
+    var cats: List<Cat> = emptyList()
+    var selected: Int = 0
+    var page: Int = 1
+    var totalPages: Int = 1
+    var items: List<CmsApi.Item> = emptyList()
+    var scrollIndex: Int = 0
+    var scrollOffset: Int = 0
+    var focusedIndex: Int = -1
+
+    fun clear() {
+        envKey = ""
+        cats = emptyList()
+        selected = 0
+        page = 1
+        totalPages = 1
+        items = emptyList()
+        scrollIndex = 0
+        scrollOffset = 0
+        focusedIndex = -1
+    }
+}
 
 /** 没 key、又没有可直连采集站时的分类清单（豆瓣榜单自带海报）。 */
 private fun doubanCats() = listOf(
@@ -93,19 +123,43 @@ fun CategoryPage(
         return
     }
     val scope = rememberCoroutineScope()
+    val envKey = "${site?.key.orEmpty()}|${Tmdb.apiKey}"
+    val restored = remember(envKey) {
+        CategoryBrowseMemory.envKey == envKey && CategoryBrowseMemory.items.isNotEmpty()
+    }
     var cats by remember {
         mutableStateOf(
-            if (Tmdb.hasKey()) {
+            if (restored && CategoryBrowseMemory.cats.isNotEmpty()) {
+                CategoryBrowseMemory.cats
+            } else if (Tmdb.hasKey()) {
                 Tmdb.categories.map { Cat(it.title, it.path, it.isTv, MODE_TMDB) }
             } else if (site == null) doubanCats() else emptyList()
         )
     }
-    var selected by remember { mutableIntStateOf(0) }
-    var items by remember { mutableStateOf<List<CmsApi.Item>>(emptyList()) }
-    var page by remember { mutableIntStateOf(1) }
-    var totalPages by remember { mutableIntStateOf(1) }
-    var loading by remember { mutableStateOf(true) }
+    var selected by remember { mutableIntStateOf(if (restored) CategoryBrowseMemory.selected else 0) }
+    var items by remember { mutableStateOf(if (restored) CategoryBrowseMemory.items else emptyList()) }
+    var page by remember { mutableIntStateOf(if (restored) CategoryBrowseMemory.page else 1) }
+    var totalPages by remember { mutableIntStateOf(if (restored) CategoryBrowseMemory.totalPages else 1) }
+    var loading by remember { mutableStateOf(!restored) }
     var error by remember { mutableStateOf<String?>(null) }
+    val gridState = rememberLazyGridState(
+        initialFirstVisibleItemIndex = if (restored) CategoryBrowseMemory.scrollIndex else 0,
+        initialFirstVisibleItemScrollOffset = if (restored) CategoryBrowseMemory.scrollOffset else 0,
+    )
+    val restoreItemIndex = remember(envKey) { if (restored) CategoryBrowseMemory.focusedIndex else -1 }
+    val restoreFocusRequester = remember { FocusRequester() }
+
+    fun syncMemory(focusIdx: Int = CategoryBrowseMemory.focusedIndex) {
+        CategoryBrowseMemory.envKey = envKey
+        CategoryBrowseMemory.cats = cats
+        CategoryBrowseMemory.selected = selected
+        CategoryBrowseMemory.page = page
+        CategoryBrowseMemory.totalPages = totalPages
+        CategoryBrowseMemory.items = items
+        CategoryBrowseMemory.scrollIndex = gridState.firstVisibleItemIndex
+        CategoryBrowseMemory.scrollOffset = gridState.firstVisibleItemScrollOffset
+        CategoryBrowseMemory.focusedIndex = focusIdx
+    }
 
     suspend fun load(index: Int, targetPage: Int) {
         val cat = cats.getOrNull(index) ?: return
@@ -129,13 +183,22 @@ fun CategoryPage(
             items = if (cat.mode == MODE_TMDB) list else Douban.enrichMissing(list, max = 6)
             totalPages = total
             page = targetPage
+            runCatching { gridState.scrollToItem(0) }
+            syncMemory(focusIdx = -1)
         } else {
             error = outcome.exceptionOrNull()?.message ?: "加载失败"
         }
         loading = false
     }
 
-    LaunchedEffect(site?.key, Tmdb.apiKey) {
+    LaunchedEffect(envKey) {
+        if (restored) {
+            if (restoreItemIndex in items.indices) {
+                kotlinx.coroutines.delay(90)
+                runCatching { restoreFocusRequester.requestFocus() }
+            }
+            return@LaunchedEffect
+        }
         cats = if (Tmdb.hasKey()) {
             Tmdb.categories.map { Cat(it.title, it.path, it.isTv, MODE_TMDB) }
         } else if (site != null) {
@@ -152,7 +215,10 @@ fun CategoryPage(
         // 左：分类导航
         Column(Modifier.width(190.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                SmallButton("‹ 返回") { onBack() }
+                SmallButton("‹ 返回") {
+                    CategoryBrowseMemory.clear()
+                    onBack()
+                }
                 Spacer(Modifier.width(12.dp))
                 Text("分类", color = Palette.TextPrimary, fontSize = 20.sp, fontWeight = FontWeight.SemiBold)
             }
@@ -209,6 +275,7 @@ fun CategoryPage(
             Spacer(Modifier.height(16.dp))
 
             LazyVerticalGrid(
+                state = gridState,
                 columns = GridCells.Fixed(if (com.aiotvlauncher.ui.theme.Metrics.compact()) 3 else 7),
                 modifier = Modifier.fillMaxSize(),
                 horizontalArrangement = Arrangement.spacedBy(if (com.aiotvlauncher.ui.theme.Metrics.compact()) 8.dp else 12.dp),
@@ -216,7 +283,7 @@ fun CategoryPage(
             ) {
                 // key 必须全局唯一：`id + name` 在同名同 id（或都为空）时会重复，
                 // Compose 直接抛 "Key … was already used" 崩掉整个页面。带上下标最稳。
-                itemsIndexed(items, key = { index, item -> "$index:${item.id}" }) { _, item ->
+                itemsIndexed(items, key = { index, item -> "$index:${item.id}" }) { index, item ->
                     Column(Modifier.fillMaxWidth()) {
                         FocusableTile(
                             modifier = Modifier.fillMaxWidth(),
@@ -226,7 +293,11 @@ fun CategoryPage(
                             focusedColor = Color.Transparent,
                             borderColor = Color.Transparent,
                             focusedBorderColor = Palette.FocusRing,
-                            onClick = { onOpenItem(item) },
+                            focusRequester = if (index == restoreItemIndex) restoreFocusRequester else null,
+                            onClick = {
+                                syncMemory(focusIdx = index)
+                                onOpenItem(item)
+                            },
                         ) {
                             Box(
                                 Modifier
