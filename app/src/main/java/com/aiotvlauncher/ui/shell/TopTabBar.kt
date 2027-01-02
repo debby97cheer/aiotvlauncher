@@ -376,8 +376,13 @@ fun TopTabBar(
             val pillHorizontalPad = if (scrollableBar) 11.dp else pillPad / 2
             if (scrollableBar) {
                 val compactListState = rememberLazyListState()
-                LaunchedEffect(selected, tabs) {
-                    val idx = tabs.indexOf(selected)
+                LaunchedEffect(selected, selectedExternalId, allItems) {
+                    val idx = allItems.indexOfFirst { item ->
+                        when (item) {
+                            is NavBarItem.Core -> selectedExternalId == null && item.tab == selected
+                            is NavBarItem.Ext -> selectedExternalId != null && item.id == selectedExternalId
+                        }
+                    }
                     if (idx >= 0) {
                         runCatching { compactListState.animateScrollToItem(idx) }
                     }

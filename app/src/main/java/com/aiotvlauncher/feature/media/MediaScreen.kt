@@ -284,8 +284,19 @@ fun MediaScreen(modifier: Modifier = Modifier) {
         val next = when (val current = route) {
             is MediaRoute.Detail -> current.from
             is MediaRoute.PersonWorks -> current.from
-            is MediaRoute.Browse, is MediaRoute.ProviderBrowse,
-            MediaRoute.SiteList, MediaRoute.Categories -> MediaRoute.Home
+            is MediaRoute.Browse -> {
+                SiteBrowseMemory.remove(current.site.key)
+                MediaRoute.Home
+            }
+            is MediaRoute.ProviderBrowse -> {
+                com.aiotvlauncher.feature.providers.ProviderBrowseMemory.remove(current.provider.key)
+                MediaRoute.Home
+            }
+            MediaRoute.Categories -> {
+                CategoryBrowseMemory.clear()
+                MediaRoute.Home
+            }
+            MediaRoute.SiteList -> MediaRoute.Home
             MediaRoute.Home -> MediaRoute.Home
         }
         goBack(next)

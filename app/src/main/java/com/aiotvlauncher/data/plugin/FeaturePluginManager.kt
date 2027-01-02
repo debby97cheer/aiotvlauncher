@@ -517,14 +517,8 @@ object FeaturePluginManager {
                         val safeName = manifest.id.replace(Regex("[^a-zA-Z0-9._-]"), "_") + ".apk"
                         val dest = File(internalPluginDir(app), safeName)
                         tmp.copyTo(dest, overwrite = true)
-                        // 覆盖更新已有插件时清掉旧的懒加载实例与 View 缓存池，下次打开加载新版本
-                        runCatching { com.aiotvlauncher.feature.plugin.PluginViewPool.evict(manifest.id) }
-                        synchronized(instances) {
-                            runCatching { instances.remove(manifest.id)?.onDestroy() }
-                            pluginApkPaths.remove(manifest.id)
-                            pluginClassLoaders.remove(manifest.id)
-                            pluginResourcesCache.remove(manifest.id)
-                        }
+                        // 覆盖更新已有插件时清掉旧的懒加载实例与 View 缓存池，主线程去重销毁，下次打开加载新版本
+                        releasePluginResources(listOf(manifest.id), clearClassLoader = true)
                         preferredPrefix = prefix
                         activeChannelLabel = labelForPrefix(prefix)
                         downloadProgress = 100
@@ -587,15 +581,9 @@ object FeaturePluginManager {
         )
 
         // 仅清理已卸载或被停用的旧实例；已按需加载且仍启用的实例继续复用
-        synchronized(instances) {
-            val stale = instances.keys.filter { it !in activeIds }
-            stale.forEach { id ->
-                runCatching { com.aiotvlauncher.feature.plugin.PluginViewPool.evict(id) }
-                runCatching { instances.remove(id)?.onDestroy() }
-                pluginApkPaths.remove(id)
-                pluginClassLoaders.remove(id)
-                pluginResourcesCache.remove(id)
-            }
+        val stale = synchronized(instances) { instances.keys.filter { it !in activeIds } }
+        if (stale.isNotEmpty()) {
+            releasePluginResources(stale, clearClassLoader = true)
         }
         externalPlugins = sortedEntries
         Log.i(TAG, "轻量扫描功能插件完成：共 ${sortedEntries.size} 个，已启用 ${activeIds.size} 个（按需懒加载 + 空闲预热）")
@@ -644,18 +632,63 @@ object FeaturePluginManager {
         scanExternalPlugins(app)
     }
 
+    /**
+     * 释放单个非复用插件实例（保留其 ClassLoader 以加速下次进入），并在主线程安全调用一次 onDestroy()。
+     */
+    fun releaseInstance(pluginId: String) {
+        releasePluginResources(listOf(pluginId), clearClassLoader = false)
+    }
+
+    private fun releasePluginResources(pluginIds: Collection<String>, clearClassLoader: Boolean) {
+        if (pluginIds.isEmpty()) return
+        val toDestroy = LinkedHashSet<AioFeaturePlugin>()
+        pluginIds.forEach { id ->
+            runCatching { com.aiotvlauncher.feature.plugin.PluginViewPool.evictWithoutDestroy(id) }
+                .getOrNull()?.let { toDestroy += it }
+            if (clearClassLoader) {
+                inFlightLoads.remove(id)?.cancel()
+            }
+        }
+        synchronized(instances) {
+            pluginIds.forEach { id ->
+                instances.remove(id)?.let { toDestroy += it }
+                if (clearClassLoader) {
+                    pluginApkPaths.remove(id)
+                    pluginClassLoaders.remove(id)
+                    pluginResourcesCache.remove(id)
+                }
+            }
+        }
+        if (toDestroy.isEmpty()) return
+        val list = toDestroy.toList()
+        if (android.os.Looper.myLooper() == android.os.Looper.getMainLooper()) {
+            list.forEach { runCatching { it.onDestroy() } }
+        } else {
+            android.os.Handler(android.os.Looper.getMainLooper()).post {
+                list.forEach { runCatching { it.onDestroy() } }
+            }
+        }
+    }
+
     fun uninstallExternal(context: Context, pluginId: String): Boolean {
         val app = context.applicationContext
         val target = externalPlugins.firstOrNull { it.manifest.id == pluginId } ?: return false
+        inFlightLoads.remove(pluginId)?.cancel()
+        releasePluginResources(listOf(pluginId), clearClassLoader = true)
         runCatching { File(target.filePath).delete() }
-        // 清理只读 dex 缓存
-        val safeDir = File(app.codeCacheDir, "feature_plug_dex")
-        safeDir.listFiles { f -> f.name.startsWith("${pluginId.hashCode()}_") }?.forEach {
-            runCatching {
-                it.setWritable(true)
-                it.delete()
+        // 清理只读 dex 与 native so 缓存
+        val prefix = "${pluginId.hashCode()}_"
+        File(app.codeCacheDir, "feature_plug_dex")
+            .listFiles { f -> f.name.startsWith(prefix) }?.forEach {
+                runCatching {
+                    it.setWritable(true)
+                    it.delete()
+                }
             }
-        }
+        File(app.codeCacheDir, "feature_plug_lib")
+            .listFiles { f -> f.name.startsWith(prefix) }?.forEach {
+                runCatching { it.deleteRecursively() }
+            }
         scanExternalPlugins(app)
         return true
     }

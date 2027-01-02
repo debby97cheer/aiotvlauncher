@@ -443,13 +443,16 @@ fun SearchScreen(
         searchJobRef.set(scope.launch {
             val remote = launch {
                 runCatching { Tmdb.searchItems(q) }
-                    .onSuccess { movies = it }
-                    .onFailure { if (error == null) error = it.message ?: "TMDB 无响应" }
+                    .onSuccess { if (searchGen[0] == gen) movies = it }
+                    .onFailure {
+                        if (it is kotlinx.coroutines.CancellationException) throw it
+                        if (searchGen[0] == gen && error == null) error = it.message ?: "TMDB 无响应"
+                    }
             }
             val abbr = if (abbrWord != null) {
                 launch {
                     runCatching { Tmdb.searchItems(abbrWord!!) }
-                        .onSuccess { abbrMatches = it.take(12) }
+                        .onSuccess { if (searchGen[0] == gen) abbrMatches = it.take(12) }
                 }
             } else null
             val local = launch {
@@ -490,7 +493,10 @@ fun SearchScreen(
                     ) {
                         providerHint = "扩展源这次没有结果（可能都不支持搜索或网络慢）"
                     }
-                }.onFailure { providerHint = "扩展源搜索失败：${it.message}" }
+                }.onFailure {
+                    if (it is kotlinx.coroutines.CancellationException) throw it
+                    if (searchGen[0] == gen) providerHint = "扩展源搜索失败：${it.message}"
+                }
             }
             // 书源搜索：所有支持搜索的源并行查，单个源超时不影响其它
             val booksJob = launch {
@@ -506,13 +512,16 @@ fun SearchScreen(
                     books = (o.hits + books).distinctBy { it.sourceKey + it.entry.id }
                     bookSources = o.searchedSources
                     bookHint = o.message
-                }.onFailure { bookHint = "书籍搜索失败：${it.message}" }
+                }.onFailure {
+                    if (it is kotlinx.coroutines.CancellationException) throw it
+                    if (searchGen[0] == gen) bookHint = "书籍搜索失败：${it.message}"
+                }
             }
             // 本地书架：内置小说源（速读谷/新笔趣阁）的站内搜索本来就是坏的，
             // 只靠远程书源「小说」这一栏会永远显示 0。把已在书架的书并进来，
             // 本地 TXT 和已收藏的漫画也能被一个关键词搜到。
             val localBooksJob = launch {
-                localBooks = runCatching {
+                val found = runCatching {
                     LibraryStore.search(q, limit = 60)
                         .filter { MediaKind.of(it.kind).let { k -> k == MediaKind.NOVEL || k == MediaKind.COMIC } }
                         .map { e ->
@@ -532,6 +541,7 @@ fun SearchScreen(
                             )
                         }
                 }.getOrDefault(emptyList())
+                if (searchGen[0] == gen) localBooks = found
             }
             // 短剧：**全网搜索**（所有站源并行查），不再只查当前启用的那一个。
             // 用户配了红果 + 黄豆 + 自定义，只出红果的结果等于白配。
@@ -560,20 +570,29 @@ fun SearchScreen(
                             "$ready 个站源都搜不到「$q」"
                         }
                     }
-                }.onFailure { dramaHint = "短剧搜索失败：${it.message ?: "网络错误"}" }
+                }.onFailure {
+                    if (it is kotlinx.coroutines.CancellationException) throw it
+                    if (searchGen[0] == gen) dramaHint = "短剧搜索失败：${it.message ?: "网络错误"}"
+                }
             }
             // 音乐：当前音乐源（歌曲名/歌手/专辑）
             val musicJob = launch {
                 runCatching { MusicSourceStore.source().search(q, 1) }
-                    .onSuccess { musicTracks = it.take(30) }
-                    .onFailure { musicHint = "音乐搜索失败：${it.message ?: "网络错误"}" }
+                    .onSuccess { if (searchGen[0] == gen) musicTracks = it.take(30) }
+                    .onFailure {
+                        if (it is kotlinx.coroutines.CancellationException) throw it
+                        if (searchGen[0] == gen) musicHint = "音乐搜索失败：${it.message ?: "网络错误"}"
+                    }
             }
             // B 站：可以在「B站设置」里关掉，关掉后这一路完全不发请求
             val biliJob = if (BiliSettings.searchEnabled) {
                 launch {
                     runCatching { BiliApi.search(q, 1) }
-                        .onSuccess { biliVideos = it.take(30) }
-                        .onFailure { biliHint = "B站搜索失败：${it.message ?: "网络错误"}" }
+                        .onSuccess { if (searchGen[0] == gen) biliVideos = it.take(30) }
+                        .onFailure {
+                            if (it is kotlinx.coroutines.CancellationException) throw it
+                            if (searchGen[0] == gen) biliHint = "B站搜索失败：${it.message ?: "网络错误"}"
+                        }
                 }
             } else {
                 biliHint = "B站搜索已在「B站设置」里关闭"
@@ -583,8 +602,11 @@ fun SearchScreen(
             // A站：搜索页内嵌稿件链接，解析出 aid + 标题
             val acfunJob = launch {
                 runCatching { AcFunApi.search(q, 1) }
-                    .onSuccess { acfunVideos = it.take(30) }
-                    .onFailure { acfunHint = "A站搜索失败：${it.message ?: "网络错误"}" }
+                    .onSuccess { if (searchGen[0] == gen) acfunVideos = it.take(30) }
+                    .onFailure {
+                        if (it is kotlinx.coroutines.CancellationException) throw it
+                        if (searchGen[0] == gen) acfunHint = "A站搜索失败：${it.message ?: "网络错误"}"
+                    }
             }
 
             // 等各路。即便某一路的内部预算失效（第三方扩展、书源的阻塞 HTTP 等），
@@ -965,7 +987,8 @@ fun SearchScreen(
                     item(span = { GridItemSpan(maxLineSpan) }, key = "h${sec.title}") {
                         SectionTitle(sec.title, sec.subtitle)
                     }
-                    items(sec.results, key = { it.key }) { result ->
+                    items(sec.results.size, key = { idx -> "${sec.title}:$idx:${sec.results[idx].key}" }) { idx ->
+                        val result = sec.results[idx]
                         when (result) {
                             is SearchResult.Movie -> PosterCard(
                                 item = result.item,

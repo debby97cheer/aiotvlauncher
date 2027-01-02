@@ -125,6 +125,7 @@ object WeboxHost {
      */
     @Volatile
     private var httpCache: Pair<String, OkHttpClient>? = null
+    private val httpCacheLock = Any()
 
     /** 内存 HLS 分片代理复用同一个客户端，出站代理/DNS/Cookie 配置才不会两套。 */
     internal fun client(): OkHttpClient {
@@ -136,50 +137,60 @@ object WeboxHost {
             ?.let { "${it.hostString}:${it.port}" }.orEmpty()
         val cacheKey = if (manualProxy.isNotBlank()) "m:$manualProxy" else "g:$globalKey"
         httpCache?.let { (key, c) -> if (key == cacheKey) return c }
-        val builder = OkHttpClient.Builder()
-            .connectTimeout(15, TimeUnit.SECONDS)
-            .readTimeout(20, TimeUnit.SECONDS)
-            .followRedirects(true)
-            .cookieJar(cookieJar)
-            .apply {
-                // 第三方影视/WeBox 野站普遍存在自签证书、过期证书或中间证书链不全（如荐片 Chain validation failed），
-                // 脚本出站客户端统一启用宽容 TLS 信任，避免证书校验拦截正常片源。
-                runCatching {
-                    val trustAll = object : javax.net.ssl.X509TrustManager {
-                        override fun checkClientTrusted(chain: Array<java.security.cert.X509Certificate>, authType: String) = Unit
-                        override fun checkServerTrusted(chain: Array<java.security.cert.X509Certificate>, authType: String) = Unit
-                        override fun getAcceptedIssuers(): Array<java.security.cert.X509Certificate> = emptyArray()
+        return synchronized(httpCacheLock) {
+            httpCache?.let { (key, c) -> if (key == cacheKey) return@synchronized c }
+            val builder = OkHttpClient.Builder()
+                .connectTimeout(15, TimeUnit.SECONDS)
+                .readTimeout(20, TimeUnit.SECONDS)
+                .followRedirects(true)
+                .cookieJar(cookieJar)
+                .apply {
+                    // 第三方影视/WeBox 野站普遍存在自签证书、过期证书或中间证书链不全（如荐片 Chain validation failed），
+                    // 脚本出站客户端统一启用宽容 TLS 信任，避免证书校验拦截正常片源。
+                    runCatching {
+                        val trustAll = object : javax.net.ssl.X509TrustManager {
+                            override fun checkClientTrusted(chain: Array<java.security.cert.X509Certificate>, authType: String) = Unit
+                            override fun checkServerTrusted(chain: Array<java.security.cert.X509Certificate>, authType: String) = Unit
+                            override fun getAcceptedIssuers(): Array<java.security.cert.X509Certificate> = emptyArray()
+                        }
+                        val sc = javax.net.ssl.SSLContext.getInstance("TLS")
+                        sc.init(null, arrayOf<javax.net.ssl.TrustManager>(trustAll), java.security.SecureRandom())
+                        sslSocketFactory(sc.socketFactory, trustAll)
+                        hostnameVerifier { _, _ -> true }
                     }
-                    val sc = javax.net.ssl.SSLContext.getInstance("TLS")
-                    sc.init(null, arrayOf<javax.net.ssl.TrustManager>(trustAll), java.security.SecureRandom())
-                    sslSocketFactory(sc.socketFactory, trustAll)
-                    hostnameVerifier { _, _ -> true }
                 }
+                // 优先 IPv4。
+                // 这台机器（以及不少电视盒子）有 IPv6 地址但没有可用的 IPv6 出口：
+                // 站点同时给出 A 与 AAAA 时，OkHttp 默认按解析顺序先连 IPv6，
+                // 要等满 15 秒连接超时才回落 —— MissAV / 肉視頻 之前就是这么「网络失败」的。
+                // 排序不改候选集，只是把 IPv4 提前，IPv6 仍作为兜底。
+                .dns(object : okhttp3.Dns {
+                    override fun lookup(hostname: String): List<java.net.InetAddress> =
+                        okhttp3.Dns.SYSTEM.lookup(hostname)
+                            .sortedBy { if (it.address.size == 4) 0 else 1 }
+                })
+            if (manualProxy.isNotBlank()) {
+                val cleaned = manualProxy
+                    .replace(Regex("^(https?|socks5?)://", RegexOption.IGNORE_CASE), "")
+                    .trimEnd('/')
+                val host = cleaned.substringBeforeLast(':', cleaned).trim().ifBlank { "127.0.0.1" }
+                val port = cleaned.substringAfterLast(':', "7890").toIntOrNull()?.takeIf { it in 1..65535 } ?: 7890
+                runCatching {
+                    builder.proxy(
+                        java.net.Proxy(java.net.Proxy.Type.HTTP, java.net.InetSocketAddress(host, port)),
+                    )
+                    Log.i(TAG, "脚本 HTTP 走手动代理 $host:$port")
+                }
+            } else if (globalProxy != null) {
+                builder.proxy(globalProxy)
+                Log.i(TAG, "脚本 HTTP 自动跟随全局代理 $globalKey")
             }
-            // 优先 IPv4。
-            // 这台机器（以及不少电视盒子）有 IPv6 地址但没有可用的 IPv6 出口：
-            // 站点同时给出 A 与 AAAA 时，OkHttp 默认按解析顺序先连 IPv6，
-            // 要等满 15 秒连接超时才回落 —— MissAV / 肉視頻 之前就是这么「网络失败」的。
-            // 排序不改候选集，只是把 IPv4 提前，IPv6 仍作为兜底。
-            .dns(object : okhttp3.Dns {
-                override fun lookup(hostname: String): List<java.net.InetAddress> =
-                    okhttp3.Dns.SYSTEM.lookup(hostname)
-                        .sortedBy { if (it.address.size == 4) 0 else 1 }
-            })
-        if (manualProxy.isNotBlank()) {
-            val host = manualProxy.substringBeforeLast(':', manualProxy).ifBlank { "127.0.0.1" }
-            val port = manualProxy.substringAfterLast(':', "7890").toIntOrNull() ?: 7890
-            builder.proxy(
-                java.net.Proxy(java.net.Proxy.Type.HTTP, java.net.InetSocketAddress(host, port)),
-            )
-            Log.i(TAG, "脚本 HTTP 走手动代理 $host:$port")
-        } else if (globalProxy != null) {
-            builder.proxy(globalProxy)
-            Log.i(TAG, "脚本 HTTP 自动跟随全局代理 $globalKey")
+            val oldClient = httpCache?.second
+            val built = builder.build()
+            httpCache = cacheKey to built
+            runCatching { oldClient?.connectionPool?.evictAll() }
+            built
         }
-        val built = builder.build()
-        httpCache = cacheKey to built
-        return built
     }
 
     private const val UA =

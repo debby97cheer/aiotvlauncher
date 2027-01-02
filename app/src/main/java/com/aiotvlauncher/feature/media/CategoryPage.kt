@@ -54,7 +54,7 @@ private const val MODE_TMDB = 0
 private const val MODE_CMS = 1
 private const val MODE_DOUBAN = 2
 
-private data class Cat(
+internal data class Cat(
     val title: String,
     /** TMDB 用 path、采集站用分类 id、豆瓣用榜单 tag。 */
     val key: String,
@@ -66,7 +66,7 @@ private data class Cat(
  * 分类页浏览快照：从分类页第 N 页点进影片详情再返回时，
  * 0ms 还原原分类、原页码、原海报列表、原滚动位置与原海报焦点，不再重刷回第 1 页。
  */
-private object CategoryBrowseMemory {
+internal object CategoryBrowseMemory {
     var envKey: String = ""
     var cats: List<Cat> = emptyList()
     var selected: Int = 0
@@ -127,7 +127,7 @@ fun CategoryPage(
     val restored = remember(envKey) {
         CategoryBrowseMemory.envKey == envKey && CategoryBrowseMemory.items.isNotEmpty()
     }
-    var cats by remember {
+    var cats by remember(envKey) {
         mutableStateOf(
             if (restored && CategoryBrowseMemory.cats.isNotEmpty()) {
                 CategoryBrowseMemory.cats
@@ -136,12 +136,13 @@ fun CategoryPage(
             } else if (site == null) doubanCats() else emptyList()
         )
     }
-    var selected by remember { mutableIntStateOf(if (restored) CategoryBrowseMemory.selected else 0) }
-    var items by remember { mutableStateOf(if (restored) CategoryBrowseMemory.items else emptyList()) }
-    var page by remember { mutableIntStateOf(if (restored) CategoryBrowseMemory.page else 1) }
-    var totalPages by remember { mutableIntStateOf(if (restored) CategoryBrowseMemory.totalPages else 1) }
-    var loading by remember { mutableStateOf(!restored) }
-    var error by remember { mutableStateOf<String?>(null) }
+    var selected by remember(envKey) { mutableIntStateOf(if (restored) CategoryBrowseMemory.selected else 0) }
+    var items by remember(envKey) { mutableStateOf(if (restored) CategoryBrowseMemory.items else emptyList()) }
+    var page by remember(envKey) { mutableIntStateOf(if (restored) CategoryBrowseMemory.page else 1) }
+    var totalPages by remember(envKey) { mutableIntStateOf(if (restored) CategoryBrowseMemory.totalPages else 1) }
+    var loading by remember(envKey) { mutableStateOf(!restored) }
+    var error by remember(envKey) { mutableStateOf<String?>(null) }
+    var loadGen by remember(envKey) { mutableIntStateOf(0) }
     val gridState = rememberLazyGridState(
         initialFirstVisibleItemIndex = if (restored) CategoryBrowseMemory.scrollIndex else 0,
         initialFirstVisibleItemScrollOffset = if (restored) CategoryBrowseMemory.scrollOffset else 0,
@@ -163,6 +164,7 @@ fun CategoryPage(
 
     suspend fun load(index: Int, targetPage: Int) {
         val cat = cats.getOrNull(index) ?: return
+        val reqGen = ++loadGen
         loading = true
         error = null
         val outcome = runCatching {
@@ -176,11 +178,14 @@ fun CategoryPage(
                 else -> Douban.chart(cat.key, tv = cat.tv, limit = 21) to 1
             }
         }
+        if (reqGen != loadGen) return
         val pair = outcome.getOrNull()
         if (pair != null) {
             val (list, total) = pair
             // 订阅源/豆瓣条目若缺图，按片名用豆瓣补；TMDB 条目本来就带图
-            items = if (cat.mode == MODE_TMDB) list else Douban.enrichMissing(list, max = 6)
+            val enriched = if (cat.mode == MODE_TMDB) list else Douban.enrichMissing(list, max = 6)
+            if (reqGen != loadGen) return
+            items = enriched
             totalPages = total
             page = targetPage
             runCatching { gridState.scrollToItem(0) }
@@ -188,7 +193,7 @@ fun CategoryPage(
         } else {
             error = outcome.exceptionOrNull()?.message ?: "加载失败"
         }
-        loading = false
+        if (reqGen == loadGen) loading = false
     }
 
     LaunchedEffect(envKey) {

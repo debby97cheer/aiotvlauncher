@@ -51,6 +51,13 @@ object UnlimitedDiskCache {
     @Volatile private var dbProvider: StandaloneDatabaseProvider? = null
     @Volatile private var preloadJob: Job? = null
     @Volatile private var activeUrl: String = ""
+    @Volatile private var sessionGen: Long = 0L
+
+    /** 每次进入播放器开启一个新会话代次，避免旧播放器 onDispose 异步清空新播放器的活跃缓存。 */
+    fun beginSession(): Long = synchronized(lock) {
+        sessionGen += 1L
+        sessionGen
+    }
 
     /** 当前已落盘字节数（供播放器 OSD 实时显示「无限缓冲 · 已缓 XX MB」）。 */
     var cachedBytes by mutableLongStateOf(0L)
@@ -59,16 +66,22 @@ object UnlimitedDiskCache {
     private fun cacheDir(context: Context): File =
         File(context.applicationContext.cacheDir, DIR_NAME)
 
-    /** 若缓存目录创建时间超过 5 小时，自动彻底清理。 */
+    /** 若缓存目录创建时间超过 5 小时，在锁内同步清理（避免与紧随其后的 ensureCache 竞态释放活跃 SimpleCache）。 */
     fun purgeIfExpired(context: Context) {
-        val dir = cacheDir(context)
-        if (!dir.exists()) return
-        val stamp = File(dir, STAMP_FILE)
-        val createdAt = runCatching { stamp.readText().trim().toLong() }.getOrNull()
-            ?: dir.lastModified()
-        if (System.currentTimeMillis() - createdAt >= EXPIRE_MS) {
-            Log.i(TAG, "无限缓冲磁盘缓存已超过 5 小时，自动清理")
-            clear(context)
+        synchronized(lock) {
+            val dir = cacheDir(context)
+            if (!dir.exists()) return
+            val stamp = File(dir, STAMP_FILE)
+            val createdAt = runCatching { stamp.readText().trim().toLong() }.getOrNull()
+                ?: dir.lastModified()
+            if (System.currentTimeMillis() - createdAt >= EXPIRE_MS) {
+                Log.i(TAG, "无限缓冲磁盘缓存已超过 5 小时，同步清理")
+                stopPreload()
+                cachedBytes = 0L
+                runCatching { cache?.release() }
+                cache = null
+                runCatching { dir.deleteRecursively() }
+            }
         }
     }
 
@@ -92,6 +105,30 @@ object UnlimitedDiskCache {
             .setCache(sc)
             .setUpstreamDataSourceFactory(upstream)
             .setFlags(CacheDataSource.FLAG_IGNORE_CACHE_ON_ERROR)
+    }
+
+    /**
+     * 动态包装 DataSource.Factory：即使起播时未开「无限缓冲」，播放中途切换开启后下一次请求分片即可无缝命中磁盘缓存。
+     */
+    fun wrapDynamicDataSourceFactory(
+        context: Context,
+        upstream: DataSource.Factory,
+        isUnlimitedProvider: () -> Boolean,
+    ): DataSource.Factory {
+        val app = context.applicationContext
+        return DataSource.Factory {
+            if (isUnlimitedProvider()) {
+                purgeIfExpired(app)
+                val sc = ensureCache(app)
+                CacheDataSource.Factory()
+                    .setCache(sc)
+                    .setUpstreamDataSourceFactory(upstream)
+                    .setFlags(CacheDataSource.FLAG_IGNORE_CACHE_ON_ERROR)
+                    .createDataSource()
+            } else {
+                upstream.createDataSource()
+            }
+        }
     }
 
     /**
@@ -137,11 +174,12 @@ object UnlimitedDiskCache {
         cacheDsFactory: CacheDataSource.Factory,
         url: String,
     ) {
+        val myJob = kotlin.coroutines.coroutineContext[Job]
         val ds = cacheDsFactory.createDataSource()
         val spec = DataSpec.Builder().setUri(Uri.parse(url)).build()
         val writer = CacheWriter(ds, spec, null) { _, _, _ ->
             cachedBytes = sc.cacheSpace
-            if (!scope.isActive || preloadJob?.isActive != true) {
+            if (!scope.isActive || myJob?.isActive != true) {
                 throw InterruptedException("preload cancelled")
             }
         }
@@ -156,17 +194,18 @@ object UnlimitedDiskCache {
         headers: Map<String, String>,
         client: OkHttpClient,
     ) {
+        val myJob = kotlin.coroutines.coroutineContext[Job]
         val segments = fetchHlsSegments(m3u8Url, headers, client, depth = 0)
         if (segments.isEmpty()) return
         Log.i(TAG, "无限缓冲开始后台预缓存 HLS：共 ${segments.size} 个分片")
         val ds = cacheDsFactory.createDataSource()
         for (segUrl in segments) {
-            if (!scope.isActive || preloadJob?.isActive != true) break
+            if (!scope.isActive || myJob?.isActive != true) break
             if (sc.cacheSpace >= MAX_BYTES - 32L * 1024 * 1024) break
             runCatching {
                 val spec = DataSpec.Builder().setUri(Uri.parse(segUrl)).build()
                 CacheWriter(ds, spec, null) { _, _, _ ->
-                    if (preloadJob?.isActive != true) throw InterruptedException("cancelled")
+                    if (myJob?.isActive != true) throw InterruptedException("cancelled")
                 }.cache()
                 cachedBytes = sc.cacheSpace
             }
@@ -208,15 +247,18 @@ object UnlimitedDiskCache {
         activeUrl = ""
     }
 
-    /** 看完电影、切换电影或超 5 小时后彻底清空磁盘缓存。 */
-    fun clear(context: Context) {
+    /** 看完电影、切换电影或超 5 小时后彻底清空磁盘缓存；传入 [expectedGen] 时若已有新会话接管则跳过释放。 */
+    fun clear(context: Context, expectedGen: Long? = null) {
+        if (expectedGen != null && expectedGen != sessionGen) return
         stopPreload()
         cachedBytes = 0L
+        val app = context.applicationContext
         scope.launch {
             synchronized(lock) {
+                if (expectedGen != null && expectedGen != sessionGen) return@synchronized
                 runCatching { cache?.release() }
                 cache = null
-                runCatching { cacheDir(context).deleteRecursively() }
+                runCatching { cacheDir(app).deleteRecursively() }
             }
             Log.i(TAG, "无限缓冲磁盘缓存已清空")
         }

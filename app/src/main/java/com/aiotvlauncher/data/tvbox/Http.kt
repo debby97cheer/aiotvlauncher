@@ -651,22 +651,29 @@ object Http {
         if (host.isBlank()) return true
         if (host == "localhost" || host == "::1" || host == "0.0.0.0") return true
         if (host.startsWith("127.")) return true
-        if (host.endsWith(".local")) return true
+        if (host.endsWith(".local") || host.endsWith(".lan")) return true
         if (host.startsWith("10.") || host.startsWith("192.168.")) return true
         if (host.startsWith("172.")) {
             val second = host.removePrefix("172.").substringBefore('.').toIntOrNull()
             if (second != null && second in 16..31) return true
         }
+        if (host.startsWith("100.")) {
+            val second = host.removePrefix("100.").substringBefore('.').toIntOrNull()
+            if (second != null && second in 64..127) return true
+        }
         return false
     }
 
-    /** "10.0.2.2:7890" / "http://host:port" 都能认。 */
-    fun parseProxy(value: String?): Proxy? {        val raw = value?.trim().orEmpty()
+    /** "10.0.2.2:7890" / "http://host:port" 都能认，非法端口安全回退 null。 */
+    fun parseProxy(value: String?): Proxy? {
+        val raw = value?.trim().orEmpty()
         if (raw.isBlank()) return null
-        val cleaned = raw.removePrefix("http://").removePrefix("https://").trimEnd('/')
-        val host = cleaned.substringBeforeLast(':', cleaned)
+        val cleaned = raw
+            .replace(Regex("^(https?|socks5?)://", RegexOption.IGNORE_CASE), "")
+            .trimEnd('/')
+        val host = cleaned.substringBeforeLast(':', cleaned).trim()
         val port = cleaned.substringAfterLast(':', "7890").toIntOrNull() ?: return null
-        if (host.isBlank()) return null
-        return Proxy(Proxy.Type.HTTP, InetSocketAddress(host, port))
+        if (host.isBlank() || port !in 1..65535) return null
+        return runCatching { Proxy(Proxy.Type.HTTP, InetSocketAddress(host, port)) }.getOrNull()
     }
 }

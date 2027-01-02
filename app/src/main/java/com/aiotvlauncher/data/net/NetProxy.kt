@@ -203,7 +203,13 @@ object NetProxy {
         refreshDetectionSummary()
     }
 
-    /** 监听系统网络/VPN 切换：用户开启或关闭第三方代理 App 时毫秒级自动感知。 */
+    private val probeExecutor = java.util.concurrent.Executors.newSingleThreadScheduledExecutor { r ->
+        Thread(r, "netproxy-probe").apply { isDaemon = true }
+    }
+    @Volatile private var pendingProbe: java.util.concurrent.ScheduledFuture<*>? = null
+    @Volatile private var lastCapKey: String = ""
+
+    /** 监听系统网络/VPN 切换：用户开启或关闭第三方代理 App 时毫秒级自动感知，忽略高频 RSSI/带宽抖动。 */
     private fun registerNetworkWatcher(ctx: Context) {
         if (netCallbackRegistered || Build.VERSION.SDK_INT < Build.VERSION_CODES.N) return
         val cm = runCatching {
@@ -213,32 +219,39 @@ object NetProxy {
             cm.registerDefaultNetworkCallback(object : ConnectivityManager.NetworkCallback() {
                 override fun onAvailable(network: Network) = onNetworkChanged()
                 override fun onLost(network: Network) = onNetworkChanged()
-                override fun onCapabilitiesChanged(network: Network, caps: NetworkCapabilities) = onNetworkChanged()
+                override fun onCapabilitiesChanged(network: Network, caps: NetworkCapabilities) {
+                    val key = "${caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN)}:" +
+                        "${caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)}"
+                    if (key == lastCapKey) return
+                    lastCapKey = key
+                    onNetworkChanged()
+                }
             })
             netCallbackRegistered = true
         }
     }
 
     private fun onNetworkChanged() {
-        autoProxy = null
-        lastProbeAt = 0L
-        invalidate()
-        Thread({
+        pendingProbe?.cancel(false)
+        pendingProbe = probeExecutor.schedule({
+            lastProbeAt = 0L
+            invalidate()
             detectLocal()
             refreshDetectionSummary()
-        }, "netproxy-netchange").apply { isDaemon = true }.start()
+        }, 600L, java.util.concurrent.TimeUnit.MILLISECONDS)
     }
 
     /** 供设置页「立即重新检测」按钮调用。 */
     fun recheckNow() {
-        autoProxy = null
-        lastProbeAt = 0L
-        invalidate()
-        Thread({
+        pendingProbe?.cancel(false)
+        probeExecutor.execute {
+            autoProxy = null
+            lastProbeAt = 0L
+            invalidate()
             detectLocal()
             current()
             refreshDetectionSummary()
-        }, "netproxy-recheck").apply { isDaemon = true }.start()
+        }
     }
 
     fun refreshDetectionSummary() {

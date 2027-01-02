@@ -403,7 +403,10 @@ object TopNavPrefs {
     }
 
     private fun visibleTabs(): List<HomeTab> =
-        order.filterNot { it in hidden && it !in pinned }
+        order.filter {
+            com.aiotvlauncher.data.plugin.FeaturePluginManager.isTabInstalled(it) &&
+                (it !in hidden || it in pinned)
+        }
 
     // ───────────────────── 持久化 ─────────────────────
 

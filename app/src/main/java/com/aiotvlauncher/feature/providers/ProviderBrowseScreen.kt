@@ -58,7 +58,7 @@ import com.aiotvlauncher.ui.theme.Metrics
 import com.aiotvlauncher.ui.theme.Palette
 import kotlinx.coroutines.launch
 
-private data class ProviderBrowseSnapshot(
+internal data class ProviderBrowseSnapshot(
     val catalogs: List<ProviderCatalog>,
     val catalog: ProviderCatalog?,
     val page: Int,
@@ -69,7 +69,7 @@ private data class ProviderBrowseSnapshot(
     val focusedIndex: Int,
 )
 
-private object ProviderBrowseMemory {
+internal object ProviderBrowseMemory {
     private val map = LinkedHashMap<String, ProviderBrowseSnapshot>()
     fun get(key: String): ProviderBrowseSnapshot? = map[key]
     fun put(key: String, snap: ProviderBrowseSnapshot) {
@@ -331,7 +331,10 @@ fun ProviderBrowseScreen(
     ) {
         // 顶部：返回 + 标题 + 状态
         Row(verticalAlignment = Alignment.CenterVertically) {
-            SmallButton("‹ 返回") { onBack() }
+            SmallButton("‹ 返回") {
+                ProviderBrowseMemory.remove(provider.key)
+                onBack()
+            }
             Spacer(Modifier.width(16.dp))
             Text(
                 episodesOf ?: provider.label,

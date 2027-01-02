@@ -514,6 +514,7 @@ fun PlayerScreen(request: PlaybackHub.Request, onClose: () -> Unit) {
             )
         } else null
     }
+    val cacheSessionGen = remember { UnlimitedDiskCache.beginSession() }
     val bufferPolicy = PlayerPrefs.bufferPolicy
     val hlsPrefetcher = remember(isLiveStream, lowEndDevice, bufferPolicy) {
         if (isLiveStream) {
@@ -580,8 +581,10 @@ fun PlayerScreen(request: PlaybackHub.Request, onClose: () -> Unit) {
         // 不在这里静默吞掉——用户需要知道为什么黑屏。
         // 用 DefaultDataSource 兜住 file:// 与 content://：
         // 短剧解密后是本地文件，只挂 HttpDataSource 会直接报 MalformedURLException。
-        val baseHttp = if (PlayerPrefs.bufferPolicy.isUnlimited && !isLiveStream) {
-            UnlimitedDiskCache.wrapDataSourceFactory(appContext, http)
+        val baseHttp = if (!isLiveStream) {
+            UnlimitedDiskCache.wrapDynamicDataSourceFactory(appContext, http) {
+                PlayerPrefs.bufferPolicy.isUnlimited
+            }
         } else {
             http
         }
@@ -708,14 +711,35 @@ fun PlayerScreen(request: PlaybackHub.Request, onClose: () -> Unit) {
         ).also { thumbExtractorRef.set(it) }
     }
 
+    DisposableEffect(hlsPrefetcher) {
+        onDispose { hlsPrefetcher?.release() }
+    }
+
+    DisposableEffect(thumbExtractor) {
+        onDispose { thumbExtractor.release() }
+    }
+
     DisposableEffect(Unit) {
         onDispose {
             // 退出播放器必须停掉语音识别：LiveCaptionHub 是全局单例，
             // 不停会一直在后台吃音频/CPU（而且字幕会残留到下一个视频）。
             com.aiotvlauncher.data.asr.LiveCaptionHub.stop()
-            hlsPrefetcher?.release()
             livePrewarmer?.release()
-            thumbExtractor.release()
+            // 恢复窗口亮度为系统自动，避免触屏调亮后整个桌面被锁死在播放器亮度
+            runCatching {
+                var c: android.content.Context? = context
+                while (c is android.content.ContextWrapper && c !is android.app.Activity) {
+                    c = c.baseContext
+                }
+                val win = (c as? android.app.Activity)?.window
+                if (win != null) {
+                    val lp = win.attributes
+                    if (lp.screenBrightness >= 0f) {
+                        lp.screenBrightness = android.view.WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE
+                        win.attributes = lp
+                    }
+                }
+            }
             val pos = runCatching { player.currentPosition }.getOrDefault(0L)
             val dur = runCatching { player.duration }.getOrDefault(0L)
             if (dur > 0L && pos > 0L) {
@@ -1496,7 +1520,7 @@ fun PlayerScreen(request: PlaybackHub.Request, onClose: () -> Unit) {
 
     DisposableEffect(Unit) {
         onDispose {
-            UnlimitedDiskCache.clear(appContext)
+            UnlimitedDiskCache.clear(appContext, expectedGen = cacheSessionGen)
         }
     }
 
@@ -1995,6 +2019,27 @@ fun PlayerScreen(request: PlaybackHub.Request, onClose: () -> Unit) {
                             return@onKeyEvent true
                         }
                         LivePlayerInput.KeyAction.NONE -> Unit
+                    }
+                }
+
+                // 短剧播放且控制条收起时：遥控器上下键直接切换上一集 / 下一集，不先弹出控制条
+                if (!controlsVisible && request.kind == com.aiotvlauncher.data.db.MediaKind.DRAMA) {
+                    val q = queue
+                    if (q != null && event.key == Key.DirectionUp) {
+                        if (episodeIndex > 0) {
+                            switchTo(episodeIndex - 1, auto = false)
+                        } else {
+                            android.widget.Toast.makeText(context, "已经是第一集了", android.widget.Toast.LENGTH_SHORT).show()
+                        }
+                        return@onKeyEvent true
+                    }
+                    if (q != null && event.key == Key.DirectionDown) {
+                        if (episodeIndex + 1 < q.count) {
+                            switchTo(episodeIndex + 1, auto = false)
+                        } else {
+                            android.widget.Toast.makeText(context, "已经是最后一集了", android.widget.Toast.LENGTH_SHORT).show()
+                        }
+                        return@onKeyEvent true
                     }
                 }
 

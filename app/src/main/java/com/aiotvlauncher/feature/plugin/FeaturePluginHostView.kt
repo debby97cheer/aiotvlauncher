@@ -209,8 +209,8 @@ fun FeaturePluginHostView(
                 (hostLayout.parent as? ViewGroup)?.removeView(hostLayout)
                 PluginViewPool.put(plugin.id, plugin, hostLayout, maxSize = if (lowEnd) 2 else 4)
             } else {
-                // 持续音视频/直播类插件切走时立即释放播放器与音频焦点
-                runCatching { plugin.onDestroy() }
+                // 持续音视频/直播类插件切走时立即释放播放器并从实例表摘除，避免下次进入复用已 onDestroy 的实例
+                com.aiotvlauncher.data.plugin.FeaturePluginManager.releaseInstance(plugin.id)
             }
         }
     }
@@ -326,16 +326,33 @@ object PluginViewPool {
     }
 
     @Synchronized
+    internal fun evictWithoutDestroy(pluginId: String): AioFeaturePlugin? = lru.remove(pluginId)?.plugin
+
+    @Synchronized
     fun evict(pluginId: String) {
         val removed = lru.remove(pluginId) ?: return
-        runCatching { removed.plugin.onDestroy() }
+        val plugin = removed.plugin
+        if (android.os.Looper.myLooper() == android.os.Looper.getMainLooper()) {
+            runCatching { plugin.onDestroy() }
+        } else {
+            android.os.Handler(android.os.Looper.getMainLooper()).post {
+                runCatching { plugin.onDestroy() }
+            }
+        }
     }
 
     @Synchronized
     fun clearAll() {
-        val items = lru.values.toList()
+        val items = lru.values.map { it.plugin }
         lru.clear()
-        items.forEach { runCatching { it.plugin.onDestroy() } }
+        if (items.isEmpty()) return
+        if (android.os.Looper.myLooper() == android.os.Looper.getMainLooper()) {
+            items.forEach { runCatching { it.onDestroy() } }
+        } else {
+            android.os.Handler(android.os.Looper.getMainLooper()).post {
+                items.forEach { runCatching { it.onDestroy() } }
+            }
+        }
     }
 }
 

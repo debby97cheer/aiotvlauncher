@@ -275,7 +275,8 @@ object AppUpdater {
         }
 
         downloadJob?.cancel()
-        downloadJob = scope.launch {
+        var myJob: Job? = null
+        myJob = scope.launch {
             try {
                 val apkDir = File(appCtx.cacheDir, APK_DIR).apply { mkdirs() }
                 // 清理旧的更新包，避免堆积占空间
@@ -320,13 +321,18 @@ object AppUpdater {
 
                 installDownloadedApk(appCtx, readyApk)
             } catch (e: CancellationException) {
-                setDlState(DownloadState.Idle)
+                if (downloadJob === myJob) {
+                    setDlState(DownloadState.Idle)
+                }
                 throw e
             } catch (e: Throwable) {
                 Log.w(TAG, "更新异常：${e.message}", e)
-                setDlState(DownloadState.Failed(e.message ?: "更新失败"))
+                if (downloadJob === myJob) {
+                    setDlState(DownloadState.Failed(e.message ?: "更新失败"))
+                }
             }
         }
+        downloadJob = myJob
     }
 
     internal fun onExternalInstallCallback(succeeded: Boolean, msg: String) {
@@ -538,11 +544,18 @@ object AppUpdater {
     /** 构造 `latest.json` 实时国内优先多镜像候选列表 + GitHub Releases API + jsDelivr 兜底。 */
     internal fun buildManifestCandidates(repoOrUrl: String): List<Pair<String, String>> {
         val s = repoOrUrl.trim()
-        if (s.startsWith("http://", true) || s.startsWith("https://", true)) {
+        val isGithubRepoUrl = (s.startsWith("https://github.com/", true) || s.startsWith("http://github.com/", true)) &&
+            !s.endsWith(".json", true) &&
+            !s.contains("/raw/", true)
+        if (!isGithubRepoUrl && (s.startsWith("http://", true) || s.startsWith("https://", true))) {
             return listOf("自定义更新源" to s)
         }
-        val slug = s.removePrefix("https://github.com/").removePrefix("http://github.com/")
-            .trim('/').removeSuffix(".git")
+        val stripped = s
+            .replace(Regex("^https?://github\\.com/", RegexOption.IGNORE_CASE), "")
+            .trim('/')
+            .removeSuffix(".git")
+        val parts = stripped.split('/').filter { it.isNotBlank() }
+        val slug = if (parts.size >= 2) "${parts[0]}/${parts[1]}" else stripped
         if (!slug.contains('/')) return emptyList()
         // 注意：gcore.jsdelivr.net 对 @main 分支有 12~24h 强边缘缓存且不受 purge API 刷新，
         // 绝不能排在首位（否则发版后长时间误报「已是最新」）。优先走实时透传的国内镜像！

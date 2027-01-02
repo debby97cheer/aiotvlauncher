@@ -167,6 +167,7 @@ object QuickJsBridge {
 
     fun destroy(engineId: Long) {
         val engine = engines.remove(engineId) ?: return
+        engine.destroyed = true
         onMain {
             runCatching { engine.web?.destroy() }
             engine.web = null
@@ -418,6 +419,9 @@ object QuickJsBridge {
         @Volatile
         var web: WebView? = null
 
+        @Volatile
+        var destroyed: Boolean = false
+
         /** 页面首次加载完成的信号；第一次 eval 前必须等它，否则脚本打在没有 window 的空白页上。 */
         val ready = CountDownLatch(1)
 
@@ -428,6 +432,7 @@ object QuickJsBridge {
         @SuppressLint("SetJavaScriptEnabled", "AddJavascriptInterface")
         fun bootstrap(context: Context) {
             try {
+                if (destroyed) return
                 val blocked = WebViewGuard.blockReason(context)
                 if (blocked != null) {
                     lastError = blocked
@@ -435,6 +440,10 @@ object QuickJsBridge {
                     return
                 }
                 val view = WebView(context)
+                if (destroyed) {
+                    runCatching { view.destroy() }
+                    return
+                }
                 view.settings.javaScriptEnabled = true
                 view.settings.domStorageEnabled = true
                 view.settings.allowFileAccess = false

@@ -147,7 +147,7 @@ object WeboxUploadServer {
                     }
                     val body = readBody(input, len)
                     val ctype = headers["content-type"].orEmpty()
-                    val boundary = ctype.substringAfter("boundary=", "").trim('"')
+                    val boundary = ctype.substringAfter("boundary=", "").substringBefore(';').trim().trim('"')
                     val saved = if (boundary.isBlank()) emptyList() else saveParts(body, boundary)
                     val msg = if (saved.isEmpty()) {
                         "没有识别到文件，请选择 .js / .webox.enc 或 ${WeboxEncCodec.KEYS_FILE_NAME}"
@@ -192,7 +192,7 @@ object WeboxUploadServer {
             if (n < 0) break
             off += n
         }
-        return data
+        return if (off == len) data else data.copyOf(off)
     }
 
     private fun respond(out: OutputStream, code: Int, type: String, body: ByteArray) {

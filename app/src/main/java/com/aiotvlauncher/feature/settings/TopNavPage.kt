@@ -819,13 +819,16 @@ internal fun TopNavPage() {
                     checked = isVisible || coreTab in TopNavPrefs.pinned,
                     pinned = coreTab in TopNavPrefs.pinned,
                     onToggle = {
+                        if (coreTab in TopNavPrefs.pinned) {
+                            hint = "「${coreTab.label}」为必显项，不可隐藏"
+                            return@NavRow
+                        }
                         val ok = TopNavPrefs.setVisible(coreTab, !isVisible)
                         hint = if (ok) {
                             if (isVisible) "已隐藏「${coreTab.label}」" else "已显示「${coreTab.label}」"
                         } else {
-                            "至少要保留一个 Tab —— 已恢复默认配置"
+                            "至少要保留一个 Tab，无法继续隐藏"
                         }
-                        if (!ok) TopNavPrefs.reset()
                     },
                     onUp = {
                         TopNavPrefs.moveUnified(key, -1, fullKeys)

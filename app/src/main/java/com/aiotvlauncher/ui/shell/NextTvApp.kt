@@ -304,6 +304,9 @@ fun NextTvApp() {
     LaunchedEffect(AppNav.pendingTab) {
         AppNav.pendingTab?.let {
             selected = it
+            activeExternalPluginId = null
+            searchOpen = false
+            startupExtApplied = true
             AppNav.pendingTab = null
         }
     }

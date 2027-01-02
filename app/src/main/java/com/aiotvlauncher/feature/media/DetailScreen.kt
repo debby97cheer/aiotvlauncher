@@ -1084,9 +1084,31 @@ fun DetailScreen(
         }
 
         if (pickerOpen) {
+            val directFirstUrl = item.lines.firstOrNull()?.episodes?.firstOrNull()?.url.orEmpty()
+            val hasDirectInGroups = directFirstUrl.isNotBlank() && groups.any { g ->
+                g.rows.any { r -> r.episodes.any { it.url == directFirstUrl } }
+            }
+            val pickerGroups = if (item.lines.isNotEmpty() && !hasDirectInGroups) {
+                val directGroup = SourceFinder.Group(
+                    siteName = "当前站点",
+                    rows = item.lines.mapIndexed { idx, line ->
+                        SourceFinder.Row(
+                            id = "${item.id}_direct_$idx",
+                            siteName = "当前站点",
+                            siteKey = "direct",
+                            lineName = line.name,
+                            episodes = line.episodes,
+                            headers = line.headers,
+                        )
+                    },
+                )
+                listOf(directGroup) + groups
+            } else {
+                groups
+            }
             SourcePickerPanel(
                 title = item.name,
-                groups = groups,
+                groups = pickerGroups,
                 searching = searching,
                 preferredEpisodeNumber = pendingEpisode?.episodeNumber,
                 preferredEpisodeLabel = pendingEpisode?.let { "${it.code} ${it.name}" },

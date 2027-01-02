@@ -45,7 +45,7 @@ import com.aiotvlauncher.ui.theme.Metrics
 import com.aiotvlauncher.ui.theme.Palette
 import kotlinx.coroutines.launch
 
-private data class SiteBrowseSnapshot(
+internal data class SiteBrowseSnapshot(
     val categories: List<CmsApi.Category>,
     val selected: String?,
     val page: Int,
@@ -56,7 +56,7 @@ private data class SiteBrowseSnapshot(
     val focusedIndex: Int,
 )
 
-private object SiteBrowseMemory {
+internal object SiteBrowseMemory {
     private val map = LinkedHashMap<String, SiteBrowseSnapshot>()
     fun get(key: String): SiteBrowseSnapshot? = map[key]
     fun put(key: String, snap: SiteBrowseSnapshot) {
@@ -89,6 +89,7 @@ fun SiteBrowseScreen(
     )
     val restoreItemIndex = remember(site.key) { if (restored) saved!!.focusedIndex else -1 }
     val restoreFocusRequester = remember { FocusRequester() }
+    var loadGen by remember(site.key) { mutableStateOf(0) }
 
     fun syncMemory(focusIdx: Int = -1) {
         SiteBrowseMemory.put(
@@ -107,18 +108,23 @@ fun SiteBrowseScreen(
     }
 
     suspend fun load(typeId: String?, p: Int) {
+        val reqGen = ++loadGen
         loading = true
         error = null
         runCatching { CmsApi.list(site, typeId, p) }
             .onSuccess {
+                if (reqGen != loadGen) return
                 items = it.items
                 pageCount = if (it.pageCount > 0) it.pageCount else 1
                 page = p
                 runCatching { gridState.scrollToItem(0) }
                 syncMemory(focusIdx = -1)
             }
-            .onFailure { error = it.message ?: "加载失败" }
-        loading = false
+            .onFailure {
+                if (reqGen != loadGen) return
+                error = it.message ?: "加载失败"
+            }
+        if (reqGen == loadGen) loading = false
     }
 
     LaunchedEffect(site.key) {
